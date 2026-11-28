@@ -101,6 +101,7 @@ import './styles.css';
     editorView = new EditorView(container, initialBuffer, {
       fontSize: 14,
       fontFamily: 'ui-monospace, SFMono-Regular, "Liberation Mono", Menlo, monospace',
+      wordWrap: 'on',
       onDidChangeContent: (buf) => {
         if (window.CrestAndroidBridge && typeof window.CrestAndroidBridge.onContentChanged === 'function') {
           try {
@@ -277,17 +278,55 @@ import './styles.css';
     applySettings: function(settings) {
       if (!editorView || !settings) return false;
       const opts = {};
-      if (typeof settings.fontSize === 'number' && settings.fontSize > 0) {
-        opts.fontSize = settings.fontSize;
+
+      const fontSize = settings['editor.fontSize'] !== undefined ? settings['editor.fontSize'] : settings.fontSize;
+      if (typeof fontSize === 'number' && fontSize > 0) {
+        opts.fontSize = fontSize;
       }
-      if (typeof settings.fontFamily === 'string' && settings.fontFamily.trim().length > 0) {
-        opts.fontFamily = settings.fontFamily;
+
+      const fontFamily = settings['editor.fontFamily'] !== undefined ? settings['editor.fontFamily'] : settings.fontFamily;
+      if (typeof fontFamily === 'string' && fontFamily.trim().length > 0) {
+        opts.fontFamily = fontFamily;
       }
-      if (typeof settings.lineHeight === 'number' && settings.lineHeight > 0) {
-        opts.lineHeight = settings.lineHeight;
+
+      const lineHeight = settings['editor.lineHeight'] !== undefined ? settings['editor.lineHeight'] : settings.lineHeight;
+      if (typeof lineHeight === 'number' && lineHeight > 0) {
+        opts.lineHeight = lineHeight;
       }
+
+      const tabSize = settings['editor.tabSize'] !== undefined ? settings['editor.tabSize'] : settings.tabSize;
+      if (typeof tabSize === 'number' && tabSize > 0) {
+        opts.tabSize = tabSize;
+      }
+
+      const wordWrap = settings['editor.wordWrap'] !== undefined ? settings['editor.wordWrap'] : settings.wordWrap;
+      if (typeof wordWrap === 'string') {
+        const normalized = wordWrap.trim();
+        if (['off', 'on', 'wordWrapColumn', 'bounded'].includes(normalized)) {
+          opts.wordWrap = normalized;
+        } else if (normalized.toLowerCase() === 'wordwrapcolumn') {
+          opts.wordWrap = 'wordWrapColumn';
+        } else if (normalized.toLowerCase() === 'off') {
+          opts.wordWrap = 'off';
+        } else if (normalized.toLowerCase() === 'on') {
+          opts.wordWrap = 'on';
+        } else if (normalized.toLowerCase() === 'bounded') {
+          opts.wordWrap = 'bounded';
+        }
+      } else if (typeof wordWrap === 'boolean') {
+        opts.wordWrap = wordWrap ? 'on' : 'off';
+      }
+
       editorView.updateOptions(opts);
       return true;
+    },
+    setWordWrap: function(mode, column) {
+      if (!editorView) return false;
+      editorView.setWordWrap(mode, column);
+      return true;
+    },
+    getWordWrap: function() {
+      return editorView ? editorView.getWordWrap() : 'off';
     },
     undo: function() {
       return editorView ? editorView.undo() : false;

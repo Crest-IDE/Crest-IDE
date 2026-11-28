@@ -292,6 +292,16 @@ class MythicBridge(
                 }
             }
         }
+
+        fun setWordWrap(webView: WebView?, mode: String) {
+            webView?.let { wv ->
+                wv.post {
+                    val jsCode = "if (window.CrestEditorAPI && window.CrestEditorAPI.setWordWrap) { " +
+                            "window.CrestEditorAPI.setWordWrap(" + JSONObject.quote(mode) + "); }"
+                    wv.evaluateJavascript(jsCode, null)
+                }
+            }
+        }
     }
 }
 
