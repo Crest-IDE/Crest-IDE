@@ -67,7 +67,8 @@ class ExtensionHost(
         if (!ext.isEnabled) return false
 
         return runCatching {
-            if (ext.manifest.hasScriptEntrypoint && transport != null) {
+            val activeTransport = transport
+            if (ext.manifest.hasScriptEntrypoint && activeTransport != null) {
                 val req = RpcRequest(
                     id = UUID.randomUUID().toString(),
                     extensionId = ext.id,
@@ -78,7 +79,7 @@ class ExtensionHost(
                         put("main", ext.manifest.main)
                     }
                 )
-                transport.sendToExtension(req.toJson())
+                activeTransport.sendToExtension(req.toJson())
             }
             activeExtensionIds.add(ext.id)
             registry.updateState(ext.id, ExtensionState.ACTIVE)
@@ -92,14 +93,15 @@ class ExtensionHost(
     @Synchronized
     fun deactivate(extensionId: String) {
         if (!activeExtensionIds.remove(extensionId)) return
-        if (transport != null) {
+        val activeTransport = transport
+        if (activeTransport != null) {
             val req = RpcRequest(
                 id = UUID.randomUUID().toString(),
                 extensionId = extensionId,
                 proxyId = RpcProxyId.EXT_HOST_LIFECYCLE.value,
                 method = "deactivate"
             )
-            runCatching { transport.sendToExtension(req.toJson()) }
+            runCatching { activeTransport.sendToExtension(req.toJson()) }
         }
         registry.updateState(extensionId, ExtensionState.DISABLED)
     }
