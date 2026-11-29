@@ -31,6 +31,7 @@ class ExtensionSystemManager(
     val extensionsDir = File(context.filesDir, "extensions")
     val transport = WebViewExtensionTransport()
     private val mainHandler = Handler(Looper.getMainLooper())
+    private var pendingChangeRunnable: Runnable? = null
 
     private val commandApplier = CommandContributionApplier(
         commandRegistry = commandRegistry,
@@ -109,6 +110,86 @@ class ExtensionSystemManager(
                 }
             }
         }
+
+        registerAsyncHandler(
+            proxyId = RpcProxyId.MAIN_THREAD_EDITOR,
+            method = "applyEdits",
+            requiredCapability = ExtensionCapability.EDITOR_EDIT
+        ) { _, params, resolve, reject ->
+            val edits = params.optJSONArray("edits")
+            if (edits == null) {
+                reject("Missing 'edits' array")
+                return@registerAsyncHandler
+            }
+            mainHandler.post {
+                val wv = MythicBridge.getActiveWebView()
+                if (wv == null) {
+                    reject("No active editor")
+                } else {
+                    val js = "if (window.CrestEditorAPI && window.CrestEditorAPI.applyEdits) { " +
+                        "window.CrestEditorAPI.applyEdits(" + edits.toString() + "); }"
+                    wv.evaluateJavascript(js) { resolve(true) }
+                }
+            }
+        }
+
+        registerAsyncHandler(
+            proxyId = RpcProxyId.MAIN_THREAD_EDITOR,
+            method = "setDecorations",
+            requiredCapability = ExtensionCapability.EDITOR_DECORATIONS
+        ) { extId, params, resolve, reject ->
+            val key = params.optString("key", "default")
+            val items = params.optJSONArray("items") ?: org.json.JSONArray()
+            mainHandler.post {
+                val wv = MythicBridge.getActiveWebView()
+                if (wv == null) {
+                    reject("No active editor")
+                } else {
+                    val js = "if (window.CrestEditorAPI && window.CrestEditorAPI.setDecorations) { " +
+                        "window.CrestEditorAPI.setDecorations(" +
+                        JSONObject.quote(extId) + ", " +
+                        JSONObject.quote(key) + ", " +
+                        items.toString() + "); }"
+                    wv.evaluateJavascript(js) { resolve(true) }
+                }
+            }
+        }
+
+        registerAsyncHandler(
+            proxyId = RpcProxyId.MAIN_THREAD_EDITOR,
+            method = "clearDecorations",
+            requiredCapability = ExtensionCapability.EDITOR_DECORATIONS
+        ) { extId, params, resolve, reject ->
+            val key = params.optString("key", "default")
+            mainHandler.post {
+                val wv = MythicBridge.getActiveWebView()
+                if (wv == null) {
+                    reject("No active editor")
+                } else {
+                    val js = "if (window.CrestEditorAPI && window.CrestEditorAPI.clearDecorations) { " +
+                        "window.CrestEditorAPI.clearDecorations(" +
+                        JSONObject.quote(extId) + ", " +
+                        JSONObject.quote(key) + "); }"
+                    wv.evaluateJavascript(js) { resolve(true) }
+                }
+            }
+        }
+    }
+
+    fun notifyDocumentChanged(filePath: String, versionId: Int) {
+        pendingChangeRunnable?.let { mainHandler.removeCallbacks(it) }
+        val runnable = Runnable {
+            host.broadcastEvent(
+                proxyId = RpcProxyId.EXT_HOST_EDITOR,
+                method = "onDidChange",
+                params = JSONObject().apply {
+                    put("filePath", filePath)
+                    put("versionId", versionId)
+                }
+            )
+        }
+        pendingChangeRunnable = runnable
+        mainHandler.postDelayed(runnable, 150L)
     }
 
     fun notifyDocumentOpened(filePath: String, languageId: String) {

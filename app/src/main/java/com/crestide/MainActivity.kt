@@ -247,8 +247,12 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                         },
-                        onContentChangedCallback = { _ ->
+                        onContentChangedCallback = { versionId ->
                             viewModel.markActiveTabModified(true)
+                            val activePath = viewModel.activeTabId.value
+                            if (activePath.isNotEmpty()) {
+                                extensionSystem.notifyDocumentChanged(activePath, versionId)
+                            }
                         },
                         onSaveRequestedCallback = { content ->
                             val activePath = viewModel.activeTabId.value

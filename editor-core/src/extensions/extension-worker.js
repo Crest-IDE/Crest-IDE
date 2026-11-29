@@ -9,6 +9,7 @@ const activeExtensions = new Map();
 const commandCallbacks = new Map();
 const pendingRequests = new Map();
 const openListeners = new Map();
+const changeListeners = new Map();
 const saveListeners = new Map();
 let nextRpcId = 1;
 let nextListenerId = 1;
@@ -83,6 +84,23 @@ function createCrestApi(extensionId) {
           text: String(text)
         });
       },
+      applyEdits(edits) {
+        if (!Array.isArray(edits)) {
+          throw new TypeError('applyEdits expects an array of edits');
+        }
+        return sendRpcRequest(extensionId, 'MainThreadEditor', 'applyEdits', { edits });
+      },
+      setDecorations(key, items) {
+        return sendRpcRequest(extensionId, 'MainThreadEditor', 'setDecorations', {
+          key: String(key),
+          items: Array.isArray(items) ? items : []
+        });
+      },
+      clearDecorations(key) {
+        return sendRpcRequest(extensionId, 'MainThreadEditor', 'clearDecorations', {
+          key: String(key)
+        });
+      },
       onDidOpen(listener) {
         if (typeof listener !== 'function') {
           throw new TypeError('onDidOpen listener must be a function');
@@ -90,6 +108,14 @@ function createCrestApi(extensionId) {
         const id = nextListenerId++;
         openListeners.set(id, { extensionId, listener });
         return { dispose: () => openListeners.delete(id) };
+      },
+      onDidChange(listener) {
+        if (typeof listener !== 'function') {
+          throw new TypeError('onDidChange listener must be a function');
+        }
+        const id = nextListenerId++;
+        changeListeners.set(id, { extensionId, listener });
+        return { dispose: () => changeListeners.delete(id) };
       },
       onDidSave(listener) {
         if (typeof listener !== 'function') {
@@ -165,6 +191,9 @@ async function handleIncomingMessage(msg) {
     for (const [id, entry] of openListeners.entries()) {
       if (entry.extensionId === msg.extensionId) openListeners.delete(id);
     }
+    for (const [id, entry] of changeListeners.entries()) {
+      if (entry.extensionId === msg.extensionId) changeListeners.delete(id);
+    }
     for (const [id, entry] of saveListeners.entries()) {
       if (entry.extensionId === msg.extensionId) saveListeners.delete(id);
     }
@@ -185,6 +214,19 @@ async function handleIncomingMessage(msg) {
           await entry.listener(msg.params || {});
         } catch (err) {
           console.error('[ExtensionWorker] onDidOpen error:', err);
+        }
+      }
+    }
+    return;
+  }
+
+  if (msg.proxy === 'ExtHostEditor' && msg.method === 'onDidChange') {
+    for (const entry of changeListeners.values()) {
+      if (entry.extensionId === msg.extensionId) {
+        try {
+          await entry.listener(msg.params || {});
+        } catch (err) {
+          workerLog('error', `onDidChange error: ${err?.message || err}`);
         }
       }
     }
