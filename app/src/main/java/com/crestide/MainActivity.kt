@@ -247,9 +247,17 @@ class MainActivity : ComponentActivity() {
                             val activePath = viewModel.activeTabId.value
                             if (activePath.isNotEmpty()) {
                                 viewModel.saveContent(context, activePath, content)
+                                extensionSystem.notifyDocumentSaved(activePath)
                             }
                         }
                     ).also { it.setExtensionTransport(extensionSystem.transport) }
+                }
+
+                LaunchedEffect(activeTabId) {
+                    if (activeTabId.isNotEmpty()) {
+                        val lang = com.crestide.core.model.FileTypeRegistry.getDescriptor(File(activeTabId).name).languageId
+                        extensionSystem.notifyDocumentOpened(activeTabId, lang)
+                    }
                 }
 
                 val workspaceDir = remember { WorkspaceManager.getWorkspaceDir(context) }
