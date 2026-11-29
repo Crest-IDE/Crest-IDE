@@ -28,6 +28,10 @@ class CommandRegistry {
         list.forEach { register(it) }
     }
 
+    fun unregister(commandId: String) {
+        commands.removeAll { it.id == commandId }
+    }
+
     fun clear() {
         commands.clear()
     }

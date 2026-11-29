@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.Log
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
+import com.crestide.core.extensions.host.WebViewExtensionTransport
 import com.crestide.core.platform.ClipboardHelper
 import com.crestide.core.platform.KeyboardHelper
 import org.json.JSONObject
@@ -24,6 +25,12 @@ class MythicBridge(
 ) {
     private val TAG = "MythicBridge"
     private var webView: WebView? = null
+    private var extensionTransport: WebViewExtensionTransport? = null
+
+    fun setExtensionTransport(transport: WebViewExtensionTransport?) {
+        this.extensionTransport = transport
+        transport?.attachWebView(webView)
+    }
 
     fun setWebView(wv: WebView?) {
         if (this.webView != wv) {
@@ -31,6 +38,12 @@ class MythicBridge(
         }
         this.webView = wv
         activeWebView = WeakReference(wv)
+        extensionTransport?.attachWebView(wv)
+    }
+
+    @JavascriptInterface
+    fun onExtensionRpc(messageJson: String) {
+        extensionTransport?.onMessageFromWebView(messageJson)
     }
 
     @JavascriptInterface

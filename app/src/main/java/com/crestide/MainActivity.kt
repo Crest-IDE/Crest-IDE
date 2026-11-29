@@ -39,6 +39,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.crestide.core.commands.CommandItem
 import com.crestide.core.commands.CommandRegistry
 import com.crestide.core.commands.EditorCommandProvider
+import com.crestide.core.extensions.ExtensionSystemManager
 import com.crestide.core.permission.StoragePermissionHelper
 import com.crestide.core.platform.KeyboardHelper
 import com.crestide.core.settings.SettingsManager
@@ -125,6 +126,17 @@ class MainActivity : ComponentActivity() {
                 var commandPaletteInitialQuery by remember { mutableStateOf(">") }
                 var currentLineCount by remember { mutableStateOf(1) }
                 val commandRegistry = remember { CommandRegistry() }
+                val extensionSystem = remember {
+                    ExtensionSystemManager(
+                        context = context.applicationContext,
+                        commandRegistry = commandRegistry,
+                        onShowMessage = { msg -> viewModel.showToastMessage(msg) }
+                    ).also { it.initialize(seedDemoIfEmpty = true) }
+                }
+
+                DisposableEffect(extensionSystem) {
+                    onDispose { extensionSystem.dispose() }
+                }
 
                 val lifecycleOwner = LocalLifecycleOwner.current
                 var hasStoragePermission by remember {
@@ -189,6 +201,7 @@ class MainActivity : ComponentActivity() {
                             onReloadWindow = { viewModel.refreshWorkspace(this@MainActivity) }
                         )
                     )
+                    extensionSystem.reapplyCommandContributions()
                 }
 
                 var isCtrlActive by remember { mutableStateOf(false) }
@@ -236,7 +249,7 @@ class MainActivity : ComponentActivity() {
                                 viewModel.saveContent(context, activePath, content)
                             }
                         }
-                    )
+                    ).also { it.setExtensionTransport(extensionSystem.transport) }
                 }
 
                 val workspaceDir = remember { WorkspaceManager.getWorkspaceDir(context) }
