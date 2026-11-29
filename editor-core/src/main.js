@@ -341,6 +341,16 @@ import './styles.css';
         else if (norm === 'false' || norm === 'off') opts.folding = false;
       }
 
+      const lineNumbers = settings['editor.lineNumbers'] !== undefined ? settings['editor.lineNumbers'] : settings.lineNumbers;
+      if (typeof lineNumbers === 'string') {
+        const norm = lineNumbers.trim().toLowerCase();
+        if (['on', 'off', 'relative', 'interval'].includes(norm)) {
+          opts.lineNumbers = norm;
+        }
+      } else if (typeof lineNumbers === 'boolean') {
+        opts.lineNumbers = lineNumbers ? 'on' : 'off';
+      }
+
       editorView.updateOptions(opts);
       return true;
     },

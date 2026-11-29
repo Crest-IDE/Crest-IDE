@@ -203,7 +203,7 @@ class SettingsManager(private val context: Context) {
                 description = "Controls the display of line numbers on the left margin of the editor.",
                 type = SettingType.ENUM,
                 defaultValue = "on",
-                options = listOf("on", "off", "relative")
+                options = listOf("on", "off", "relative", "interval")
             ),
             SettingDefinition(
                 key = KEY_EDITOR_FOLDING,
