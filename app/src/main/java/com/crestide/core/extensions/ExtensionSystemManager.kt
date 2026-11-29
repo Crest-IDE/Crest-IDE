@@ -13,6 +13,8 @@ import com.crestide.core.extensions.host.WebViewExtensionTransport
 import com.crestide.core.extensions.loader.ExtensionRegistry
 import com.crestide.core.extensions.loader.ExtensionScanner
 import com.crestide.core.extensions.model.ExtensionCapability
+import com.crestide.editor.MythicBridge
+import org.json.JSONObject
 import java.io.File
 import java.util.UUID
 
@@ -56,6 +58,80 @@ class ExtensionSystemManager(
             }
             true
         }
+
+        registerAsyncHandler(
+            proxyId = RpcProxyId.MAIN_THREAD_EDITOR,
+            method = "getText",
+            requiredCapability = ExtensionCapability.EDITOR_READ
+        ) { _, _, resolve, reject ->
+            mainHandler.post {
+                val wv = MythicBridge.getActiveWebView()
+                if (wv == null) {
+                    reject("No active editor")
+                } else {
+                    MythicBridge.getContent(wv) { content -> resolve(content) }
+                }
+            }
+        }
+
+        registerAsyncHandler(
+            proxyId = RpcProxyId.MAIN_THREAD_EDITOR,
+            method = "setText",
+            requiredCapability = ExtensionCapability.EDITOR_EDIT
+        ) { _, params, resolve, reject ->
+            val text = params.optString("text", "")
+            mainHandler.post {
+                val wv = MythicBridge.getActiveWebView()
+                if (wv == null) {
+                    reject("No active editor")
+                } else {
+                    val js = "if (window.CrestEditorAPI && window.CrestEditorAPI.setValue) { " +
+                        "window.CrestEditorAPI.setValue(" + JSONObject.quote(text) + "); }"
+                    wv.evaluateJavascript(js) { resolve(true) }
+                }
+            }
+        }
+
+        registerAsyncHandler(
+            proxyId = RpcProxyId.MAIN_THREAD_EDITOR,
+            method = "insertText",
+            requiredCapability = ExtensionCapability.EDITOR_EDIT
+        ) { _, params, resolve, reject ->
+            val text = params.optString("text", "")
+            mainHandler.post {
+                val wv = MythicBridge.getActiveWebView()
+                if (wv == null) {
+                    reject("No active editor")
+                } else {
+                    MythicBridge.typeText(wv, text)
+                    resolve(true)
+                }
+            }
+        }
+    }
+
+    fun notifyDocumentOpened(filePath: String, languageId: String) {
+        if (languageId.isNotEmpty()) {
+            host.onActivationEvent("onLanguage:$languageId")
+        }
+        host.broadcastEvent(
+            proxyId = RpcProxyId.EXT_HOST_EDITOR,
+            method = "onDidOpen",
+            params = JSONObject().apply {
+                put("filePath", filePath)
+                put("languageId", languageId)
+            }
+        )
+    }
+
+    fun notifyDocumentSaved(filePath: String) {
+        host.broadcastEvent(
+            proxyId = RpcProxyId.EXT_HOST_EDITOR,
+            method = "onDidSave",
+            params = JSONObject().apply {
+                put("filePath", filePath)
+            }
+        )
     }
 
     fun initialize(seedDemoIfEmpty: Boolean = true) {

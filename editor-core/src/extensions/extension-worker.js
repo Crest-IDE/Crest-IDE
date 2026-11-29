@@ -8,7 +8,10 @@
 const activeExtensions = new Map();
 const commandCallbacks = new Map();
 const pendingRequests = new Map();
+const openListeners = new Map();
+const saveListeners = new Map();
 let nextRpcId = 1;
+let nextListenerId = 1;
 
 function sendRpcRequest(extensionId, proxy, method, params = {}) {
   const id = `ext_${nextRpcId++}`;
@@ -59,6 +62,32 @@ function createCrestApi(extensionId) {
     editor: Object.freeze({
       getText() {
         return sendRpcRequest(extensionId, 'MainThreadEditor', 'getText');
+      },
+      setText(text) {
+        return sendRpcRequest(extensionId, 'MainThreadEditor', 'setText', {
+          text: String(text)
+        });
+      },
+      insertText(text) {
+        return sendRpcRequest(extensionId, 'MainThreadEditor', 'insertText', {
+          text: String(text)
+        });
+      },
+      onDidOpen(listener) {
+        if (typeof listener !== 'function') {
+          throw new TypeError('onDidOpen listener must be a function');
+        }
+        const id = nextListenerId++;
+        openListeners.set(id, { extensionId, listener });
+        return { dispose: () => openListeners.delete(id) };
+      },
+      onDidSave(listener) {
+        if (typeof listener !== 'function') {
+          throw new TypeError('onDidSave listener must be a function');
+        }
+        const id = nextListenerId++;
+        saveListeners.set(id, { extensionId, listener });
+        return { dispose: () => saveListeners.delete(id) };
       }
     })
   });
@@ -140,11 +169,43 @@ async function handleIncomingMessage(rawJson) {
         commandCallbacks.delete(cmdId);
       }
     }
+    for (const [id, entry] of openListeners.entries()) {
+      if (entry.extensionId === msg.extensionId) openListeners.delete(id);
+    }
+    for (const [id, entry] of saveListeners.entries()) {
+      if (entry.extensionId === msg.extensionId) saveListeners.delete(id);
+    }
     if (typeof entry.exported?.deactivate === 'function') {
       try {
         await entry.exported.deactivate();
       } catch (err) {
         console.error(`[ExtensionWorker] Deactivate error (${msg.extensionId}):`, err);
+      }
+    }
+    return;
+  }
+
+  if (msg.proxy === 'ExtHostEditor' && msg.method === 'onDidOpen') {
+    for (const entry of openListeners.values()) {
+      if (entry.extensionId === msg.extensionId) {
+        try {
+          await entry.listener(msg.params || {});
+        } catch (err) {
+          console.error('[ExtensionWorker] onDidOpen error:', err);
+        }
+      }
+    }
+    return;
+  }
+
+  if (msg.proxy === 'ExtHostEditor' && msg.method === 'onDidSave') {
+    for (const entry of saveListeners.values()) {
+      if (entry.extensionId === msg.extensionId) {
+        try {
+          await entry.listener(msg.params || {});
+        } catch (err) {
+          console.error('[ExtensionWorker] onDidSave error:', err);
+        }
       }
     }
     return;

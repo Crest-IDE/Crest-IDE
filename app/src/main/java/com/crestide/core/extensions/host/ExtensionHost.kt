@@ -16,21 +16,31 @@ class ExtensionHost(
     private val transport: ExtensionTransport? = null
 ) {
     private val activeExtensionIds = linkedSetOf<String>()
-    private val handlers = mutableMapOf<Pair<String, String>, RpcHandler>()
+    private val asyncHandlers = mutableMapOf<Pair<String, String>, AsyncRpcHandler>()
 
     fun interface RpcHandler {
         fun handle(extensionId: String, params: JSONObject): Any?
     }
 
+    fun interface AsyncRpcHandler {
+        fun handle(
+            extensionId: String,
+            params: JSONObject,
+            resolve: (Any?) -> Unit,
+            reject: (String) -> Unit
+        )
+    }
+
     init {
         transport?.setIncomingHandler { raw ->
-            val response = handleIncomingRpc(raw)
-            transport.sendToExtension(response.toJson())
+            dispatchIncomingRpc(raw) { response ->
+                transport.sendToExtension(response.toJson())
+            }
         }
     }
 
     /**
-     * Registers a capability-guarded handler for a specific `(proxyId, method)` pair.
+     * Registers a synchronous capability-guarded handler for `(proxyId, method)`.
      */
     fun registerHandler(
         proxyId: RpcProxyId,
@@ -38,13 +48,51 @@ class ExtensionHost(
         requiredCapability: ExtensionCapability? = null,
         handler: RpcHandler
     ) {
-        handlers[proxyId.value to method] = RpcHandler { extId, params ->
+        registerAsyncHandler(proxyId, method, requiredCapability) { extId, params, resolve, reject ->
+            runCatching { handler.handle(extId, params) }
+                .onSuccess(resolve)
+                .onFailure { reject(it.message ?: "RPC execution error") }
+        }
+    }
+
+    /**
+     * Registers an asynchronous capability-guarded handler (e.g. for WebView callbacks).
+     */
+    fun registerAsyncHandler(
+        proxyId: RpcProxyId,
+        method: String,
+        requiredCapability: ExtensionCapability? = null,
+        handler: AsyncRpcHandler
+    ) {
+        asyncHandlers[proxyId.value to method] = AsyncRpcHandler { extId, params, resolve, reject ->
             if (requiredCapability != null) {
                 val ext = registry.getById(extId)
-                    ?: throw IllegalStateException("Unknown extension '$extId'")
-                capabilityGranter.requireCapability(ext, requiredCapability)
+                    ?: return@AsyncRpcHandler reject("Unknown extension '$extId'")
+                try {
+                    capabilityGranter.requireCapability(ext, requiredCapability)
+                } catch (e: SecurityException) {
+                    return@AsyncRpcHandler reject(e.message ?: "Permission denied")
+                }
             }
-            handler.handle(extId, params)
+            handler.handle(extId, params, resolve, reject)
+        }
+    }
+
+    /**
+     * Broadcasts a one-way event notification to all currently active extensions.
+     */
+    fun broadcastEvent(proxyId: RpcProxyId, method: String, params: JSONObject = JSONObject()) {
+        val activeTransport = transport ?: return
+        val targets = synchronized(this) { activeExtensionIds.toList() }
+        targets.forEach { extId ->
+            val req = RpcRequest(
+                id = UUID.randomUUID().toString(),
+                extensionId = extId,
+                proxyId = proxyId.value,
+                method = method,
+                params = params
+            )
+            runCatching { activeTransport.sendToExtension(req.toJson()) }
         }
     }
 
@@ -114,22 +162,38 @@ class ExtensionHost(
         registry.updateState(extensionId, ExtensionState.DISABLED)
     }
 
-    fun handleIncomingRpc(rawJson: String): RpcResponse {
+    fun dispatchIncomingRpc(rawJson: String, onResponse: (RpcResponse) -> Unit) {
         val request = runCatching { RpcRequest.fromJson(rawJson) }.getOrElse { err ->
-            return RpcResponse(id = "", error = "Malformed RPC request: ${err.message}")
+            onResponse(RpcResponse(id = "", error = "Malformed RPC request: ${err.message}"))
+            return
         }
 
-        val handler = handlers[request.proxyId to request.method]
-            ?: return RpcResponse(
-                id = request.id,
-                error = "No RPC handler for ${request.proxyId}.${request.method}"
+        val handler = asyncHandlers[request.proxyId to request.method]
+        if (handler == null) {
+            onResponse(
+                RpcResponse(
+                    id = request.id,
+                    error = "No RPC handler for ${request.proxyId}.${request.method}"
+                )
             )
-
-        return runCatching {
-            val result = handler.handle(request.extensionId, request.params)
-            RpcResponse(id = request.id, result = result)
-        }.getOrElse { err ->
-            RpcResponse(id = request.id, error = err.message ?: "RPC execution error")
+            return
         }
+
+        runCatching {
+            handler.handle(
+                request.extensionId,
+                request.params,
+                { result -> onResponse(RpcResponse(id = request.id, result = result)) },
+                { errorMsg -> onResponse(RpcResponse(id = request.id, error = errorMsg)) }
+            )
+        }.onFailure { err ->
+            onResponse(RpcResponse(id = request.id, error = err.message ?: "RPC execution error"))
+        }
+    }
+
+    fun handleIncomingRpc(rawJson: String): RpcResponse {
+        var syncResponse: RpcResponse? = null
+        dispatchIncomingRpc(rawJson) { syncResponse = it }
+        return syncResponse ?: RpcResponse(id = "", error = "Async RPC did not complete synchronously")
     }
 }
