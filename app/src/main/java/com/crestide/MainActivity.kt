@@ -104,6 +104,7 @@ class MainActivity : ComponentActivity() {
         // Pre-warm workspace loading immediately on app launch so file tree is ready before Compose renders
         val initialViewModel = androidx.lifecycle.ViewModelProvider(this)[MainViewModel::class.java]
         initialViewModel.loadWorkspace(applicationContext)
+        initialViewModel.initAutoSave(settingsManager)
 
         setContent {
             CrestTheme {
@@ -145,6 +146,11 @@ class MainActivity : ComponentActivity() {
                                     viewModel.refreshWorkspace(this@MainActivity)
                                 }
                             }
+                        }
+                        // Auto-save on window change (app going to background)
+                        if (event == Lifecycle.Event.ON_PAUSE) {
+                            viewModel.autoSaveActiveDirtyTab(context, webView)
+                            viewModel.onWindowFocusLost()
                         }
                     }
                     lifecycleOwner.lifecycle.addObserver(observer)
@@ -289,6 +295,14 @@ class MainActivity : ComponentActivity() {
                 }
 
                 var activeFocus by remember { mutableStateOf(ActiveFocus.NONE) }
+
+                // Auto-save when editor loses focus (onFocusChange mode)
+                LaunchedEffect(activeFocus) {
+                    if (activeFocus != ActiveFocus.MONACO) {
+                        viewModel.autoSaveActiveDirtyTab(context, webView)
+                        viewModel.onEditorFocusLost()
+                    }
+                }
 
                 Box(modifier = Modifier.fillMaxSize()) {
                     ModalNavigationDrawer(
