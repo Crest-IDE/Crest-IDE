@@ -15,11 +15,25 @@ export function initExtensionHostBridge() {
     workerBlobUrl = URL.createObjectURL(blob);
     worker = new Worker(workerBlobUrl);
     worker.onmessage = (event) => {
+      const raw = String(event.data);
+      try {
+        const parsed = JSON.parse(raw);
+        if (parsed && parsed.__workerLog) {
+          const fn = parsed.level === 'error'
+            ? console.error
+            : parsed.level === 'warn'
+              ? console.warn
+              : console.log;
+          fn(`[ExtWorker] ${parsed.message}`);
+          return;
+        }
+      } catch (_) {}
+
       if (
         window.CrestAndroidBridge &&
         typeof window.CrestAndroidBridge.onExtensionRpc === 'function'
       ) {
-        window.CrestAndroidBridge.onExtensionRpc(String(event.data));
+        window.CrestAndroidBridge.onExtensionRpc(raw);
       }
     };
     worker.onerror = (err) => {
