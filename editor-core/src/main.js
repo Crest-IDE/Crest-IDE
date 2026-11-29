@@ -52,6 +52,8 @@ import './styles.css';
   let isEditorReadySent = false;
   let highlighter = null;
   const fileBuffers = new Map();
+  let isHighlighterAttached = false;
+  let activeHighlighterGrammar = null;
   const container = document.getElementById('editor-container') || document.body;
 
   async function ensureSyntaxHighlighter(langOrPath) {
@@ -62,6 +64,10 @@ import './styles.css';
       : langOrPath;
     const grammar = registry.getGrammarName(langId) || langId;
 
+    if (isHighlighterAttached && activeHighlighterGrammar === grammar && highlighter) {
+      return;
+    }
+
     try {
       await TreeSitterHighlighter.init();
       if (!highlighter) {
@@ -70,9 +76,10 @@ import './styles.css';
       const loaded = await TreeSitterHighlighter.loadLanguage(grammar);
       if (loaded) {
         highlighter.setLanguage(grammar);
+        activeHighlighterGrammar = grammar;
         if (editorView) {
           editorView.setTokensProvider(highlighter);
-          editorView.render();
+          isHighlighterAttached = true;
         }
       }
     } catch (err) {
