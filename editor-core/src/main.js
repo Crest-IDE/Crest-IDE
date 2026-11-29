@@ -258,6 +258,21 @@ import './styles.css';
       if (actionId === 'editor.action.commentLine') {
         return editorView.toggleLineComment() ? 'OK' : 'FAILED';
       }
+      if (actionId === 'editor.fold') {
+        return editorView.foldAt() ? 'OK' : 'FAILED';
+      }
+      if (actionId === 'editor.unfold') {
+        return editorView.unfoldAt() ? 'OK' : 'FAILED';
+      }
+      if (actionId === 'editor.toggleFold') {
+        return editorView.toggleFold() ? 'OK' : 'FAILED';
+      }
+      if (actionId === 'editor.foldAll') {
+        return editorView.foldAll() ? 'OK' : 'FAILED';
+      }
+      if (actionId === 'editor.unfoldAll') {
+        return editorView.unfoldAll() ? 'OK' : 'FAILED';
+      }
       if (actionId === 'undo') {
         return editorView.undo() ? 'OK' : 'FAILED';
       }
@@ -315,6 +330,15 @@ import './styles.css';
         }
       } else if (typeof wordWrap === 'boolean') {
         opts.wordWrap = wordWrap ? 'on' : 'off';
+      }
+
+      const folding = settings['editor.folding'] !== undefined ? settings['editor.folding'] : settings.folding;
+      if (typeof folding === 'boolean') {
+        opts.folding = folding;
+      } else if (typeof folding === 'string') {
+        const norm = folding.trim().toLowerCase();
+        if (norm === 'true' || norm === 'on') opts.folding = true;
+        else if (norm === 'false' || norm === 'off') opts.folding = false;
       }
 
       editorView.updateOptions(opts);

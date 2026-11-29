@@ -76,6 +76,7 @@ class SettingsManager(private val context: Context) {
         const val KEY_EDITOR_CURSOR_BLINKING = "editor.cursorBlinking"
         const val KEY_EDITOR_THEME = "editor.theme"
         const val KEY_EDITOR_LINE_NUMBERS = "editor.lineNumbers"
+        const val KEY_EDITOR_FOLDING = "editor.folding"
 
         const val KEY_TERMINAL_FONT_SIZE = "terminal.integrated.fontSize"
         const val KEY_TERMINAL_CURSOR_STYLE = "terminal.integrated.cursorStyle"
@@ -203,6 +204,14 @@ class SettingsManager(private val context: Context) {
                 type = SettingType.ENUM,
                 defaultValue = "on",
                 options = listOf("on", "off", "relative")
+            ),
+            SettingDefinition(
+                key = KEY_EDITOR_FOLDING,
+                title = "Editor: Folding",
+                category = CAT_EDITOR,
+                description = "Controls whether the editor has code folding enabled.",
+                type = SettingType.BOOLEAN,
+                defaultValue = true
             ),
             SettingDefinition(
                 key = KEY_EDITOR_THEME,
