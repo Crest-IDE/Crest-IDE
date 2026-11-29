@@ -59,6 +59,8 @@ class MainViewModel : ViewModel() {
     private val _toastMessage = MutableStateFlow<String?>(null)
     val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
 
+    var onFileSavedListener: ((String) -> Unit)? = null
+
     fun showToastMessage(message: String) {
         _toastMessage.value = message
     }
@@ -467,6 +469,7 @@ class MainViewModel : ViewModel() {
                 _openTabs.value = _openTabs.value.map { tab ->
                     if (tab.id == filePath) tab.copy(isModified = false, isOrphaned = false) else tab
                 }
+                onFileSavedListener?.invoke(filePath)
             }.onFailure { ex ->
                 inFlightSaves.remove(filePath)
                 _toastMessage.value = "Save failed: ${ex.localizedMessage}"

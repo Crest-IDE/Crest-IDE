@@ -135,7 +135,13 @@ class MainActivity : ComponentActivity() {
                 }
 
                 DisposableEffect(extensionSystem) {
-                    onDispose { extensionSystem.dispose() }
+                    viewModel.onFileSavedListener = { path ->
+                        extensionSystem.notifyDocumentSaved(path)
+                    }
+                    onDispose {
+                        viewModel.onFileSavedListener = null
+                        extensionSystem.dispose()
+                    }
                 }
 
                 val lifecycleOwner = LocalLifecycleOwner.current
@@ -248,7 +254,6 @@ class MainActivity : ComponentActivity() {
                             val activePath = viewModel.activeTabId.value
                             if (activePath.isNotEmpty()) {
                                 viewModel.saveContent(context, activePath, content)
-                                extensionSystem.notifyDocumentSaved(activePath)
                             }
                         }
                     ).also { it.setExtensionTransport(extensionSystem.transport) }
