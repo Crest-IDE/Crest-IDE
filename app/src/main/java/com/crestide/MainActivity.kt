@@ -48,6 +48,7 @@ import com.crestide.runtime.RootfsManager
 import com.crestide.runtime.TerminalSessionManager
 import com.crestide.ui.MainViewModel
 import com.crestide.ui.TerminalScreen
+import com.crestide.ui.ExtensionsScreen
 import com.crestide.ui.SettingsScreen
 import com.crestide.ui.components.*
 import com.crestide.ui.components.StoragePermissionDialog
@@ -120,6 +121,7 @@ class MainActivity : ComponentActivity() {
                 val activeLanguage by viewModel.activeLanguage.collectAsState()
                 val showTerminal by viewModel.showTerminal.collectAsState()
                 val showSettings by viewModel.showSettings.collectAsState()
+                val showExtensions by viewModel.showExtensions.collectAsState()
 
                 var showCommandPalette by remember { mutableStateOf(false) }
                 var isTerminalMaximized by remember { mutableStateOf(false) }
@@ -612,6 +614,20 @@ class MainActivity : ComponentActivity() {
                         settingsManager = settingsManager,
                         onClose = {
                             viewModel.setShowSettings(false)
+                        },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = showExtensions,
+                    enter = androidx.compose.animation.fadeIn() + androidx.compose.animation.slideInVertically(initialOffsetY = { it / 8 }),
+                    exit = androidx.compose.animation.fadeOut() + androidx.compose.animation.slideOutVertically(targetOffsetY = { it / 8 })
+                ) {
+                    ExtensionsScreen(
+                        extensionSystem = extensionSystem,
+                        onClose = {
+                            viewModel.setShowExtensions(false)
                         },
                         modifier = Modifier.fillMaxSize()
                     )

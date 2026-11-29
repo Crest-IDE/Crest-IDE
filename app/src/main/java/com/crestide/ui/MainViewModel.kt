@@ -45,6 +45,9 @@ class MainViewModel : ViewModel() {
     private val _showSettings = MutableStateFlow(false)
     val showSettings: StateFlow<Boolean> = _showSettings.asStateFlow()
 
+    private val _showExtensions = MutableStateFlow(false)
+    val showExtensions: StateFlow<Boolean> = _showExtensions.asStateFlow()
+
     // Delete dialog states
     private val _showDeleteDialog = MutableStateFlow(false)
     val showDeleteDialog: StateFlow<Boolean> = _showDeleteDialog.asStateFlow()
@@ -492,6 +495,10 @@ class MainViewModel : ViewModel() {
 
     fun setShowSettings(show: Boolean) {
         _showSettings.value = show
+    }
+
+    fun setShowExtensions(show: Boolean) {
+        _showExtensions.value = show
     }
 
     fun createNewItemDirect(parentDir: File?, name: String, isFolder: Boolean, webView: WebView?, context: Context) {
