@@ -64,18 +64,21 @@ function createCrestApi(extensionId) {
   });
 }
 
-async function loadExtensionModule(extensionPath, mainFile) {
-  const normalizedBase = extensionPath.replace(/\/+$/, '');
-  const normalizedMain = mainFile.replace(/^\/+/, '');
-  const url = normalizedBase.startsWith('file://') || normalizedBase.startsWith('http')
-    ? `${normalizedBase}/${normalizedMain}`
-    : `file://${normalizedBase}/${normalizedMain}`;
+async function loadExtensionModule(extensionPath, mainFile, inlineSource) {
+  let source = inlineSource;
+  if (typeof source !== 'string') {
+    const normalizedBase = extensionPath.replace(/\/+$/, '');
+    const normalizedMain = mainFile.replace(/^\/+/, '');
+    const url = normalizedBase.startsWith('file://') || normalizedBase.startsWith('http')
+      ? `${normalizedBase}/${normalizedMain}`
+      : `file://${normalizedBase}/${normalizedMain}`;
 
-  const response = await fetch(url);
-  if (!response.ok && response.status !== 0) {
-    throw new Error(`Failed to fetch extension entry '${url}' (${response.status})`);
+    const response = await fetch(url);
+    if (!response.ok && response.status !== 0) {
+      throw new Error(`Failed to fetch extension entry '${url}' (${response.status})`);
+    }
+    source = await response.text();
   }
-  const source = await response.text();
   const module = { exports: {} };
   const factory = new Function('module', 'exports', 'crest', source);
   return { factory, module };
@@ -111,7 +114,8 @@ async function handleIncomingMessage(rawJson) {
       const api = createCrestApi(extensionId);
       const { factory, module } = await loadExtensionModule(
         params.extensionPath,
-        params.main
+        params.main,
+        params.source
       );
       factory(module, module.exports, api);
       const exported = module.exports;

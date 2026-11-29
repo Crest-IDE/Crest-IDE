@@ -69,6 +69,13 @@ class ExtensionHost(
         return runCatching {
             val activeTransport = transport
             if (ext.manifest.hasScriptEntrypoint && activeTransport != null) {
+                val mainRelPath = ext.manifest.main!!
+                val mainFile = java.io.File(ext.rootDir, mainRelPath)
+                val sourceCode = if (mainFile.exists() && mainFile.isFile) {
+                    mainFile.readText()
+                } else {
+                    throw IllegalStateException("Missing extension entrypoint: $mainRelPath")
+                }
                 val req = RpcRequest(
                     id = UUID.randomUUID().toString(),
                     extensionId = ext.id,
@@ -76,7 +83,8 @@ class ExtensionHost(
                     method = "activate",
                     params = JSONObject().apply {
                         put("extensionPath", ext.rootDir.absolutePath)
-                        put("main", ext.manifest.main)
+                        put("main", mainRelPath)
+                        put("source", sourceCode)
                     }
                 )
                 activeTransport.sendToExtension(req.toJson())
