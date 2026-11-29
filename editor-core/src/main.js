@@ -54,6 +54,7 @@ import './styles.css';
   const fileBuffers = new Map();
   let isHighlighterAttached = false;
   let activeHighlighterGrammar = null;
+  let syntaxLoadSeq = 0;
   const container = document.getElementById('editor-container') || document.body;
 
   async function ensureSyntaxHighlighter(langOrPath) {
@@ -64,16 +65,24 @@ import './styles.css';
       : langOrPath;
     const grammar = registry.getGrammarName(langId) || langId;
 
-    if (isHighlighterAttached && activeHighlighterGrammar === grammar && highlighter) {
+    const parserReady = highlighter && typeof highlighter.isLanguageReady === 'function'
+      ? highlighter.isLanguageReady()
+      : Boolean(highlighter);
+    if (isHighlighterAttached && activeHighlighterGrammar === grammar && highlighter && parserReady) {
       return;
     }
 
+    const requestSeq = ++syntaxLoadSeq;
     try {
       await TreeSitterHighlighter.init();
+      if (requestSeq !== syntaxLoadSeq) return;
+
       if (!highlighter) {
         highlighter = new TreeSitterHighlighter(grammar);
       }
       const loaded = await TreeSitterHighlighter.loadLanguage(grammar);
+      if (requestSeq !== syntaxLoadSeq) return;
+
       if (loaded) {
         highlighter.setLanguage(grammar);
         activeHighlighterGrammar = grammar;
@@ -81,6 +90,8 @@ import './styles.css';
           editorView.setTokensProvider(highlighter);
           isHighlighterAttached = true;
         }
+      } else {
+        activeHighlighterGrammar = null;
       }
     } catch (err) {
       console.warn('[Crest-IDE] Failed to load Tree-sitter grammar for', grammar, err);
