@@ -12,9 +12,12 @@ import { LanguageConfigurationRegistry } from '@mythic/core/language/LanguageCon
 import { TreeSitterHighlighter } from '@mythic/syntax/TreeSitterHighlighter';
 import '@mythic/view/editor.css';
 import './styles.css';
+import { initExtensionHostBridge } from './extensions/ExtensionHostBridge';
 
 (function() {
   'use strict';
+
+  initExtensionHostBridge();
 
   // Polyfills for Android WebView compatibility
   if (typeof window.matchMedia !== 'function') {

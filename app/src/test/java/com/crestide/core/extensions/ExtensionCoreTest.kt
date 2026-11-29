@@ -1,0 +1,171 @@
+package com.crestide.core.extensions
+
+import com.crestide.core.extensions.contributions.ContributionApplier
+import com.crestide.core.extensions.host.CapabilityGranter
+import com.crestide.core.extensions.host.ExtensionHost
+import com.crestide.core.extensions.host.RpcProxyId
+import com.crestide.core.extensions.host.RpcRequest
+import com.crestide.core.extensions.loader.ExtensionManifestParser
+import com.crestide.core.extensions.loader.ExtensionRegistry
+import com.crestide.core.extensions.loader.ExtensionScanner
+import com.crestide.core.extensions.model.Disposable
+import com.crestide.core.extensions.model.ExtensionCapability
+import com.crestide.core.extensions.model.ExtensionState
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+
+class ExtensionCoreTest {
+
+    @get:Rule
+    val tempFolder = TemporaryFolder()
+
+    @Test
+    fun `parses valid manifest with capabilities and contributions`() {
+        val json = """
+            {
+              "schemaVersion": 1,
+              "id": "crest.python-pack",
+              "name": "Python Pack",
+              "version": "1.0.0",
+              "main": "dist/extension.js",
+              "activationEvents": ["onLanguage:python"],
+              "capabilities": ["commands", "editor:read"],
+              "contributes": {
+                "commands": [
+                  { "command": "python.run", "title": "Run Python File", "category": "Python" }
+                ],
+                "languages": [
+                  { "id": "python", "extensions": [".py"], "grammar": "grammars/python.wasm" }
+                ],
+                "themes": [
+                  { "id": "crest-dark", "label": "Crest Dark", "path": "themes/dark.json" }
+                ]
+              }
+            }
+        """.trimIndent()
+
+        val result = ExtensionManifestParser.parse(json)
+        assertTrue(result.isSuccess)
+        val manifest = result.getOrThrow()
+        assertEquals("crest.python-pack", manifest.id)
+        assertTrue(ExtensionCapability.COMMANDS in manifest.capabilities)
+        assertEquals(1, manifest.contributes.commands.size)
+        assertEquals(1, manifest.contributes.languages.size)
+        assertEquals(1, manifest.contributes.themes.size)
+    }
+
+    @Test
+    fun `rejects path traversal and unsupported schema versions`() {
+        val traversalJson = """
+            {
+              "schemaVersion": 1,
+              "id": "bad.ext",
+              "name": "Bad",
+              "version": "1.0.0",
+              "main": "../../etc/passwd"
+            }
+        """.trimIndent()
+        assertTrue(ExtensionManifestParser.parse(traversalJson).isFailure)
+
+        val futureSchemaJson = """
+            {
+              "schemaVersion": 99,
+              "id": "future.ext",
+              "name": "Future",
+              "version": "1.0.0"
+            }
+        """.trimIndent()
+        assertTrue(ExtensionManifestParser.parse(futureSchemaJson).isFailure)
+    }
+
+    @Test
+    fun `registry applies and disposes contributions on state changes`() {
+        val extDir = tempFolder.newFolder("sample-ext")
+        File(extDir, "extension.json").writeText(
+            """
+            {
+              "schemaVersion": 1,
+              "id": "crest.sample",
+              "name": "Sample",
+              "version": "0.1.0",
+              "activationEvents": ["onCommand:sample.hello"],
+              "capabilities": ["commands"]
+            }
+            """.trimIndent()
+        )
+
+        var disposed = false
+        var appliedCount = 0
+        val applier = ContributionApplier {
+            appliedCount++
+            Disposable { disposed = true }
+        }
+
+        val registry = ExtensionRegistry(ExtensionScanner(tempFolder.root), listOf(applier))
+        registry.refresh()
+
+        assertEquals(1, registry.extensions.value.size)
+        assertEquals(1, appliedCount)
+        assertFalse(disposed)
+
+        registry.updateState("crest.sample", ExtensionState.DISABLED)
+        assertTrue(disposed)
+    }
+
+    @Test
+    fun `extension host enforces capabilities on rpc calls`() {
+        val extDir = tempFolder.newFolder("cap-ext")
+        File(extDir, "extension.json").writeText(
+            """
+            {
+              "schemaVersion": 1,
+              "id": "crest.cap",
+              "name": "Cap Test",
+              "version": "0.1.0",
+              "activationEvents": ["onLanguage:kotlin"],
+              "capabilities": ["editor:read"]
+            }
+            """.trimIndent()
+        )
+
+        val registry = ExtensionRegistry(ExtensionScanner(tempFolder.root))
+        registry.refresh()
+
+        val host = ExtensionHost(registry, CapabilityGranter())
+        host.registerHandler(RpcProxyId.MAIN_THREAD_EDITOR, "getText", ExtensionCapability.EDITOR_READ) { _, _ ->
+            "fun main() {}"
+        }
+        host.registerHandler(RpcProxyId.MAIN_THREAD_WORKSPACE, "writeFile", ExtensionCapability.WORKSPACE_WRITE) { _, _ ->
+            true
+        }
+
+        host.onActivationEvent("onLanguage:kotlin")
+        assertEquals(ExtensionState.ACTIVE, registry.getById("crest.cap")?.state)
+
+        val allowedReq = RpcRequest(
+            id = "1",
+            extensionId = "crest.cap",
+            proxyId = RpcProxyId.MAIN_THREAD_EDITOR.value,
+            method = "getText"
+        ).toJson()
+        val allowedResp = JSONObject(host.handleIncomingRpc(allowedReq))
+        assertEquals("fun main() {}", allowedResp.getString("result"))
+
+        val deniedReq = RpcRequest(
+            id = "2",
+            extensionId = "crest.cap",
+            proxyId = RpcProxyId.MAIN_THREAD_WORKSPACE.value,
+            method = "writeFile"
+        ).toJson()
+        val deniedResp = JSONObject(host.handleIncomingRpc(deniedReq))
+        assertNotNull(deniedResp.optJSONObject("error"))
+        assertTrue(deniedResp.getJSONObject("error").getString("message").contains("workspace:write"))
+    }
+}

@@ -59,6 +59,10 @@ class MainViewModel : ViewModel() {
     private val _toastMessage = MutableStateFlow<String?>(null)
     val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
 
+    fun showToastMessage(message: String) {
+        _toastMessage.value = message
+    }
+
     fun clearToastMessage() {
         _toastMessage.value = null
     }
