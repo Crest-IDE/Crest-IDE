@@ -42,8 +42,6 @@ class CommandContributionApplier(
             registeredIds.add(contrib.command)
         }
 
-        // Note: CommandRegistry currently does not have unregister(id);
-        // when we add unregister(id) to CommandRegistry, dispose() will remove them cleanly.
         return Disposable {
             registeredIds.forEach { commandRegistry.unregister(it) }
             registeredIds.clear()

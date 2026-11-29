@@ -21,7 +21,14 @@ class ExtensionScanner(
             ?.sortedBy { it.name }
             ?: return emptyList()
 
-        return candidates.mapNotNull { dir -> scanDirectory(dir, disabledIds) }
+        val seenIds = hashSetOf<String>()
+        return candidates.mapNotNull { dir ->
+            val ext = scanDirectory(dir, disabledIds) ?: return@mapNotNull null
+            if (!seenIds.add(ext.id)) {
+                return@mapNotNull null
+            }
+            ext
+        }
     }
 
     private fun scanDirectory(dir: File, disabledIds: Set<String>): InstalledExtension? {
