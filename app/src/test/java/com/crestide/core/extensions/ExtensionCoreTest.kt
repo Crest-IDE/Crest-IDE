@@ -168,4 +168,110 @@ class ExtensionCoreTest {
         assertNotNull(deniedResp.optJSONObject("error"))
         assertTrue(deniedResp.getJSONObject("error").getString("message").contains("workspace:write"))
     }
+
+    @Test
+    fun `allows double-dot filenames and deduplicates extension ids`() {
+        val valid = ExtensionManifestParser.parse(
+            """
+            {
+              "schemaVersion": 1,
+              "id": "crest.dots",
+              "name": "Dots",
+              "version": "1.0.0",
+              "main": "dist/foo..bar.js"
+            }
+            """.trimIndent()
+        )
+        assertTrue(valid.isSuccess)
+
+        val dirA = tempFolder.newFolder("a-ext")
+        val dirB = tempFolder.newFolder("b-ext")
+        val manifest = """
+            {
+              "schemaVersion": 1,
+              "id": "crest.dup",
+              "name": "Dup",
+              "version": "1.0.0"
+            }
+        """.trimIndent()
+        File(dirA, "extension.json").writeText(manifest)
+        File(dirB, "extension.json").writeText(manifest)
+
+        val scanned = ExtensionScanner(tempFolder.root).scanAll()
+        assertEquals(1, scanned.size)
+    }
+
+    @Test
+    fun `host rejects spoofed token and marks worker activation errors`() {
+        val extDir = tempFolder.newFolder("auth-ext")
+        File(extDir, "main.js").writeText("exports.activate = function() {};")
+        File(extDir, "extension.json").writeText(
+            """
+            {
+              "schemaVersion": 1,
+              "id": "crest.auth",
+              "name": "Auth",
+              "version": "0.1.0",
+              "main": "main.js",
+              "capabilities": ["editor:read"]
+            }
+            """.trimIndent()
+        )
+
+        val registry = ExtensionRegistry(ExtensionScanner(tempFolder.root))
+        registry.refresh()
+
+        var incomingHandler: ((String) -> Unit)? = null
+        val sentMessages = mutableListOf<String>()
+        var deactivatedId: String? = null
+        val fakeTransport = object : com.crestide.core.extensions.host.ExtensionTransport {
+            override fun sendToExtension(messageJson: String) {
+                sentMessages.add(messageJson)
+            }
+            override fun setIncomingHandler(handler: (String) -> Unit) {
+                incomingHandler = handler
+            }
+            override fun dispose() {}
+        }
+
+        val host = ExtensionHost(
+            registry = registry,
+            capabilityGranter = CapabilityGranter(),
+            transport = fakeTransport,
+            onDeactivated = { deactivatedId = it }
+        )
+        host.registerHandler(RpcProxyId.MAIN_THREAD_EDITOR, "getText", ExtensionCapability.EDITOR_READ) { _, _ -> "ok" }
+
+        assertTrue(host.activate("crest.auth"))
+        val activateMsg = JSONObject(sentMessages.first())
+        val activateRpcId = activateMsg.getString("id")
+
+        // Spoofed RPC without matching token must be rejected
+        val spoofed = RpcRequest(
+            id = "99",
+            extensionId = "crest.auth",
+            proxyId = RpcProxyId.MAIN_THREAD_EDITOR.value,
+            method = "getText",
+            authToken = "wrong-token"
+        ).toJson()
+        val spoofedResp = JSONObject(host.handleIncomingRpc(spoofed))
+        assertTrue(spoofedResp.getJSONObject("error").getString("message").contains("auth token"))
+
+        // Deactivate triggers cleanup callback
+        host.deactivate("crest.auth")
+        assertEquals("crest.auth", deactivatedId)
+
+        // Re-activate and simulate worker-side activation failure
+        assertTrue(host.activate("crest.auth"))
+        val secondActivateId = JSONObject(sentMessages.last()).getString("id")
+        incomingHandler?.invoke(
+            JSONObject().apply {
+                put("jsonrpc", "2.0")
+                put("id", secondActivateId)
+                put("error", JSONObject().put("message", "SyntaxError in main.js"))
+            }.toString()
+        )
+        assertEquals(ExtensionState.ERROR, registry.getById("crest.auth")?.state)
+        assertNotNull(activateRpcId)
+    }
 }

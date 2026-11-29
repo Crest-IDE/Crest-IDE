@@ -24,39 +24,59 @@ function workerLog(level, message) {
   );
 }
 
-function sendRpcRequest(extensionId, proxy, method, params = {}) {
+function sendRpcRequest(extensionId, token, proxy, method, params = {}) {
   const id = `ext_${nextRpcId++}`;
   return new Promise((resolve, reject) => {
     pendingRequests.set(id, { resolve, reject });
-    self.postMessage(
-      JSON.stringify({
-        jsonrpc: '2.0',
-        id,
-        extensionId,
-        proxy,
-        method,
-        params
-      })
-    );
+    const payload = {
+      jsonrpc: '2.0',
+      id,
+      extensionId,
+      proxy,
+      method,
+      params
+    };
+    if (token) {
+      payload.token = token;
+    }
+    self.postMessage(JSON.stringify(payload));
   });
 }
 
-function createCrestApi(extensionId) {
+function sendLifecycleResponse(id, result, errorMessage) {
+  if (!id) return;
+  const payload = { jsonrpc: '2.0', id };
+  if (errorMessage) {
+    payload.error = { message: String(errorMessage) };
+  } else {
+    payload.result = result ?? true;
+  }
+  self.postMessage(JSON.stringify(payload));
+}
+
+function createCrestApi(extensionId, token) {
   return Object.freeze({
     commands: Object.freeze({
       registerCommand(commandId, callback) {
         if (typeof callback !== 'function') {
           throw new TypeError('Command callback must be a function');
         }
+        const existing = commandCallbacks.get(commandId);
+        if (existing && existing.extensionId !== extensionId) {
+          throw new Error(`Command '${commandId}' is already registered by '${existing.extensionId}'`);
+        }
         commandCallbacks.set(commandId, { extensionId, callback });
         return {
           dispose() {
-            commandCallbacks.delete(commandId);
+            const current = commandCallbacks.get(commandId);
+            if (current && current.extensionId === extensionId) {
+              commandCallbacks.delete(commandId);
+            }
           }
         };
       },
       executeCommand(commandId, args = {}) {
-        return sendRpcRequest(extensionId, 'MainThreadCommands', 'execute', {
+        return sendRpcRequest(extensionId, token, 'MainThreadCommands', 'execute', {
           commandId,
           args
         });
@@ -64,7 +84,7 @@ function createCrestApi(extensionId) {
     }),
     window: Object.freeze({
       showMessage(message, level = 'info') {
-        return sendRpcRequest(extensionId, 'MainThreadWindow', 'showMessage', {
+        return sendRpcRequest(extensionId, token, 'MainThreadWindow', 'showMessage', {
           message: String(message),
           level
         });
@@ -72,15 +92,15 @@ function createCrestApi(extensionId) {
     }),
     editor: Object.freeze({
       getText() {
-        return sendRpcRequest(extensionId, 'MainThreadEditor', 'getText');
+        return sendRpcRequest(extensionId, token, 'MainThreadEditor', 'getText');
       },
       setText(text) {
-        return sendRpcRequest(extensionId, 'MainThreadEditor', 'setText', {
+        return sendRpcRequest(extensionId, token, 'MainThreadEditor', 'setText', {
           text: String(text)
         });
       },
       insertText(text) {
-        return sendRpcRequest(extensionId, 'MainThreadEditor', 'insertText', {
+        return sendRpcRequest(extensionId, token, 'MainThreadEditor', 'insertText', {
           text: String(text)
         });
       },
@@ -88,16 +108,16 @@ function createCrestApi(extensionId) {
         if (!Array.isArray(edits)) {
           throw new TypeError('applyEdits expects an array of edits');
         }
-        return sendRpcRequest(extensionId, 'MainThreadEditor', 'applyEdits', { edits });
+        return sendRpcRequest(extensionId, token, 'MainThreadEditor', 'applyEdits', { edits });
       },
       setDecorations(key, items) {
-        return sendRpcRequest(extensionId, 'MainThreadEditor', 'setDecorations', {
+        return sendRpcRequest(extensionId, token, 'MainThreadEditor', 'setDecorations', {
           key: String(key),
           items: Array.isArray(items) ? items : []
         });
       },
       clearDecorations(key) {
-        return sendRpcRequest(extensionId, 'MainThreadEditor', 'clearDecorations', {
+        return sendRpcRequest(extensionId, token, 'MainThreadEditor', 'clearDecorations', {
           key: String(key)
         });
       },
@@ -129,7 +149,7 @@ function createCrestApi(extensionId) {
   });
 }
 
-async function loadExtensionModule(extensionPath, mainFile, inlineSource) {
+async function loadExtensionModule(extensionPath, mainFile, inlineSource, hasNetwork) {
   let source = inlineSource;
   if (typeof source !== 'string') {
     const normalizedBase = extensionPath.replace(/\/+$/, '');
@@ -145,7 +165,12 @@ async function loadExtensionModule(extensionPath, mainFile, inlineSource) {
     source = await response.text();
   }
   const module = { exports: {} };
-  const factory = new Function('module', 'exports', 'crest', source);
+  // Shadow worker globals so extensions cannot bypass RPC or network capability checks.
+  const argNames = ['module', 'exports', 'crest', 'self', 'postMessage', 'importScripts'];
+  if (!hasNetwork) {
+    argNames.push('fetch', 'WebSocket', 'XMLHttpRequest');
+  }
+  const factory = new Function(...argNames, source);
   return { factory, module };
 }
 
@@ -154,15 +179,19 @@ async function handleIncomingMessage(msg) {
 
   // Handle incoming host -> extension lifecycle or command calls
   if (msg.proxy === 'ExtHostLifecycle' && msg.method === 'activate') {
-    const { extensionId, params } = msg;
-    if (activeExtensions.has(extensionId)) return;
+    const { extensionId, params = {} } = msg;
+    if (activeExtensions.has(extensionId)) {
+      sendLifecycleResponse(msg.id, { ok: true });
+      return;
+    }
 
     try {
-      const api = createCrestApi(extensionId);
+      const api = createCrestApi(extensionId, params.token);
       const { factory, module } = await loadExtensionModule(
         params.extensionPath,
         params.main,
-        params.source
+        params.source,
+        Boolean(params.hasNetwork)
       );
       factory(module, module.exports, api);
       const exported = module.exports;
@@ -172,8 +201,11 @@ async function handleIncomingMessage(msg) {
       }
       activeExtensions.set(extensionId, { exported, context });
       workerLog('info', `Activated extension: ${extensionId}`);
+      sendLifecycleResponse(msg.id, { ok: true });
     } catch (err) {
-      workerLog('error', `Failed to activate ${extensionId}: ${err?.message || err}`);
+      const message = err?.message || String(err);
+      workerLog('error', `Failed to activate ${extensionId}: ${message}`);
+      sendLifecycleResponse(msg.id, null, message);
     }
     return;
   }
@@ -188,20 +220,31 @@ async function handleIncomingMessage(msg) {
         commandCallbacks.delete(cmdId);
       }
     }
-    for (const [id, entry] of openListeners.entries()) {
-      if (entry.extensionId === msg.extensionId) openListeners.delete(id);
+    for (const [id, listenerEntry] of openListeners.entries()) {
+      if (listenerEntry.extensionId === msg.extensionId) openListeners.delete(id);
     }
-    for (const [id, entry] of changeListeners.entries()) {
-      if (entry.extensionId === msg.extensionId) changeListeners.delete(id);
+    for (const [id, listenerEntry] of changeListeners.entries()) {
+      if (listenerEntry.extensionId === msg.extensionId) changeListeners.delete(id);
     }
-    for (const [id, entry] of saveListeners.entries()) {
-      if (entry.extensionId === msg.extensionId) saveListeners.delete(id);
+    for (const [id, listenerEntry] of saveListeners.entries()) {
+      if (listenerEntry.extensionId === msg.extensionId) saveListeners.delete(id);
+    }
+    // Dispose context.subscriptions in reverse order (VS Code DisposableStore pattern).
+    const subs = Array.isArray(entry.context?.subscriptions) ? entry.context.subscriptions : [];
+    for (let i = subs.length - 1; i >= 0; i--) {
+      try {
+        if (subs[i] && typeof subs[i].dispose === 'function') {
+          subs[i].dispose();
+        }
+      } catch (err) {
+        workerLog('error', `Subscription dispose error (${msg.extensionId}): ${err?.message || err}`);
+      }
     }
     if (typeof entry.exported?.deactivate === 'function') {
       try {
         await entry.exported.deactivate();
       } catch (err) {
-        console.error(`[ExtensionWorker] Deactivate error (${msg.extensionId}):`, err);
+        workerLog('error', `Deactivate error (${msg.extensionId}): ${err?.message || err}`);
       }
     }
     return;
@@ -262,7 +305,16 @@ async function handleIncomingMessage(msg) {
   }
 }
 
-let lifecycleQueue = Promise.resolve();
+const extensionQueues = new Map();
+
+function enqueueForExtension(extensionId, task) {
+  const key = extensionId || '__global__';
+  const prev = extensionQueues.get(key) || Promise.resolve();
+  const next = prev
+    .then(task)
+    .catch((err) => workerLog('error', `Dispatch error (${key}): ${err?.message || err}`));
+  extensionQueues.set(key, next);
+}
 
 self.onmessage = (event) => {
   let parsed = null;
@@ -285,14 +337,6 @@ self.onmessage = (event) => {
     return;
   }
 
-  // Serialize activate/deactivate before command execution, without blocking on async command awaits.
-  if (parsed.proxy === 'ExtHostLifecycle') {
-    lifecycleQueue = lifecycleQueue
-      .then(() => handleIncomingMessage(parsed))
-      .catch((err) => workerLog('error', `Lifecycle error: ${err?.message || err}`));
-  } else {
-    lifecycleQueue
-      .then(() => handleIncomingMessage(parsed))
-      .catch((err) => workerLog('error', `Dispatch error: ${err?.message || err}`));
-  }
+  // Serialize lifecycle/commands per extension so one slow extension doesn't stall others.
+  enqueueForExtension(parsed.extensionId, () => handleIncomingMessage(parsed));
 };

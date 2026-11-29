@@ -13,10 +13,13 @@ import java.util.UUID
 class ExtensionHost(
     private val registry: ExtensionRegistry,
     private val capabilityGranter: CapabilityGranter,
-    private val transport: ExtensionTransport? = null
+    private val transport: ExtensionTransport? = null,
+    private val onDeactivated: ((String) -> Unit)? = null
 ) {
     private val activeExtensionIds = linkedSetOf<String>()
     private val asyncHandlers = mutableMapOf<Pair<String, String>, AsyncRpcHandler>()
+    private val authTokens = mutableMapOf<String, String>()
+    private val pendingActivations = mutableMapOf<String, String>()
 
     fun interface RpcHandler {
         fun handle(extensionId: String, params: JSONObject): Any?
@@ -33,6 +36,7 @@ class ExtensionHost(
 
     init {
         transport?.setIncomingHandler { raw ->
+            if (handleIncomingResponse(raw)) return@setIncomingHandler
             dispatchIncomingRpc(raw) { response ->
                 transport.sendToExtension(response.toJson())
             }
@@ -118,21 +122,31 @@ class ExtensionHost(
             val activeTransport = transport
             if (ext.manifest.hasScriptEntrypoint && activeTransport != null) {
                 val mainRelPath = ext.manifest.main!!
-                val mainFile = java.io.File(ext.rootDir, mainRelPath)
+                val canonicalRoot = ext.rootDir.canonicalFile
+                val mainFile = java.io.File(ext.rootDir, mainRelPath).canonicalFile
+                require(mainFile.toPath().startsWith(canonicalRoot.toPath())) {
+                    "Extension entrypoint escapes root directory: $mainRelPath"
+                }
                 val sourceCode = if (mainFile.exists() && mainFile.isFile) {
                     mainFile.readText()
                 } else {
                     throw IllegalStateException("Missing extension entrypoint: $mainRelPath")
                 }
+                val rpcId = UUID.randomUUID().toString()
+                val token = UUID.randomUUID().toString()
+                authTokens[ext.id] = token
+                pendingActivations[rpcId] = ext.id
                 val req = RpcRequest(
-                    id = UUID.randomUUID().toString(),
+                    id = rpcId,
                     extensionId = ext.id,
                     proxyId = RpcProxyId.EXT_HOST_LIFECYCLE.value,
                     method = "activate",
                     params = JSONObject().apply {
-                        put("extensionPath", ext.rootDir.absolutePath)
+                        put("extensionPath", canonicalRoot.absolutePath)
                         put("main", mainRelPath)
                         put("source", sourceCode)
+                        put("token", token)
+                        put("hasNetwork", ExtensionCapability.NETWORK in ext.manifest.capabilities)
                     }
                 )
                 activeTransport.sendToExtension(req.toJson())
@@ -141,6 +155,7 @@ class ExtensionHost(
             registry.updateState(ext.id, ExtensionState.ACTIVE)
             true
         }.getOrElse { err ->
+            authTokens.remove(ext.id)
             registry.updateState(ext.id, ExtensionState.ERROR, err.message ?: "Activation failed")
             false
         }
@@ -149,6 +164,7 @@ class ExtensionHost(
     @Synchronized
     fun deactivate(extensionId: String) {
         if (!activeExtensionIds.remove(extensionId)) return
+        authTokens.remove(extensionId)
         val activeTransport = transport
         if (activeTransport != null) {
             val req = RpcRequest(
@@ -159,12 +175,44 @@ class ExtensionHost(
             )
             runCatching { activeTransport.sendToExtension(req.toJson()) }
         }
+        runCatching { onDeactivated?.invoke(extensionId) }
         registry.updateState(extensionId, ExtensionState.DISABLED)
+    }
+
+    @Synchronized
+    private fun handleIncomingResponse(rawJson: String): Boolean {
+        val obj = runCatching { JSONObject(rawJson) }.getOrNull() ?: return false
+        if (obj.has("method") || obj.has("proxy")) return false
+        val id = obj.optString("id")
+        if (id.isEmpty()) return false
+        val extId = pendingActivations.remove(id) ?: return true
+        val errorObj = obj.optJSONObject("error")
+        if (errorObj != null) {
+            activeExtensionIds.remove(extId)
+            authTokens.remove(extId)
+            registry.updateState(
+                extId,
+                ExtensionState.ERROR,
+                errorObj.optString("message", "Activation failed in worker")
+            )
+        }
+        return true
     }
 
     fun dispatchIncomingRpc(rawJson: String, onResponse: (RpcResponse) -> Unit) {
         val request = runCatching { RpcRequest.fromJson(rawJson) }.getOrElse { err ->
             onResponse(RpcResponse(id = "", error = "Malformed RPC request: ${err.message}"))
+            return
+        }
+
+        val expectedToken = synchronized(this) { authTokens[request.extensionId] }
+        if (expectedToken != null && request.authToken != expectedToken) {
+            onResponse(
+                RpcResponse(
+                    id = request.id,
+                    error = "Invalid RPC auth token for extension '${request.extensionId}'"
+                )
+            )
             return
         }
 

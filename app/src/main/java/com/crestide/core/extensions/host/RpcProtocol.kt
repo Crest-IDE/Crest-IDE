@@ -21,7 +21,8 @@ data class RpcRequest(
     val extensionId: String,
     val proxyId: String,
     val method: String,
-    val params: JSONObject = JSONObject()
+    val params: JSONObject = JSONObject(),
+    val authToken: String? = null
 ) {
     fun toJson(): String = JSONObject().apply {
         put("jsonrpc", "2.0")
@@ -30,6 +31,9 @@ data class RpcRequest(
         put("proxy", proxyId)
         put("method", method)
         put("params", params)
+        if (authToken != null) {
+            put("token", authToken)
+        }
     }.toString()
 
     companion object {
@@ -40,7 +44,8 @@ data class RpcRequest(
                 extensionId = obj.getString("extensionId"),
                 proxyId = obj.getString("proxy"),
                 method = obj.getString("method"),
-                params = obj.optJSONObject("params") ?: JSONObject()
+                params = obj.optJSONObject("params") ?: JSONObject(),
+                authToken = obj.optString("token").takeIf { it.isNotEmpty() }
             )
         }
     }

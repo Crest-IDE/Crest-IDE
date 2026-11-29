@@ -159,10 +159,14 @@ object ExtensionManifestParser {
     }
 
     private fun validateRelativePath(path: String, fieldName: String) {
-        require(!path.startsWith("/") && !path.contains("..")) {
+        val normalized = path.replace('\\', '/')
+        val hasTraversalSegment = normalized.split('/').any { it == ".." }
+        val isAbsoluteOrDrive = normalized.startsWith("/") || WINDOWS_DRIVE_PREFIX.containsMatchIn(normalized)
+        require(!isAbsoluteOrDrive && !hasTraversalSegment) {
             "Unsafe relative path in '$fieldName': $path"
         }
     }
 
     private val VALID_ID_REGEX = Regex("^[a-zA-Z0-9._-]+$")
+    private val WINDOWS_DRIVE_PREFIX = Regex("^[a-zA-Z]:")
 }

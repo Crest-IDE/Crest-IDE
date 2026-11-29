@@ -48,8 +48,37 @@ class ExtensionSystemManager(
     val host = ExtensionHost(
         registry = registry,
         capabilityGranter = CapabilityGranter(),
-        transport = transport
+        transport = transport,
+        onDeactivated = { extId ->
+            mainHandler.post {
+                val wv = MythicBridge.getActiveWebView() ?: return@post
+                val js = "if (window.CrestEditorAPI && window.CrestEditorAPI.disposeExtensionDecorations) { " +
+                    "window.CrestEditorAPI.disposeExtensionDecorations(" + JSONObject.quote(extId) + "); }"
+                wv.evaluateJavascript(js, null)
+            }
+        }
     ).apply {
+        registerAsyncHandler(
+            proxyId = RpcProxyId.MAIN_THREAD_COMMANDS,
+            method = "execute",
+            requiredCapability = ExtensionCapability.COMMANDS
+        ) { _, params, resolve, reject ->
+            val commandId = params.optString("commandId")
+            if (commandId.isEmpty()) {
+                reject("Missing 'commandId'")
+                return@registerAsyncHandler
+            }
+            mainHandler.post {
+                val cmd = commandRegistry.getCommands().firstOrNull { it.id == commandId }
+                if (cmd == null) {
+                    reject("Unknown command '$commandId'")
+                } else {
+                    commandRegistry.execute(cmd)
+                    resolve(true)
+                }
+            }
+        }
+
         registerHandler(
             proxyId = RpcProxyId.MAIN_THREAD_WINDOW,
             method = "showMessage"
@@ -127,7 +156,7 @@ class ExtensionSystemManager(
                     reject("No active editor")
                 } else {
                     val js = "if (window.CrestEditorAPI && window.CrestEditorAPI.applyEdits) { " +
-                        "window.CrestEditorAPI.applyEdits(" + edits.toString() + "); }"
+                        "window.CrestEditorAPI.applyEdits(JSON.parse(" + JSONObject.quote(edits.toString()) + ")); }"
                     wv.evaluateJavascript(js) { resolve(true) }
                 }
             }
@@ -149,7 +178,7 @@ class ExtensionSystemManager(
                         "window.CrestEditorAPI.setDecorations(" +
                         JSONObject.quote(extId) + ", " +
                         JSONObject.quote(key) + ", " +
-                        items.toString() + "); }"
+                        "JSON.parse(" + JSONObject.quote(items.toString()) + ")); }"
                     wv.evaluateJavascript(js) { resolve(true) }
                 }
             }
