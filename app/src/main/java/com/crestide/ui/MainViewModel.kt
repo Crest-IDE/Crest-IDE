@@ -11,7 +11,10 @@ import com.crestide.ui.components.FileTreeItem
 import com.crestide.workspace.ProjectFileIndex
 import com.crestide.workspace.WorkspaceManager
 import com.crestide.workspace.WorkspaceFileWatcher
+import com.crestide.core.settings.SettingsManager
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -61,6 +64,7 @@ class MainViewModel : ViewModel() {
     }
 
     fun loadWorkspace(context: Context, webView: WebView? = null) {
+        storeAppContext(context)
         startFileWatcher(context)
         viewModelScope.launch(Dispatchers.IO) {
             val workspaceDir = WorkspaceManager.getWorkspaceDir(context)
@@ -353,6 +357,95 @@ class MainViewModel : ViewModel() {
             } else {
                 tab
             }
+        }
+
+        // Trigger auto-save if newly dirty and mode is afterDelay
+        if (isModified) {
+            scheduleAutoSaveAfterDelay()
+        }
+    }
+
+    // =========================================================================
+    // AUTO-SAVE ENGINE
+    // Reads files.autoSave and files.autoSaveDelay from SettingsManager and
+    // performs debounced saves after content changes, focus loss, or app switch.
+    // =========================================================================
+
+    private var autoSaveJob: Job? = null
+    private var settingsManagerRef: SettingsManager? = null
+    private var appContextRef: Context? = null
+
+    /**
+     * Must be called once from MainActivity after SettingsManager is available.
+     */
+    fun initAutoSave(settingsManager: SettingsManager) {
+        settingsManagerRef = settingsManager
+    }
+
+    /** Stash app context for background auto-save (called from loadWorkspace). */
+    private fun storeAppContext(context: Context) {
+        if (appContextRef == null) {
+            appContextRef = context.applicationContext
+        }
+    }
+
+    /**
+     * Schedules a debounced auto-save for the active dirty tab if
+     * files.autoSave == "afterDelay". Cancels any pending timer first
+     * so only the latest keystroke burst triggers a write.
+     */
+    private fun scheduleAutoSaveAfterDelay() {
+        val sm = settingsManagerRef ?: return
+        val ctx = appContextRef ?: return
+        val mode = sm.getOrDefault<String>(SettingsManager.KEY_FILES_AUTOSAVE, "off")
+        if (mode != "afterDelay") return
+
+        autoSaveJob?.cancel()
+        autoSaveJob = viewModelScope.launch {
+            val delayMs = sm.getOrDefault<Int>(SettingsManager.KEY_FILES_AUTOSAVE_DELAY, 1000).toLong()
+            delay(delayMs)
+            autoSaveActiveDirtyTab(ctx, MythicBridge.getActiveWebView())
+        }
+    }
+
+    /**
+     * Called from the host Activity when the editor WebView loses focus
+     * (e.g. user taps terminal, drawer, or settings).
+     */
+    fun onEditorFocusLost() {
+        val sm = settingsManagerRef ?: return
+        val mode = sm.getOrDefault<String>(SettingsManager.KEY_FILES_AUTOSAVE, "off")
+        if (mode == "onFocusChange" || mode == "afterDelay") {
+            val ctx = appContextRef ?: return
+            autoSaveActiveDirtyTab(ctx, MythicBridge.getActiveWebView())
+        }
+    }
+
+    /**
+     * Called from the host Activity when the app moves to background
+     * (onPause / onStop lifecycle).
+     */
+    fun onWindowFocusLost() {
+        val sm = settingsManagerRef ?: return
+        val mode = sm.getOrDefault<String>(SettingsManager.KEY_FILES_AUTOSAVE, "off")
+        if (mode == "onWindowChange" || mode == "onFocusChange" || mode == "afterDelay") {
+            val ctx = appContextRef ?: return
+            autoSaveActiveDirtyTab(ctx, MythicBridge.getActiveWebView())
+        }
+    }
+
+    /**
+     * Saves the active tab if it has unsaved changes.
+     * Content is fetched live from the editor WebView.
+     */
+    fun autoSaveActiveDirtyTab(context: Context, webView: WebView?) {
+        val activeId = _activeTabId.value
+        if (activeId.isEmpty()) return
+        val activeTab = _openTabs.value.find { it.id == activeId } ?: return
+        if (!activeTab.isModified) return
+
+        MythicBridge.getContent(webView) { content ->
+            saveContent(context, activeId, content)
         }
     }
 
