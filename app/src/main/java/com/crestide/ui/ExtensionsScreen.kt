@@ -1,5 +1,6 @@
 package com.crestide.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -15,8 +16,11 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -25,14 +29,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -52,6 +52,7 @@ import androidx.compose.ui.unit.sp
 import com.crestide.core.extensions.ExtensionSystemManager
 import com.crestide.core.extensions.model.ExtensionState
 import com.crestide.core.extensions.model.InstalledExtension
+import com.crestide.icons.CrestIcons
 import com.crestide.ui.components.extensions.ExtensionCard
 import com.crestide.ui.theme.CrestAccentPrimary
 import com.crestide.ui.theme.CrestBackground
@@ -113,86 +114,86 @@ fun ExtensionsScreen(
         }
     }
 
-    Surface(
-        modifier = modifier.fillMaxSize(),
-        color = CrestBackground
+    BackHandler { onClose() }
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(CrestBackground)
+            .navigationBarsPadding()
+            .imePadding()
     ) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            // Header + Search + Segmented Filter
-            Column(
+        // Top Header (matches SettingsScreen top bar with statusBarsPadding)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(CrestSurface)
+                .statusBarsPadding()
+        ) {
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 16.dp, start = 16.dp, end = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                IconButton(
+                    onClick = onClose,
+                    modifier = Modifier.size(32.dp)
                 ) {
-                    Text(
-                        text = "Extensions",
-                        color = CrestTextActive,
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.Bold
+                    Icon(
+                        imageVector = CrestIcons.ArrowLeft,
+                        contentDescription = "Back to Editor",
+                        tint = CrestTextPrimary,
+                        modifier = Modifier.size(18.dp)
                     )
-
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        OutlinedButton(
-                            onClick = { extensionSystem.registry.refresh() },
-                            modifier = Modifier.height(30.dp),
-                            shape = RoundedCornerShape(6.dp),
-                            border = BorderStroke(1.dp, CrestBorder),
-                            colors = ButtonDefaults.outlinedButtonColors(
-                                containerColor = Color.Transparent,
-                                contentColor = CrestTextPrimary
-                            ),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Refresh,
-                                contentDescription = "Refresh Extensions",
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(text = "Refresh", fontSize = 12.sp)
-                        }
-
-                        IconButton(
-                            onClick = onClose,
-                            modifier = Modifier.size(30.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Close,
-                                contentDescription = "Close Extensions",
-                                tint = CrestTextSecondary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    }
                 }
 
-                // Search input + 3-segment toggle (matches Zed's 30.dp height alignment)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    ExtensionSearchBox(
-                        query = searchQuery,
-                        onQueryChange = { searchQuery = it },
-                        modifier = Modifier.weight(1f)
-                    )
+                Spacer(modifier = Modifier.width(6.dp))
 
-                    ExtensionSegmentedFilter(
-                        selected = selectedFilter,
-                        onSelect = { selectedFilter = it }
+                Text(
+                    text = "Extensions",
+                    color = CrestTextActive,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+
+                Spacer(modifier = Modifier.weight(1f))
+
+                IconButton(
+                    onClick = { extensionSystem.registry.refresh() },
+                    modifier = Modifier.size(32.dp)
+                ) {
+                    Icon(
+                        imageVector = CrestIcons.Refresh,
+                        contentDescription = "Refresh Extensions",
+                        tint = CrestTextPrimary,
+                        modifier = Modifier.size(18.dp)
                     )
                 }
             }
+        }
+
+        HorizontalDivider(thickness = 1.dp, color = CrestBorder)
+
+        // Search input + 3-segment toggle (matches Zed's 30.dp height alignment)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 12.dp, start = 16.dp, end = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            ExtensionSearchBox(
+                query = searchQuery,
+                onQueryChange = { searchQuery = it },
+                modifier = Modifier.weight(1f)
+            )
+
+            ExtensionSegmentedFilter(
+                selected = selectedFilter,
+                onSelect = { selectedFilter = it }
+            )
+        }
 
             // Category Filter Chip Row
             Row(
@@ -266,7 +267,6 @@ fun ExtensionsScreen(
                     }
                 }
             }
-        }
     }
 }
 
