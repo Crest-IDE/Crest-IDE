@@ -1,7 +1,0 @@
--keep class androidx.activity.ComponentActivity { <init>(); }
--keep class androidx.compose.ui.tooling.PreviewActivity { <init>(); }
--keep class androidx.core.app.CoreComponentFactory { <init>(); }
--keep class androidx.profileinstaller.ProfileInstallReceiver { <init>(); }
--keep class androidx.startup.InitializationProvider { <init>(); }
--keep class com.crestide.MainActivity { <init>(); }
--keep class com.crestide.runtime.TerminalService { <init>(); }
