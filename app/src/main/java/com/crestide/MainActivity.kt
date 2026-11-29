@@ -229,6 +229,7 @@ class MainActivity : ComponentActivity() {
                     MythicBridge(
                         context = context.applicationContext,
                         onReadyCallback = {
+                            extensionSystem.transport.markReady()
                             MythicBridge.applySettings(webView, settingsManager.getSettingsJsonObject())
                             val activePath = viewModel.activeTabId.value
                             if (activePath.isNotEmpty()) {
