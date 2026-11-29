@@ -64,6 +64,7 @@ fun ActivityBarItem(
 fun ActivityBar(
     activeView: SideBarView,
     onViewSelect: (SideBarView) -> Unit,
+    onExtensionsClick: () -> Unit,
     onTerminalClick: () -> Unit,
     onSettingsClick: () -> Unit,
     modifier: Modifier = Modifier
@@ -104,6 +105,14 @@ fun ActivityBar(
             contentDescription = "Source Control",
             isSelected = activeView == SideBarView.SOURCE_CONTROL,
             onClick = { onViewSelect(SideBarView.SOURCE_CONTROL) }
+        )
+
+        // Extensions Manager
+        ActivityBarItem(
+            icon = CrestIcons.Blocks,
+            contentDescription = "Extensions",
+            isSelected = false,
+            onClick = onExtensionsClick
         )
 
         // Terminal Launcher

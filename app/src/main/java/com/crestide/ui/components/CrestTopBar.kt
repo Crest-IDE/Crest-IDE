@@ -26,6 +26,7 @@ fun CrestTopBar(
     onUndoClick: () -> Unit = {},
     onRedoClick: () -> Unit = {},
     onSearchClick: () -> Unit = {},
+    onExtensionsClick: () -> Unit = {},
     onSettingsClick: () -> Unit = {}
 ) {
     BoxWithConstraints(
@@ -182,6 +183,22 @@ fun CrestTopBar(
                     onClick = {
                         showMenu = false
                         onSaveClick()
+                    }
+                )
+
+                DropdownMenuItem(
+                    text = { Text("Extensions", color = CrestTextPrimary, fontSize = 13.sp) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = CrestIcons.Blocks,
+                            contentDescription = null,
+                            tint = CrestTextPrimary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    },
+                    onClick = {
+                        showMenu = false
+                        onExtensionsClick()
                     }
                 )
 
