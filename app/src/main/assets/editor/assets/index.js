@@ -39,6 +39,16 @@ const saveListeners = new Map();
 let nextRpcId = 1;
 let nextListenerId = 1;
 
+function workerLog(level, message) {
+  self.postMessage(
+    JSON.stringify({
+      __workerLog: true,
+      level,
+      message: String(message)
+    })
+  );
+}
+
 function sendRpcRequest(extensionId, proxy, method, params = {}) {
   const id = \`ext_\${nextRpcId++}\`;
   return new Promise((resolve, reject) => {
@@ -179,8 +189,9 @@ async function handleIncomingMessage(rawJson) {
         await exported.activate(context, api);
       }
       activeExtensions.set(extensionId, { exported, context });
+      workerLog('info', \`Activated extension: \${extensionId}\`);
     } catch (err) {
-      console.error(\`[ExtensionWorker] Failed to activate \${extensionId}:\`, err);
+      workerLog('error', \`Failed to activate \${extensionId}: \${err?.message || err}\`);
     }
     return;
   }
@@ -241,11 +252,14 @@ async function handleIncomingMessage(rawJson) {
     const commandId = msg.params?.commandId;
     const entry = commandCallbacks.get(commandId);
     if (entry) {
+      workerLog('info', \`Executing command: \${commandId}\`);
       try {
         await entry.callback(msg.params?.args);
       } catch (err) {
-        console.error(\`[ExtensionWorker] Command '\${commandId}' error:\`, err);
+        workerLog('error', \`Command '\${commandId}' error: \${err?.message || err}\`);
       }
+    } else {
+      workerLog('warn', \`No callback registered for command: \${commandId}\`);
     }
   }
 }
@@ -257,7 +271,7 @@ self.onmessage = (event) => {
     .then(() => handleIncomingMessage(event.data))
     .catch((err) => console.error('[ExtensionWorker] Queue error:', err));
 };
-`;function initExtensionHostBridge(){let r=null,e=null;function t(){if(r)return r;const n=new Blob([workerSource],{type:"application/javascript"});return e=URL.createObjectURL(n),r=new Worker(e),r.onmessage=i=>{window.CrestAndroidBridge&&typeof window.CrestAndroidBridge.onExtensionRpc=="function"&&window.CrestAndroidBridge.onExtensionRpc(String(i.data))},r.onerror=i=>{console.error("[ExtensionHostBridge] Worker error:",i.message||i)},r}window.CrestExtensionHost={receive(n){t().postMessage(n)},dispose(){r&&(r.terminate(),r=null),e&&(URL.revokeObjectURL(e),e=null)}}}(function(){initExtensionHostBridge(),typeof window.matchMedia!="function"&&(window.matchMedia=function(u){return{matches:!1,media:u||"",onchange:null,addListener:function(){},removeListener:function(){},addEventListener:function(){},removeEventListener:function(){},dispatchEvent:function(){return!1}}}),typeof window.ResizeObserver!="function"&&(window.ResizeObserver=class{constructor(m){this.callback=m}observe(m){try{this.callback([{target:m,contentRect:m.getBoundingClientRect()}],this)}catch{}}unobserve(){}disconnect(){}});let r=null,e=null,t=!1,n=null;const i=new Map;let s=!1,o=null,a=0;const l=document.getElementById("editor-container")||document.body;async function d(u){if(!u)return;const m=LanguageConfigurationRegistry.getInstance(),f=u.includes(".")?m.getLanguageIdByFilename(u):u,p=m.getGrammarName(f)||f,_=n&&typeof n.isLanguageReady=="function"?n.isLanguageReady():!!n;if(s&&o===p&&n&&_)return;const g=++a;try{if(await TreeSitterHighlighter.init(),g!==a)return;n||(n=new TreeSitterHighlighter(p));const b=await TreeSitterHighlighter.loadLanguage(p);if(g!==a)return;b?(n.setLanguage(p),o=p,r&&(r.setTokensProvider(n),s=!0)):o=null}catch(b){console.warn("[Crest-IDE] Failed to load Tree-sitter grammar for",p,b)}}function c(){if(!t&&(t=!0,window.CrestAndroidBridge&&typeof window.CrestAndroidBridge.onEditorReady=="function"))try{window.CrestAndroidBridge.onEditorReady(JSON.stringify({status:"READY",engine:"Mythic-Editor"}))}catch(u){console.error("[MythicBridge] onEditorReady error:",u)}}function h(){l.innerHTML="";const u=new PieceTreeTextBuffer("",`
+`;function initExtensionHostBridge(){let r=null,e=null;function t(){if(r)return r;const n=new Blob([workerSource],{type:"application/javascript"});return e=URL.createObjectURL(n),r=new Worker(e),r.onmessage=i=>{const s=String(i.data);try{const o=JSON.parse(s);if(o&&o.__workerLog){(o.level==="error"?console.error:o.level==="warn"?console.warn:console.log)(`[ExtWorker] ${o.message}`);return}}catch{}window.CrestAndroidBridge&&typeof window.CrestAndroidBridge.onExtensionRpc=="function"&&window.CrestAndroidBridge.onExtensionRpc(s)},r.onerror=i=>{console.error("[ExtensionHostBridge] Worker error:",i.message||i)},r}window.CrestExtensionHost={receive(n){t().postMessage(n)},dispose(){r&&(r.terminate(),r=null),e&&(URL.revokeObjectURL(e),e=null)}}}(function(){initExtensionHostBridge(),typeof window.matchMedia!="function"&&(window.matchMedia=function(u){return{matches:!1,media:u||"",onchange:null,addListener:function(){},removeListener:function(){},addEventListener:function(){},removeEventListener:function(){},dispatchEvent:function(){return!1}}}),typeof window.ResizeObserver!="function"&&(window.ResizeObserver=class{constructor(m){this.callback=m}observe(m){try{this.callback([{target:m,contentRect:m.getBoundingClientRect()}],this)}catch{}}unobserve(){}disconnect(){}});let r=null,e=null,t=!1,n=null;const i=new Map;let s=!1,o=null,a=0;const l=document.getElementById("editor-container")||document.body;async function d(u){if(!u)return;const m=LanguageConfigurationRegistry.getInstance(),f=u.includes(".")?m.getLanguageIdByFilename(u):u,p=m.getGrammarName(f)||f,_=n&&typeof n.isLanguageReady=="function"?n.isLanguageReady():!!n;if(s&&o===p&&n&&_)return;const g=++a;try{if(await TreeSitterHighlighter.init(),g!==a)return;n||(n=new TreeSitterHighlighter(p));const b=await TreeSitterHighlighter.loadLanguage(p);if(g!==a)return;b?(n.setLanguage(p),o=p,r&&(r.setTokensProvider(n),s=!0)):o=null}catch(b){console.warn("[Crest-IDE] Failed to load Tree-sitter grammar for",p,b)}}function c(){if(!t&&(t=!0,window.CrestAndroidBridge&&typeof window.CrestAndroidBridge.onEditorReady=="function"))try{window.CrestAndroidBridge.onEditorReady(JSON.stringify({status:"READY",engine:"Mythic-Editor"}))}catch(u){console.error("[MythicBridge] onEditorReady error:",u)}}function h(){l.innerHTML="";const u=new PieceTreeTextBuffer("",`
 `);r=new EditorView(l,u,{fontSize:14,fontFamily:'ui-monospace, SFMono-Regular, "Liberation Mono", Menlo, monospace',wordWrap:"on",onDidChangeContent:m=>{if(window.CrestAndroidBridge&&typeof window.CrestAndroidBridge.onContentChanged=="function")try{window.CrestAndroidBridge.onContentChanged(JSON.stringify({lineCount:m.getLineCount(),length:m.getLength(),versionId:Date.now()}))}catch(f){console.error("[MythicBridge] onContentChanged error:",f)}},onSave:m=>{if(window.CrestAndroidBridge&&typeof window.CrestAndroidBridge.onSaveRequested=="function")try{window.CrestAndroidBridge.onSaveRequested(m)}catch(f){console.error("[MythicBridge] onSaveRequested error:",f)}}}),TreeSitterHighlighter.init().catch(m=>{console.warn("[Crest-IDE] Background Tree-sitter init note:",m)}),c()}window.CrestEditorAPI={isReady:function(){return r!==null},getValue:function(){return r?r.getBuffer().getText():""},setValue:function(u){const m=new PieceTreeTextBuffer(u||"",`
 `);return e&&i.set(e,m),r&&(r.setBuffer(m),e&&(r.setLanguage(e),d(e)),r.focus()),!0},openFile:function(u,m,f,p){if(!u)return!1;e=u;let _=i.get(u);if(m!=null?(_=new PieceTreeTextBuffer(m,`
 `),i.set(u,_)):_||(_=new PieceTreeTextBuffer("",`

@@ -3,6 +3,7 @@ package com.crestide.core.extensions
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import com.crestide.core.commands.CommandRegistry
 import com.crestide.core.extensions.contributions.CommandContributionApplier
 import com.crestide.core.extensions.host.CapabilityGranter
@@ -139,6 +140,8 @@ class ExtensionSystemManager(
             seedDemoExtensionIfEmpty()
         }
         registry.refresh()
+        val loaded = registry.extensions.value
+        Log.d(TAG, "Initialized ${loaded.size} extension(s): ${loaded.joinToString { "${it.id}(${it.state})" }}")
         host.onActivationEvent("*")
     }
 
@@ -152,8 +155,12 @@ class ExtensionSystemManager(
     }
 
     fun executeExtensionCommand(extensionId: String, commandId: String) {
+        Log.d(TAG, "Executing command '$commandId' for extension '$extensionId'")
         host.onActivationEvent("onCommand:$commandId")
-        if (!host.activate(extensionId)) return
+        if (!host.activate(extensionId)) {
+            Log.w(TAG, "Failed to activate extension '$extensionId' for command '$commandId'")
+            return
+        }
 
         val req = RpcRequest(
             id = UUID.randomUUID().toString(),
@@ -207,5 +214,9 @@ class ExtensionSystemManager(
             };
             """.trimIndent()
         )
+    }
+
+    private companion object {
+        const val TAG = "ExtensionSystem"
     }
 }

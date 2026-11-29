@@ -13,6 +13,16 @@ const saveListeners = new Map();
 let nextRpcId = 1;
 let nextListenerId = 1;
 
+function workerLog(level, message) {
+  self.postMessage(
+    JSON.stringify({
+      __workerLog: true,
+      level,
+      message: String(message)
+    })
+  );
+}
+
 function sendRpcRequest(extensionId, proxy, method, params = {}) {
   const id = `ext_${nextRpcId++}`;
   return new Promise((resolve, reject) => {
@@ -153,8 +163,9 @@ async function handleIncomingMessage(rawJson) {
         await exported.activate(context, api);
       }
       activeExtensions.set(extensionId, { exported, context });
+      workerLog('info', `Activated extension: ${extensionId}`);
     } catch (err) {
-      console.error(`[ExtensionWorker] Failed to activate ${extensionId}:`, err);
+      workerLog('error', `Failed to activate ${extensionId}: ${err?.message || err}`);
     }
     return;
   }
@@ -215,11 +226,14 @@ async function handleIncomingMessage(rawJson) {
     const commandId = msg.params?.commandId;
     const entry = commandCallbacks.get(commandId);
     if (entry) {
+      workerLog('info', `Executing command: ${commandId}`);
       try {
         await entry.callback(msg.params?.args);
       } catch (err) {
-        console.error(`[ExtensionWorker] Command '${commandId}' error:`, err);
+        workerLog('error', `Command '${commandId}' error: ${err?.message || err}`);
       }
+    } else {
+      workerLog('warn', `No callback registered for command: ${commandId}`);
     }
   }
 }
