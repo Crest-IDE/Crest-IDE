@@ -7,14 +7,12 @@
 import { PieceTreeTextBuffer } from '@mythic/core/buffer/PieceTreeTextBuffer';
 import { EditorView } from '@mythic/view/EditorView';
 import { Position } from '@mythic/core/model/Position';
-import { Range } from '@mythic/core/model/Range';
 import { Selection } from '@mythic/core/model/Selection';
 import { LanguageConfigurationRegistry } from '@mythic/core/language/LanguageConfigurationRegistry';
 import { TreeSitterHighlighter } from '@mythic/syntax/TreeSitterHighlighter';
 import '@mythic/view/editor.css';
 import './styles.css';
 import { initExtensionHostBridge } from './extensions/ExtensionHostBridge';
-import { DecorationCollection } from './extensions/DecorationCollection';
 
 (function() {
   'use strict';
@@ -53,7 +51,6 @@ import { DecorationCollection } from './extensions/DecorationCollection';
   }
 
   let editorView = null;
-  let decorationCollection = null;
   let currentFilePath = null;
   let isEditorReadySent = false;
   let highlighter = null;
@@ -150,8 +147,6 @@ import { DecorationCollection } from './extensions/DecorationCollection';
       }
     });
 
-    decorationCollection = new DecorationCollection(container);
-
     // Warm up Tree-sitter WASM core in the background
     TreeSitterHighlighter.init().catch((err) => {
       console.warn('[Crest-IDE] Background Tree-sitter init note:', err);
@@ -180,54 +175,25 @@ import { DecorationCollection } from './extensions/DecorationCollection';
           ensureSyntaxHighlighter(currentFilePath);
         }
         editorView.focus();
-        decorationCollection?.render();
       }
       return true;
     },
     applyEdits: function(edits) {
-      if (!editorView || !Array.isArray(edits) || edits.length === 0) return false;
-      const buffer = editorView.getBuffer();
-      const sorted = [...edits].sort((a, b) => {
-        const ra = a.range || a;
-        const rb = b.range || b;
-        if (rb.startLineNumber !== ra.startLineNumber) {
-          return rb.startLineNumber - ra.startLineNumber;
-        }
-        return rb.startColumn - ra.startColumn;
-      });
-      for (const edit of sorted) {
-        const r = edit.range || edit;
-        const range = new Range(
-          r.startLineNumber,
-          r.startColumn,
-          r.endLineNumber,
-          r.endColumn
-        );
-        buffer.applyEdit(range, edit.text ?? '');
-      }
-      editorView.render();
-      decorationCollection?.render();
-      if (window.CrestAndroidBridge && typeof window.CrestAndroidBridge.onContentChanged === 'function') {
-        try {
-          window.CrestAndroidBridge.onContentChanged(JSON.stringify({
-            lineCount: buffer.getLineCount(),
-            length: buffer.getLength(),
-            versionId: Date.now()
-          }));
-        } catch (err) {}
-      }
-      return true;
+      return editorView ? editorView.applyEdits(edits) : false;
     },
     setDecorations: function(extensionId, key, items) {
-      decorationCollection?.setDecorations(extensionId, key, items);
+      if (!editorView) return false;
+      editorView.setDecorations(extensionId, key, items);
       return true;
     },
     clearDecorations: function(extensionId, key) {
-      decorationCollection?.clearDecorations(extensionId, key);
+      if (!editorView) return false;
+      editorView.clearDecorations(extensionId, key);
       return true;
     },
     disposeExtensionDecorations: function(extensionId) {
-      decorationCollection?.disposeOwner(extensionId);
+      if (!editorView) return false;
+      editorView.disposeDecorations(extensionId);
       return true;
     },
     openFile: function(filePath, content, languageId, isModified) {
