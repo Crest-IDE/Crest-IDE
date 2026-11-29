@@ -123,26 +123,8 @@ async function loadExtensionModule(extensionPath, mainFile, inlineSource) {
   return { factory, module };
 }
 
-async function handleIncomingMessage(rawJson) {
-  let msg;
-  try {
-    msg = JSON.parse(rawJson);
-  } catch (err) {
-    console.error('[ExtensionWorker] Invalid JSON:', err);
-    return;
-  }
-
-  // Handle RPC response to a request initiated by an extension
-  if (msg.id && !msg.method && pendingRequests.has(msg.id)) {
-    const { resolve, reject } = pendingRequests.get(msg.id);
-    pendingRequests.delete(msg.id);
-    if (msg.error) {
-      reject(new Error(msg.error.message || 'RPC Error'));
-    } else {
-      resolve(msg.result);
-    }
-    return;
-  }
+async function handleIncomingMessage(msg) {
+  if (!msg) return;
 
   // Handle incoming host -> extension lifecycle or command calls
   if (msg.proxy === 'ExtHostLifecycle' && msg.method === 'activate') {
@@ -238,10 +220,37 @@ async function handleIncomingMessage(rawJson) {
   }
 }
 
-let messageQueue = Promise.resolve();
+let lifecycleQueue = Promise.resolve();
 
 self.onmessage = (event) => {
-  messageQueue = messageQueue
-    .then(() => handleIncomingMessage(event.data))
-    .catch((err) => console.error('[ExtensionWorker] Queue error:', err));
+  let parsed = null;
+  try {
+    parsed = JSON.parse(event.data);
+  } catch (err) {
+    workerLog('error', `Invalid JSON message: ${err?.message || err}`);
+    return;
+  }
+
+  // Resolve pending extension->host RPC responses immediately (never queue behind callbacks!)
+  if (parsed.id && !parsed.method && pendingRequests.has(parsed.id)) {
+    const { resolve, reject } = pendingRequests.get(parsed.id);
+    pendingRequests.delete(parsed.id);
+    if (parsed.error) {
+      reject(new Error(parsed.error.message || 'RPC Error'));
+    } else {
+      resolve(parsed.result);
+    }
+    return;
+  }
+
+  // Serialize activate/deactivate before command execution, without blocking on async command awaits.
+  if (parsed.proxy === 'ExtHostLifecycle') {
+    lifecycleQueue = lifecycleQueue
+      .then(() => handleIncomingMessage(parsed))
+      .catch((err) => workerLog('error', `Lifecycle error: ${err?.message || err}`));
+  } else {
+    lifecycleQueue
+      .then(() => handleIncomingMessage(parsed))
+      .catch((err) => workerLog('error', `Dispatch error: ${err?.message || err}`));
+  }
 };
