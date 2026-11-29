@@ -155,7 +155,7 @@ class ExtensionCoreTest {
             proxyId = RpcProxyId.MAIN_THREAD_EDITOR.value,
             method = "getText"
         ).toJson()
-        val allowedResp = JSONObject(host.handleIncomingRpc(allowedReq))
+        val allowedResp = JSONObject(host.handleIncomingRpc(allowedReq).toJson())
         assertEquals("fun main() {}", allowedResp.getString("result"))
 
         val deniedReq = RpcRequest(
@@ -164,7 +164,7 @@ class ExtensionCoreTest {
             proxyId = RpcProxyId.MAIN_THREAD_WORKSPACE.value,
             method = "writeFile"
         ).toJson()
-        val deniedResp = JSONObject(host.handleIncomingRpc(deniedReq))
+        val deniedResp = JSONObject(host.handleIncomingRpc(deniedReq).toJson())
         assertNotNull(deniedResp.optJSONObject("error"))
         assertTrue(deniedResp.getJSONObject("error").getString("message").contains("workspace:write"))
     }
@@ -254,14 +254,15 @@ class ExtensionCoreTest {
             method = "getText",
             authToken = "wrong-token"
         ).toJson()
-        val spoofedResp = JSONObject(host.handleIncomingRpc(spoofed))
+        val spoofedResp = JSONObject(host.handleIncomingRpc(spoofed).toJson())
         assertTrue(spoofedResp.getJSONObject("error").getString("message").contains("auth token"))
 
         // Deactivate triggers cleanup callback
         host.deactivate("crest.auth")
         assertEquals("crest.auth", deactivatedId)
 
-        // Re-activate and simulate worker-side activation failure
+        // Re-enable and re-activate, then simulate worker-side activation failure
+        registry.updateState("crest.auth", ExtensionState.INSTALLED)
         assertTrue(host.activate("crest.auth"))
         val secondActivateId = JSONObject(sentMessages.last()).getString("id")
         incomingHandler?.invoke(

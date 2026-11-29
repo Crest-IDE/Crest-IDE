@@ -94,6 +94,14 @@ object EditorCommandProvider {
                 viewModel.setShowSettings(true)
             },
             CommandItem(
+                id = "workbench.action.openExtensions",
+                title = "Extensions: Open Extensions",
+                category = "Extensions",
+                shortcut = "Ctrl+Shift+X"
+            ) {
+                viewModel.setShowExtensions(true)
+            },
+            CommandItem(
                 id = "workbench.action.reloadWindow",
                 title = "Developer: Reload Window",
                 category = "Developer"
