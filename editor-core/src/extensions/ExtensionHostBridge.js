@@ -1,15 +1,19 @@
+import workerSource from './extension-worker.js?raw';
+
 /**
  * Main-thread WebView bridge between Kotlin (`CrestAndroidBridge.onExtensionRpc`)
- * and the sandboxed `extension-worker.js` WebWorker.
+ * and the sandboxed `extension-worker.js` Blob WebWorker.
+ * Using a Blob URL avoids `file:///android_asset/` Worker origin restrictions on Android.
  */
 export function initExtensionHostBridge() {
   let worker = null;
+  let workerBlobUrl = null;
 
   function ensureWorker() {
     if (worker) return worker;
-    worker = new Worker(new URL('./extension-worker.js', import.meta.url), {
-      type: 'module'
-    });
+    const blob = new Blob([workerSource], { type: 'application/javascript' });
+    workerBlobUrl = URL.createObjectURL(blob);
+    worker = new Worker(workerBlobUrl);
     worker.onmessage = (event) => {
       if (
         window.CrestAndroidBridge &&
@@ -33,6 +37,10 @@ export function initExtensionHostBridge() {
       if (worker) {
         worker.terminate();
         worker = null;
+      }
+      if (workerBlobUrl) {
+        URL.revokeObjectURL(workerBlobUrl);
+        workerBlobUrl = null;
       }
     }
   };
