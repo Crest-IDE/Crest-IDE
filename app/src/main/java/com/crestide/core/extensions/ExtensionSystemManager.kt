@@ -126,6 +126,7 @@ class ExtensionSystemManager(
     }
 
     fun notifyDocumentSaved(filePath: String) {
+        Log.d(TAG, "Broadcasting onDidSave for '$filePath'")
         host.broadcastEvent(
             proxyId = RpcProxyId.EXT_HOST_EDITOR,
             method = "onDidSave",
