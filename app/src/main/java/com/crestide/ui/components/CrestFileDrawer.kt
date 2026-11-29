@@ -50,6 +50,7 @@ fun CrestFileDrawer(
     onRenameItem: (item: FileTreeItem, newName: String) -> Unit = { _, _ -> },
     onRefreshClick: () -> Unit = {},
     onDeleteClick: (FileTreeItem) -> Unit = {},
+    onExtensionsClick: () -> Unit = {},
     onTerminalClick: () -> Unit = {},
     onSettingsClick: () -> Unit = {},
     onCloseDrawer: () -> Unit = {}
@@ -73,6 +74,11 @@ fun CrestFileDrawer(
                 focusManager.clearFocus()
                 keyboardController?.hide()
                 activeView = view
+            },
+            onExtensionsClick = {
+                focusManager.clearFocus()
+                keyboardController?.hide()
+                onExtensionsClick()
             },
             onTerminalClick = {
                 focusManager.clearFocus()

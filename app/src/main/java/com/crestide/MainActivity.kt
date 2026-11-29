@@ -372,6 +372,12 @@ class MainActivity : ComponentActivity() {
                                 onDeleteClick = { item ->
                                     viewModel.openDeleteDialog(item)
                                 },
+                                onExtensionsClick = {
+                                    scope.launch {
+                                        drawerState.close()
+                                        viewModel.setShowExtensions(true)
+                                    }
+                                },
                                 onTerminalClick = {
                                     scope.launch {
                                         drawerState.close()
@@ -418,6 +424,9 @@ class MainActivity : ComponentActivity() {
                                     },
                                     onRedoClick = {
                                         MythicBridge.redo(webView)
+                                    },
+                                    onExtensionsClick = {
+                                        viewModel.setShowExtensions(true)
                                     },
                                     onSettingsClick = {
                                         viewModel.setShowSettings(true)
