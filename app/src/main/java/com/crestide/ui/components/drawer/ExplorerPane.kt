@@ -13,6 +13,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
@@ -26,6 +27,7 @@ import androidx.compose.ui.unit.sp
 import com.crestide.core.model.FileTypeRegistry
 import com.crestide.core.platform.ClipboardHelper
 import com.crestide.icons.CrestIcons
+import com.crestide.ui.components.FileClipboardItem
 import com.crestide.ui.components.FileTreeItem
 import com.crestide.ui.components.ContextMenu
 import com.crestide.ui.components.ContextMenuItem
@@ -58,9 +60,13 @@ fun ExplorerPane(
     fileList: List<FileTreeItem> = emptyList(),
     activeTabId: String = "",
     workspaceDir: File? = null,
+    fileClipboard: FileClipboardItem? = null,
     onFileSelect: (FileTreeItem) -> Unit = {},
     onCreateItem: (parentDir: File?, name: String, isFolder: Boolean) -> Unit = { _, _, _ -> },
     onRenameItem: (item: FileTreeItem, newName: String) -> Unit = { _, _ -> },
+    onCutItem: (FileTreeItem) -> Unit = {},
+    onCopyItem: (FileTreeItem) -> Unit = {},
+    onPasteItem: (targetDir: File?) -> Unit = {},
     onRefreshClick: () -> Unit = {},
     onDeleteClick: (FileTreeItem) -> Unit = {},
     onTerminalClick: () -> Unit = {},
@@ -89,6 +95,19 @@ fun ExplorerPane(
 
     fun startInlineRename(item: FileTreeItem) {
         inlineOpState = InlineOpState.Rename(item)
+    }
+
+    fun handlePasteInto(item: FileTreeItem) {
+        val targetDir = if (item.isDirectory) {
+            if (fileClipboard?.path != item.path) {
+                expandedPaths = expandedPaths + item.path
+                activeFolderTreePath = item.path
+            }
+            File(item.path)
+        } else {
+            File(item.path).parentFile ?: workspaceDir
+        }
+        onPasteItem(targetDir)
     }
 
     // Sync active tree with active file tab if no tree was explicitly focused yet
@@ -381,6 +400,10 @@ fun ExplorerPane(
                             val isFolder = item.isDirectory
                             val isExpanded = expandedPaths.contains(item.path)
                             val isActive = !isFolder && item.path == activeTabId
+                            val isCutPending = fileClipboard?.isCut == true && (
+                                item.path == fileClipboard.path ||
+                                    (fileClipboard.isDirectory && item.path.startsWith(fileClipboard.path + File.separator))
+                            )
 
                             val isInsideActiveTree = activeFolderPrefix != null && item.path.startsWith(activeFolderPrefix)
 
@@ -388,6 +411,7 @@ fun ExplorerPane(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(32.dp)
+                                    .alpha(if (isCutPending) 0.5f else 1f)
                                     .background(if (isActive) DrawerTheme.ListSelectionBg else Color.Transparent)
                                     .pointerInput(item.path, isExpanded, inlineOpState) {
                                         detectTapGestures(
@@ -508,9 +532,13 @@ fun ExplorerPane(
                                                 item = item,
                                                 offset = DpOffset.Zero,
                                                 workspaceDir = workspaceDir,
+                                                canPaste = fileClipboard != null,
                                                 onDismiss = { contextMenuItem = null },
                                                 onNewFile = { startInlineCreation(isFolder = false, parentPath = item.path) },
                                                 onNewFolder = { startInlineCreation(isFolder = true, parentPath = item.path) },
+                                                onCut = { onCutItem(item) },
+                                                onCopy = { onCopyItem(item) },
+                                                onPaste = { handlePasteInto(item) },
                                                 onRename = { startInlineRename(item) },
                                                 onDelete = { onDeleteClick(item) }
                                             )
@@ -523,9 +551,13 @@ fun ExplorerPane(
                                         item = item,
                                         offset = touchOffset,
                                         workspaceDir = workspaceDir,
+                                        canPaste = fileClipboard != null,
                                         onDismiss = { contextMenuItem = null },
                                         onNewFile = { startInlineCreation(isFolder = false, parentPath = item.path) },
                                         onNewFolder = { startInlineCreation(isFolder = true, parentPath = item.path) },
+                                        onCut = { onCutItem(item) },
+                                        onCopy = { onCopyItem(item) },
+                                        onPaste = { handlePasteInto(item) },
                                         onRename = { startInlineRename(item) },
                                         onDelete = { onDeleteClick(item) }
                                     )
@@ -589,8 +621,11 @@ fun ExplorerPane(
                                     text = "Paste",
                                     icon = CrestIcons.FileTextOutlined,
                                     shortcut = "Ctrl+V",
-                                    enabled = false,
-                                    onClick = { showEmptyAreaMenu = false }
+                                    enabled = fileClipboard != null,
+                                    onClick = {
+                                        showEmptyAreaMenu = false
+                                        onPasteItem(workspaceDir)
+                                    }
                                 )
                                 ContextMenuSeparator()
                                 ContextMenuItem(
@@ -625,9 +660,13 @@ private fun ExplorerItemContextMenu(
     item: FileTreeItem,
     offset: DpOffset,
     workspaceDir: File?,
+    canPaste: Boolean,
     onDismiss: () -> Unit,
     onNewFile: () -> Unit,
     onNewFolder: () -> Unit,
+    onCut: () -> Unit,
+    onCopy: () -> Unit,
+    onPaste: () -> Unit,
     onRename: () -> Unit,
     onDelete: () -> Unit
 ) {
@@ -662,22 +701,29 @@ private fun ExplorerItemContextMenu(
             text = "Cut",
             icon = CrestIcons.Scissors,
             shortcut = "Ctrl+X",
-            enabled = false,
-            onClick = onDismiss
+            onClick = {
+                onDismiss()
+                onCut()
+            }
         )
         ContextMenuItem(
             text = "Copy",
             icon = CrestIcons.Copy,
             shortcut = "Ctrl+C",
-            enabled = false,
-            onClick = onDismiss
+            onClick = {
+                onDismiss()
+                onCopy()
+            }
         )
         ContextMenuItem(
             text = "Paste",
             icon = CrestIcons.FileTextOutlined,
             shortcut = "Ctrl+V",
-            enabled = false,
-            onClick = onDismiss
+            enabled = canPaste,
+            onClick = {
+                onDismiss()
+                onPaste()
+            }
         )
 
         ContextMenuSeparator()

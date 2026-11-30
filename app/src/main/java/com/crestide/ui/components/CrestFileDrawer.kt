@@ -27,6 +27,13 @@ data class FileTreeItem(
     val path: String = id
 )
 
+data class FileClipboardItem(
+    val path: String,
+    val name: String,
+    val isDirectory: Boolean,
+    val isCut: Boolean
+)
+
 /**
  * Helper to get extension-based file icons and colors (Seti theme style).
  * Preserved for internal compatibility with CommandPalette and drawer panes.
@@ -45,9 +52,13 @@ fun CrestFileDrawer(
     fileList: List<FileTreeItem> = emptyList(),
     activeTabId: String = "",
     workspaceDir: File? = null,
+    fileClipboard: FileClipboardItem? = null,
     onFileSelect: (FileTreeItem) -> Unit = {},
     onCreateItem: (parentDir: File?, name: String, isFolder: Boolean) -> Unit = { _, _, _ -> },
     onRenameItem: (item: FileTreeItem, newName: String) -> Unit = { _, _ -> },
+    onCutItem: (FileTreeItem) -> Unit = {},
+    onCopyItem: (FileTreeItem) -> Unit = {},
+    onPasteItem: (targetDir: File?) -> Unit = {},
     onRefreshClick: () -> Unit = {},
     onDeleteClick: (FileTreeItem) -> Unit = {},
     onExtensionsClick: () -> Unit = {},
@@ -107,9 +118,13 @@ fun CrestFileDrawer(
                         fileList = fileList,
                         activeTabId = activeTabId,
                         workspaceDir = workspaceDir,
+                        fileClipboard = fileClipboard,
                         onFileSelect = onFileSelect,
                         onCreateItem = onCreateItem,
                         onRenameItem = onRenameItem,
+                        onCutItem = onCutItem,
+                        onCopyItem = onCopyItem,
+                        onPasteItem = onPasteItem,
                         onRefreshClick = onRefreshClick,
                         onDeleteClick = onDeleteClick,
                         onTerminalClick = onTerminalClick

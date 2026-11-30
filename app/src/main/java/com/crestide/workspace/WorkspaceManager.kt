@@ -218,6 +218,102 @@ h1 {
         }
     }
 
+    suspend fun copyOrMoveItem(source: File, targetDir: File, isMove: Boolean): Result<File> = withContext(Dispatchers.IO) {
+        try {
+            if (!source.exists()) {
+                return@withContext Result.failure(IllegalStateException("Source '${source.name}' no longer exists."))
+            }
+            if (!targetDir.exists() || !targetDir.isDirectory) {
+                return@withContext Result.failure(IllegalArgumentException("Target directory is invalid."))
+            }
+
+            val srcCanonical = source.canonicalPath
+            val destDirCanonical = targetDir.canonicalPath
+
+            // Zed / VS Code rule: pasting a folder onto itself targets its parent directory
+            val effectiveTargetDir = if (source.isDirectory && destDirCanonical == srcCanonical) {
+                source.parentFile ?: targetDir
+            } else {
+                targetDir
+            }
+            val effectiveDestDirCanonical = effectiveTargetDir.canonicalPath
+
+            if (source.isDirectory && effectiveDestDirCanonical.startsWith(srcCanonical + File.separator)) {
+                val verb = if (isMove) "move" else "copy"
+                return@withContext Result.failure(IllegalArgumentException("Cannot $verb '${source.name}' into itself."))
+            }
+
+            if (isMove) {
+                val srcParentCanonical = source.parentFile?.canonicalPath
+                if (srcParentCanonical == effectiveDestDirCanonical) {
+                    return@withContext Result.success(source)
+                }
+                val destFile = File(effectiveTargetDir, source.name)
+                if (destFile.exists()) {
+                    return@withContext Result.failure(IllegalStateException("A file or folder '${source.name}' already exists at destination."))
+                }
+                if (source.renameTo(destFile)) {
+                    return@withContext Result.success(destFile)
+                }
+                val copied = if (source.isDirectory) {
+                    source.copyRecursively(destFile, overwrite = false)
+                } else {
+                    source.copyTo(destFile, overwrite = false)
+                    true
+                }
+                if (!copied) {
+                    return@withContext Result.failure(IllegalStateException("Could not move '${source.name}'."))
+                }
+                val deleted = if (source.isDirectory) source.deleteRecursively() else source.delete()
+                if (!deleted) {
+                    return@withContext Result.failure(IllegalStateException("Copied '${source.name}', but failed to remove original."))
+                }
+                Result.success(destFile)
+            } else {
+                val destFile = resolveUniqueCopyTarget(effectiveTargetDir, source.name, source.isDirectory)
+                if (source.isDirectory) {
+                    if (source.copyRecursively(destFile, overwrite = false)) {
+                        Result.success(destFile)
+                    } else {
+                        Result.failure(IllegalStateException("Could not copy folder '${source.name}'."))
+                    }
+                } else {
+                    source.copyTo(destFile, overwrite = false)
+                    Result.success(destFile)
+                }
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    private fun resolveUniqueCopyTarget(targetDir: File, originalName: String, isDirectory: Boolean): File {
+        val direct = File(targetDir, originalName)
+        if (!direct.exists()) return direct
+
+        val dotIndex = if (!isDirectory) originalName.lastIndexOf('.') else -1
+        val hasExtension = dotIndex > 0
+        var base = if (hasExtension) originalName.substring(0, dotIndex) else originalName
+        val ext = if (hasExtension) originalName.substring(dotIndex) else ""
+
+        // Match VS Code incrementalNaming ("simple"): foo copy.kt -> foo copy 2.kt
+        val copySuffixRegex = Regex("""^(.+ copy)( \d+)?$""")
+        var candidateName = originalName
+        while (File(targetDir, candidateName).exists()) {
+            val match = copySuffixRegex.matchEntire(base)
+            base = if (match != null) {
+                val prefix = match.groupValues[1]
+                val numStr = match.groupValues[2].trim()
+                val nextNum = if (numStr.isEmpty()) 2 else (numStr.toIntOrNull()?.plus(1) ?: 2)
+                "$prefix $nextNum"
+            } else {
+                "$base copy"
+            }
+            candidateName = "$base$ext"
+        }
+        return File(targetDir, candidateName)
+    }
+
     const val MAX_FILE_SIZE_BYTES = 5L * 1024 * 1024 // 5 MB
 
     fun isBinaryFile(file: File): Boolean {

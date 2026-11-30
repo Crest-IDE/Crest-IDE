@@ -116,6 +116,7 @@ class MainActivity : ComponentActivity() {
                 val scope = rememberCoroutineScope()
 
                 val fileTreeItems by viewModel.fileTreeItems.collectAsState()
+                val fileClipboard by viewModel.fileClipboard.collectAsState()
                 val openTabs by viewModel.openTabs.collectAsState()
                 val activeTabId by viewModel.activeTabId.collectAsState()
                 val activeLanguage by viewModel.activeLanguage.collectAsState()
@@ -351,6 +352,7 @@ class MainActivity : ComponentActivity() {
                                 fileList = fileTreeItems,
                                 activeTabId = activeTabId,
                                 workspaceDir = workspaceDir,
+                                fileClipboard = fileClipboard,
                                 onFileSelect = { item ->
                                     scope.launch {
                                         drawerState.close()
@@ -365,6 +367,15 @@ class MainActivity : ComponentActivity() {
                                 },
                                 onRenameItem = { item, newName ->
                                     viewModel.renameItemDirect(item, newName, webView, this@MainActivity)
+                                },
+                                onCutItem = { item ->
+                                    viewModel.cutItem(item)
+                                },
+                                onCopyItem = { item ->
+                                    viewModel.copyItem(item)
+                                },
+                                onPasteItem = { targetDir ->
+                                    viewModel.pasteItem(targetDir, webView, this@MainActivity)
                                 },
                                 onRefreshClick = {
                                     viewModel.refreshWorkspace(this@MainActivity)

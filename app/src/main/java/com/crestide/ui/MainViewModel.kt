@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import com.crestide.core.filesystem.GitignoreMatcher
 import com.crestide.editor.MythicBridge
 import com.crestide.ui.components.CrestTabItem
+import com.crestide.ui.components.FileClipboardItem
 import com.crestide.ui.components.FileTreeItem
 import com.crestide.workspace.ProjectFileIndex
 import com.crestide.workspace.WorkspaceManager
@@ -54,6 +55,10 @@ class MainViewModel : ViewModel() {
 
     private val _deleteTargetItem = MutableStateFlow<FileTreeItem?>(null)
     val deleteTargetItem: StateFlow<FileTreeItem?> = _deleteTargetItem.asStateFlow()
+
+    // File drawer cut/copy clipboard state
+    private val _fileClipboard = MutableStateFlow<FileClipboardItem?>(null)
+    val fileClipboard: StateFlow<FileClipboardItem?> = _fileClipboard.asStateFlow()
 
     // Unsaved changes close confirmation state
     private val _pendingCloseTab = MutableStateFlow<CrestTabItem?>(null)
@@ -580,10 +585,67 @@ class MainViewModel : ViewModel() {
                         closeTab(tab.id, webView)
                     }
                 }
+                val clip = _fileClipboard.value
+                if (clip != null && (clip.path == path || (isDir && clip.path.startsWith(path + File.separator)))) {
+                    _fileClipboard.value = null
+                }
                 refreshWorkspace(context)
                 _toastMessage.value = "${file.name} deleted"
             } else {
                 _toastMessage.value = "Failed to delete ${file.name}"
+            }
+        }
+    }
+
+    fun cutItem(item: FileTreeItem) {
+        _fileClipboard.value = FileClipboardItem(
+            path = item.path,
+            name = item.name,
+            isDirectory = item.isDirectory,
+            isCut = true
+        )
+        _toastMessage.value = "Cut ${item.name}"
+    }
+
+    fun copyItem(item: FileTreeItem) {
+        _fileClipboard.value = FileClipboardItem(
+            path = item.path,
+            name = item.name,
+            isDirectory = item.isDirectory,
+            isCut = false
+        )
+        _toastMessage.value = "Copied ${item.name}"
+    }
+
+    fun pasteItem(targetDir: File?, webView: WebView?, context: Context) {
+        val clipboard = _fileClipboard.value ?: return
+        val sourceFile = File(clipboard.path)
+        val destinationDir = targetDir ?: WorkspaceManager.getWorkspaceDir(context)
+
+        viewModelScope.launch {
+            val result = WorkspaceManager.copyOrMoveItem(
+                source = sourceFile,
+                targetDir = destinationDir,
+                isMove = clipboard.isCut
+            )
+            result.onSuccess { destFile ->
+                val wasSameLocation = runCatching {
+                    sourceFile.canonicalPath == destFile.canonicalPath
+                }.getOrElse { sourceFile.absolutePath == destFile.absolutePath }
+
+                if (clipboard.isCut) {
+                    _fileClipboard.value = null
+                    if (!wasSameLocation) {
+                        applyItemRenamed(sourceFile, destFile, webView)
+                        refreshWorkspace(context)
+                        _toastMessage.value = "Moved ${destFile.name}"
+                    }
+                } else {
+                    refreshWorkspace(context)
+                    _toastMessage.value = "Pasted ${destFile.name}"
+                }
+            }.onFailure { ex ->
+                _toastMessage.value = ex.message ?: "Paste failed."
             }
         }
     }
@@ -609,6 +671,17 @@ class MainViewModel : ViewModel() {
                     projectFileIndex.renameFile(oldFile, newFile, rootDir)
                 }
                 applyItemRenamed(oldFile, newFile, webView)
+                val clip = _fileClipboard.value
+                if (clip != null) {
+                    val oldPrefix = oldFile.absolutePath + File.separator
+                    if (clip.path == oldFile.absolutePath) {
+                        _fileClipboard.value = clip.copy(path = newFile.absolutePath, name = newFile.name)
+                    } else if (oldFile.isDirectory && clip.path.startsWith(oldPrefix)) {
+                        _fileClipboard.value = clip.copy(
+                            path = newFile.absolutePath + File.separator + clip.path.removePrefix(oldPrefix)
+                        )
+                    }
+                }
                 refreshWorkspace(context)
             }.onFailure { ex ->
                 _toastMessage.value = ex.message ?: "Rename failed."
