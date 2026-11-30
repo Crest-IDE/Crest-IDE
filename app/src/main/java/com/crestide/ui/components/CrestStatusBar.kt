@@ -2,10 +2,9 @@ package com.crestide.ui.components
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AccountTree
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import com.crestide.icons.CrestIcons
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -32,7 +31,7 @@ fun CrestStatusBar(
         // Left info
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(
-                imageVector = Icons.Default.AccountTree,
+                imageVector = CrestIcons.SourceControl,
                 contentDescription = null,
                 tint = CrestTextActive,
                 modifier = Modifier.size(13.dp)

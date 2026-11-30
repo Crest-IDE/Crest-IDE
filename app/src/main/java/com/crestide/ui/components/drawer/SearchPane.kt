@@ -18,15 +18,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.MoreHoriz
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
+import com.crestide.icons.CrestIcons
 import androidx.compose.runtime.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -139,7 +135,7 @@ fun SearchPane(
                 modifier = Modifier.size(20.dp)
             ) {
                 Icon(
-                    imageVector = Icons.Default.MoreHoriz,
+                    imageVector = CrestIcons.Ellipsis,
                     contentDescription = "Toggle Search Details",
                     tint = if (showDetails) DrawerTheme.FocusBorder else DrawerTheme.ActivityBarInactive,
                     modifier = Modifier.size(16.dp)
@@ -164,7 +160,7 @@ fun SearchPane(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(
-                imageVector = Icons.Default.Search,
+                imageVector = CrestIcons.Search,
                 contentDescription = null,
                 tint = if (isSearchFocused) DrawerTheme.TextActive else DrawerTheme.ActivityBarInactive,
                 modifier = Modifier.size(14.dp)
@@ -213,7 +209,7 @@ fun SearchPane(
                     modifier = Modifier.size(18.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Close,
+                        imageVector = CrestIcons.Close,
                         contentDescription = "Clear",
                         tint = DrawerTheme.ActivityBarInactive,
                         modifier = Modifier.size(12.dp)
@@ -297,7 +293,7 @@ fun SearchPane(
                             modifier = Modifier.size(24.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Default.Tune,
+                                imageVector = CrestIcons.Filter,
                                 contentDescription = "Use Exclude Settings and Ignore Files",
                                 tint = if (useExcludeSettings) DrawerTheme.FocusBorder else DrawerTheme.ActivityBarInactive,
                                 modifier = Modifier.size(15.dp)

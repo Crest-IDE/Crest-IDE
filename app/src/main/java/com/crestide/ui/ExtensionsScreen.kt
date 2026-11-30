@@ -27,9 +27,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -301,7 +298,7 @@ private fun ExtensionSearchBox(
         horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         Icon(
-            imageVector = Icons.Default.Search,
+            imageVector = CrestIcons.Search,
             contentDescription = null,
             tint = CrestTextSecondary,
             modifier = Modifier.size(14.dp)
@@ -325,7 +322,7 @@ private fun ExtensionSearchBox(
         }
         if (query.isNotEmpty()) {
             Icon(
-                imageVector = Icons.Default.Close,
+                imageVector = CrestIcons.Close,
                 contentDescription = "Clear Search",
                 tint = CrestTextSecondary,
                 modifier = Modifier

@@ -6,9 +6,6 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Code
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -20,6 +17,7 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.crestide.core.model.FileTypeRegistry
 import com.crestide.icons.CrestIcons
 import com.crestide.ui.theme.*
 
@@ -62,10 +60,11 @@ fun CrestTabBar(
                     .padding(horizontal = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                val (tabIcon, tabIconColor) = FileTypeRegistry.getFileIcon(tab.title)
                 Icon(
-                    imageVector = Icons.Default.Code,
+                    imageVector = tabIcon,
                     contentDescription = null,
-                    tint = if (isActive) CrestAccentPrimary else CrestTextSecondary,
+                    tint = if (isActive) tabIconColor else tabIconColor.copy(alpha = 0.7f),
                     modifier = Modifier.size(16.dp)
                 )
 

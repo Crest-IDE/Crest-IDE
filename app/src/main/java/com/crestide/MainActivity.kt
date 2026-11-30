@@ -17,9 +17,8 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Code
 import androidx.compose.material3.*
+import com.crestide.icons.CrestIcons
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -497,7 +496,7 @@ class MainActivity : ComponentActivity() {
                                     ) {
                                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                             Icon(
-                                                imageVector = Icons.Default.Code,
+                                                imageVector = CrestIcons.Code,
                                                 contentDescription = null,
                                                 tint = CrestTextSecondary,
                                                 modifier = Modifier.size(48.dp)

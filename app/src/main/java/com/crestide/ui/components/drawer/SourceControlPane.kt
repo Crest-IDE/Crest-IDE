@@ -2,10 +2,9 @@ package com.crestide.ui.components.drawer
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import com.crestide.icons.CrestIcons
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -43,7 +42,7 @@ fun SourceControlPane(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(
-                imageVector = Icons.Default.KeyboardArrowDown,
+                imageVector = CrestIcons.ChevronDown,
                 contentDescription = null,
                 tint = DrawerTheme.SectionHeaderFg,
                 modifier = Modifier.size(16.dp)
