@@ -446,7 +446,7 @@ fun ExplorerPane(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxSize()
-                                        .padding(start = (item.level * 14 + 8).dp, end = 8.dp),
+                                        .padding(start = (item.level * 14 + 8).dp, end = 4.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Box(
@@ -481,19 +481,19 @@ fun ExplorerPane(
                                         fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f, fill = false)
+                                        modifier = Modifier.weight(1f)
                                     )
 
-                                    Spacer(modifier = Modifier.weight(1f))
+                                    Spacer(modifier = Modifier.width(4.dp))
 
-                                    // Mobile touch context menu action (anchored identically to TopBar/Settings)
+                                    // Mobile touch context menu action (pinned to far right edge)
                                     Box {
                                         IconButton(
                                             onClick = {
                                                 contextMenuFromButton = true
                                                 contextMenuItem = item
                                             },
-                                            modifier = Modifier.size(24.dp)
+                                            modifier = Modifier.size(26.dp)
                                         ) {
                                             Icon(
                                                 imageVector = CrestIcons.KebabVertical,
