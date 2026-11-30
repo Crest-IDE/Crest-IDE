@@ -1,9 +1,8 @@
 package com.crestide.core.model
 
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import com.crestide.icons.CrestIcons
 
 /**
  * Descriptor containing Monaco language ID and Compose UI icon styling for a file type.
@@ -56,58 +55,58 @@ object FileTypeRegistry {
         val lower = filename.lowercase()
         // Special filenames
         if (lower == "dockerfile" || lower.startsWith("dockerfile.")) {
-            return FileTypeDescriptor("dockerfile", Icons.Default.Code, ColorDocker)
+            return FileTypeDescriptor("dockerfile", CrestIcons.Code, ColorDocker)
         }
         if (lower == "makefile" || lower == "gnumakefile") {
-            return FileTypeDescriptor("makefile", Icons.Default.Build, ColorDefault)
+            return FileTypeDescriptor("makefile", CrestIcons.ToolHammer, ColorDefault)
         }
         if (lower == ".gitignore" || lower == ".gitattributes" || lower == ".gitmodules") {
-            return FileTypeDescriptor("ignore", Icons.Default.Description, ColorDefault)
+            return FileTypeDescriptor("ignore", CrestIcons.FileGit, ColorDefault)
         }
         if (lower == ".env" || lower.startsWith(".env.")) {
-            return FileTypeDescriptor("ini", Icons.Default.Settings, ColorDefault)
+            return FileTypeDescriptor("ini", CrestIcons.SettingsGear, ColorDefault)
         }
 
         val ext = filename.substringAfterLast('.', "").lowercase()
         return when (ext) {
-            "kt", "kts" -> FileTypeDescriptor("kotlin", Icons.Default.Code, ColorKotlin)
-            "java" -> FileTypeDescriptor("java", Icons.Default.Code, ColorJava)
-            "js", "jsx", "mjs", "cjs" -> FileTypeDescriptor("javascript", Icons.Default.Javascript, ColorJavaScript)
-            "ts", "tsx", "mts", "cts" -> FileTypeDescriptor("typescript", Icons.Default.Code, ColorTypeScript)
-            "py", "pyw", "ipynb" -> FileTypeDescriptor("python", Icons.Default.Code, ColorPython)
-            "json" -> FileTypeDescriptor("json", Icons.Default.DataObject, ColorJson)
-            "jsonc", "json5" -> FileTypeDescriptor("jsonc", Icons.Default.DataObject, ColorJson)
-            "yml", "yaml" -> FileTypeDescriptor("yaml", Icons.Default.DataObject, ColorYaml)
-            "html", "htm", "xhtml" -> FileTypeDescriptor("html", Icons.Default.Html, ColorHtml)
-            "css" -> FileTypeDescriptor("css", Icons.Default.Css, ColorCss)
-            "scss", "sass" -> FileTypeDescriptor("scss", Icons.Default.Css, ColorCss)
-            "less" -> FileTypeDescriptor("less", Icons.Default.Css, ColorCss)
-            "md", "markdown", "mdx" -> FileTypeDescriptor("markdown", Icons.Default.Description, ColorMarkdown)
-            "xml", "xsd", "svg", "plist" -> FileTypeDescriptor("xml", Icons.Default.Code, ColorXml)
-            "sql", "dsql" -> FileTypeDescriptor("sql", Icons.Default.Code, ColorSql)
-            "sh", "bash", "zsh", "fish", "ksh" -> FileTypeDescriptor("shell", Icons.Default.Terminal, ColorShell)
-            "ps1", "psm1", "psd1" -> FileTypeDescriptor("powershell", Icons.Default.Terminal, ColorShell)
-            "bat", "cmd" -> FileTypeDescriptor("bat", Icons.Default.Terminal, ColorShell)
-            "c", "h" -> FileTypeDescriptor("c", Icons.Default.Code, ColorC)
-            "cpp", "cc", "cxx", "hpp", "hh", "hxx", "inl" -> FileTypeDescriptor("cpp", Icons.Default.Code, ColorCpp)
-            "cs", "csx" -> FileTypeDescriptor("csharp", Icons.Default.Code, ColorCSharp)
-            "rs" -> FileTypeDescriptor("rust", Icons.Default.Code, ColorRust)
-            "go" -> FileTypeDescriptor("go", Icons.Default.Code, ColorGo)
-            "php", "phtml" -> FileTypeDescriptor("php", Icons.Default.Code, ColorPhp)
-            "rb", "erb", "rake", "gemspec" -> FileTypeDescriptor("ruby", Icons.Default.Code, ColorRuby)
-            "swift" -> FileTypeDescriptor("swift", Icons.Default.Code, ColorSwift)
-            "dart" -> FileTypeDescriptor("dart", Icons.Default.Code, ColorDart)
-            "lua" -> FileTypeDescriptor("lua", Icons.Default.Code, ColorLua)
-            "toml" -> FileTypeDescriptor("toml", Icons.Default.Settings, ColorToml)
-            "ini", "cfg", "conf", "properties" -> FileTypeDescriptor("ini", Icons.Default.Settings, ColorDefault)
-            "dockerfile" -> FileTypeDescriptor("dockerfile", Icons.Default.Code, ColorDocker)
-            "vue" -> FileTypeDescriptor("vue", Icons.Default.Code, ColorVue)
-            "svelte" -> FileTypeDescriptor("svelte", Icons.Default.Code, ColorSvelte)
-            "graphql", "gql" -> FileTypeDescriptor("graphql", Icons.Default.Code, ColorJson)
-            "r", "rmd" -> FileTypeDescriptor("r", Icons.Default.Code, ColorCpp)
-            "zig" -> FileTypeDescriptor("zig", Icons.Default.Code, ColorRust)
-            "diff", "patch" -> FileTypeDescriptor("diff", Icons.Default.Description, ColorDefault)
-            else -> FileTypeDescriptor("plaintext", Icons.Default.InsertDriveFile, ColorDefault)
+            "kt", "kts" -> FileTypeDescriptor("kotlin", CrestIcons.Code, ColorKotlin)
+            "java" -> FileTypeDescriptor("java", CrestIcons.Code, ColorJava)
+            "js", "jsx", "mjs", "cjs" -> FileTypeDescriptor("javascript", CrestIcons.Code, ColorJavaScript)
+            "ts", "tsx", "mts", "cts" -> FileTypeDescriptor("typescript", CrestIcons.Code, ColorTypeScript)
+            "py", "pyw", "ipynb" -> FileTypeDescriptor("python", CrestIcons.Code, ColorPython)
+            "json" -> FileTypeDescriptor("json", CrestIcons.Json, ColorJson)
+            "jsonc", "json5" -> FileTypeDescriptor("jsonc", CrestIcons.Json, ColorJson)
+            "yml", "yaml" -> FileTypeDescriptor("yaml", CrestIcons.Json, ColorYaml)
+            "html", "htm", "xhtml" -> FileTypeDescriptor("html", CrestIcons.Code, ColorHtml)
+            "css" -> FileTypeDescriptor("css", CrestIcons.Code, ColorCss)
+            "scss", "sass" -> FileTypeDescriptor("scss", CrestIcons.Code, ColorCss)
+            "less" -> FileTypeDescriptor("less", CrestIcons.Code, ColorCss)
+            "md", "markdown", "mdx" -> FileTypeDescriptor("markdown", CrestIcons.FileTextOutlined, ColorMarkdown)
+            "xml", "xsd", "svg", "plist" -> FileTypeDescriptor("xml", CrestIcons.Code, ColorXml)
+            "sql", "dsql" -> FileTypeDescriptor("sql", CrestIcons.Code, ColorSql)
+            "sh", "bash", "zsh", "fish", "ksh" -> FileTypeDescriptor("shell", CrestIcons.TerminalAlt, ColorShell)
+            "ps1", "psm1", "psd1" -> FileTypeDescriptor("powershell", CrestIcons.TerminalAlt, ColorShell)
+            "bat", "cmd" -> FileTypeDescriptor("bat", CrestIcons.TerminalAlt, ColorShell)
+            "c", "h" -> FileTypeDescriptor("c", CrestIcons.Code, ColorC)
+            "cpp", "cc", "cxx", "hpp", "hh", "hxx", "inl" -> FileTypeDescriptor("cpp", CrestIcons.Code, ColorCpp)
+            "cs", "csx" -> FileTypeDescriptor("csharp", CrestIcons.Code, ColorCSharp)
+            "rs" -> FileTypeDescriptor("rust", CrestIcons.FileRust, ColorRust)
+            "go" -> FileTypeDescriptor("go", CrestIcons.Code, ColorGo)
+            "php", "phtml" -> FileTypeDescriptor("php", CrestIcons.Code, ColorPhp)
+            "rb", "erb", "rake", "gemspec" -> FileTypeDescriptor("ruby", CrestIcons.Code, ColorRuby)
+            "swift" -> FileTypeDescriptor("swift", CrestIcons.Code, ColorSwift)
+            "dart" -> FileTypeDescriptor("dart", CrestIcons.Code, ColorDart)
+            "lua" -> FileTypeDescriptor("lua", CrestIcons.Code, ColorLua)
+            "toml" -> FileTypeDescriptor("toml", CrestIcons.FileToml, ColorToml)
+            "ini", "cfg", "conf", "properties" -> FileTypeDescriptor("ini", CrestIcons.SettingsGear, ColorDefault)
+            "dockerfile" -> FileTypeDescriptor("dockerfile", CrestIcons.Code, ColorDocker)
+            "vue" -> FileTypeDescriptor("vue", CrestIcons.Code, ColorVue)
+            "svelte" -> FileTypeDescriptor("svelte", CrestIcons.Code, ColorSvelte)
+            "graphql", "gql" -> FileTypeDescriptor("graphql", CrestIcons.Code, ColorJson)
+            "r", "rmd" -> FileTypeDescriptor("r", CrestIcons.Code, ColorCpp)
+            "zig" -> FileTypeDescriptor("zig", CrestIcons.Code, ColorRust)
+            "diff", "patch" -> FileTypeDescriptor("diff", CrestIcons.FileDiff, ColorDefault)
+            else -> FileTypeDescriptor("plaintext", CrestIcons.File, ColorDefault)
         }
     }
 

@@ -9,13 +9,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
+import com.crestide.icons.CrestIcons
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -91,7 +88,7 @@ fun PatternListSetting(
                 ) {
                     if (enabled) {
                         Icon(
-                            imageVector = Icons.Default.Check,
+                            imageVector = CrestIcons.Check,
                             contentDescription = null,
                             tint = Color.White,
                             modifier = Modifier.size(12.dp)
@@ -116,7 +113,7 @@ fun PatternListSetting(
                     modifier = Modifier.size(24.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Close,
+                        imageVector = CrestIcons.Close,
                         contentDescription = "Remove pattern",
                         tint = DeleteFg,
                         modifier = Modifier.size(14.dp)
@@ -170,7 +167,7 @@ fun PatternListSetting(
                     modifier = Modifier.size(24.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Check,
+                        imageVector = CrestIcons.Check,
                         contentDescription = "Confirm",
                         tint = FocusBorder,
                         modifier = Modifier.size(16.dp)
@@ -185,7 +182,7 @@ fun PatternListSetting(
                     modifier = Modifier.size(24.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Close,
+                        imageVector = CrestIcons.Close,
                         contentDescription = "Cancel",
                         tint = DeleteFg,
                         modifier = Modifier.size(14.dp)
@@ -207,7 +204,7 @@ fun PatternListSetting(
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Add,
+                        imageVector = CrestIcons.Plus,
                         contentDescription = null,
                         tint = TextActive,
                         modifier = Modifier.size(13.dp)

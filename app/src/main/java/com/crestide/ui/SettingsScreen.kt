@@ -19,8 +19,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -162,7 +160,7 @@ fun SettingsScreen(
                     modifier = Modifier.size(32.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Default.ArrowBack,
+                        imageVector = CrestIcons.ArrowLeft,
                         contentDescription = "Back to Editor",
                         tint = SettingsForeground,
                         modifier = Modifier.size(18.dp)
@@ -186,7 +184,7 @@ fun SettingsScreen(
                     modifier = Modifier.size(32.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Code,
+                        imageVector = CrestIcons.Code,
                         contentDescription = "Open Settings (JSON)",
                         tint = SettingsForeground,
                         modifier = Modifier.size(18.dp)
@@ -268,7 +266,7 @@ fun SettingsScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(
-                    imageVector = Icons.Default.Search,
+                    imageVector = CrestIcons.Search,
                     contentDescription = null,
                     tint = if (isSearchFocused) SettingsForeground else SettingsDescription,
                     modifier = Modifier.size(16.dp)
@@ -317,7 +315,7 @@ fun SettingsScreen(
                         modifier = Modifier.size(24.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Default.Close,
+                            imageVector = CrestIcons.Close,
                             contentDescription = "Clear search",
                             tint = SettingsDescription,
                             modifier = Modifier.size(14.dp)
@@ -332,7 +330,7 @@ fun SettingsScreen(
                         modifier = Modifier.size(24.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Default.FilterList,
+                            imageVector = CrestIcons.Filter,
                             contentDescription = "Filter Settings",
                             tint = if (searchQuery.contains("@modified")) SettingsFocusBorder else SettingsDescription,
                             modifier = Modifier.size(15.dp)
@@ -559,7 +557,7 @@ private fun SettingRow(
                             modifier = Modifier.size(24.dp)
                         ) {
                             Icon(
-                                imageVector = if (isModified) Icons.Default.SettingsBackupRestore else CrestIcons.Ellipsis,
+                                imageVector = if (isModified) CrestIcons.RotateCcw else CrestIcons.Ellipsis,
                                 contentDescription = if (isModified) "Reset Setting" else "More",
                                 tint = if (isModified) SettingsModifiedIndicator else SettingsBadgeFg,
                                 modifier = Modifier.size(15.dp)
@@ -646,7 +644,7 @@ private fun SettingRow(
                             ) {
                                 if (isChecked) {
                                     Icon(
-                                        imageVector = Icons.Default.Check,
+                                        imageVector = CrestIcons.Check,
                                         contentDescription = null,
                                         tint = Color.White,
                                         modifier = Modifier.size(14.dp)
@@ -693,7 +691,7 @@ private fun SettingRow(
                                 )
 
                                 Icon(
-                                    imageVector = Icons.Default.KeyboardArrowDown,
+                                    imageVector = CrestIcons.ChevronDown,
                                     contentDescription = "Dropdown",
                                     tint = if (isDropdownExpanded) SettingsFocusBorder else SettingsDescription,
                                     modifier = Modifier.size(18.dp)
@@ -776,7 +774,7 @@ private fun SettingRow(
                                     modifier = Modifier.size(24.dp)
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Default.Remove,
+                                        imageVector = CrestIcons.Dash,
                                         contentDescription = "Decrease",
                                         tint = if (currentNum > min) SettingsForeground else SettingsDescription,
                                         modifier = Modifier.size(12.dp)
@@ -791,7 +789,7 @@ private fun SettingRow(
                                     modifier = Modifier.size(24.dp)
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Default.Add,
+                                        imageVector = CrestIcons.Plus,
                                         contentDescription = "Increase",
                                         tint = if (currentNum < max) SettingsForeground else SettingsDescription,
                                         modifier = Modifier.size(12.dp)

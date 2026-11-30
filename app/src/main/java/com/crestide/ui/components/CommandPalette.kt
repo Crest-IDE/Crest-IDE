@@ -10,14 +10,10 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Code
-import androidx.compose.material.icons.filled.HelpOutline
-import androidx.compose.material.icons.filled.Terminal
-import androidx.compose.material.icons.filled.ViewQuilt
 import androidx.compose.material3.Divider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import com.crestide.icons.CrestIcons
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -525,7 +521,7 @@ fun CommandPalette(
                                             }
                                             QuickPickIcon.COMMAND -> {
                                                 Icon(
-                                                    imageVector = Icons.Default.Code,
+                                                    imageVector = CrestIcons.Code,
                                                     contentDescription = null,
                                                     tint = if (isSelected) TextActive else ShortcutColor,
                                                     modifier = Modifier
@@ -544,7 +540,7 @@ fun CommandPalette(
                                             }
                                             QuickPickIcon.VIEW -> {
                                                 Icon(
-                                                    imageVector = Icons.Default.ViewQuilt,
+                                                    imageVector = CrestIcons.Split,
                                                     contentDescription = null,
                                                     tint = if (isSelected) TextActive else ShortcutColor,
                                                     modifier = Modifier
@@ -554,7 +550,7 @@ fun CommandPalette(
                                             }
                                             QuickPickIcon.HELP -> {
                                                 Icon(
-                                                    imageVector = Icons.Default.HelpOutline,
+                                                    imageVector = CrestIcons.CircleHelp,
                                                     contentDescription = null,
                                                     tint = if (isSelected) TextActive else ShortcutColor,
                                                     modifier = Modifier
