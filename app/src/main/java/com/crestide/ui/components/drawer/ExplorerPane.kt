@@ -7,8 +7,6 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -17,6 +15,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
@@ -71,7 +70,9 @@ fun ExplorerPane(
     var expandedPaths by remember { mutableStateOf(setOf<String>()) }
     var activeFolderTreePath by remember { mutableStateOf<String?>(null) }
     var contextMenuItem by remember { mutableStateOf<FileTreeItem?>(null) }
+    var contextMenuFromButton by remember { mutableStateOf(false) }
     var showEmptyAreaMenu by remember { mutableStateOf(false) }
+    var emptyAreaHeightPx by remember { mutableIntStateOf(0) }
     var inlineOpState by remember { mutableStateOf<InlineOpState?>(null) }
     val density = LocalDensity.current
     var touchOffset by remember { mutableStateOf(DpOffset.Zero) }
@@ -421,8 +422,9 @@ fun ExplorerPane(
                                                 }
                                                 touchOffset = DpOffset(
                                                     x = with(density) { offset.x.toDp() },
-                                                    y = with(density) { offset.y.toDp() }
+                                                    y = with(density) { offset.y.toDp() } - 32.dp
                                                 )
+                                                contextMenuFromButton = false
                                                 contextMenuItem = item
                                             }
                                         )
@@ -484,24 +486,49 @@ fun ExplorerPane(
 
                                     Spacer(modifier = Modifier.weight(1f))
 
-                                    // Mobile touch context menu action
-                                    IconButton(
-                                        onClick = {
-                                            touchOffset = DpOffset(
-                                                x = 170.dp,
-                                                y = 28.dp
+                                    // Mobile touch context menu action (anchored identically to TopBar/Settings)
+                                    Box {
+                                        IconButton(
+                                            onClick = {
+                                                contextMenuFromButton = true
+                                                contextMenuItem = item
+                                            },
+                                            modifier = Modifier.size(24.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = CrestIcons.KebabVertical,
+                                                contentDescription = "More actions",
+                                                tint = if (isActive) DrawerTheme.TextActive.copy(alpha = 0.7f) else DrawerTheme.ActivityBarInactive.copy(alpha = 0.45f),
+                                                modifier = Modifier.size(15.dp)
                                             )
-                                            contextMenuItem = item
-                                        },
-                                        modifier = Modifier.size(24.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.MoreVert,
-                                            contentDescription = "More actions",
-                                            tint = if (isActive) DrawerTheme.TextActive.copy(alpha = 0.7f) else DrawerTheme.ActivityBarInactive.copy(alpha = 0.45f),
-                                            modifier = Modifier.size(15.dp)
-                                        )
+                                        }
+
+                                        if (contextMenuItem?.path == item.path && contextMenuFromButton) {
+                                            ExplorerItemContextMenu(
+                                                item = item,
+                                                offset = DpOffset.Zero,
+                                                workspaceDir = workspaceDir,
+                                                onDismiss = { contextMenuItem = null },
+                                                onNewFile = { startInlineCreation(isFolder = false, parentPath = item.path) },
+                                                onNewFolder = { startInlineCreation(isFolder = true, parentPath = item.path) },
+                                                onRename = { startInlineRename(item) },
+                                                onDelete = { onDeleteClick(item) }
+                                            )
+                                        }
                                     }
+                                }
+
+                                if (contextMenuItem?.path == item.path && !contextMenuFromButton) {
+                                    ExplorerItemContextMenu(
+                                        item = item,
+                                        offset = touchOffset,
+                                        workspaceDir = workspaceDir,
+                                        onDismiss = { contextMenuItem = null },
+                                        onNewFile = { startInlineCreation(isFolder = false, parentPath = item.path) },
+                                        onNewFolder = { startInlineCreation(isFolder = true, parentPath = item.path) },
+                                        onRename = { startInlineRename(item) },
+                                        onDelete = { onDeleteClick(item) }
+                                    )
                                 }
                             }
                         }
@@ -514,6 +541,7 @@ fun ExplorerPane(
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 400.dp)
+                            .onSizeChanged { emptyAreaHeightPx = it.height }
                             .pointerInput(inlineOpState) {
                                 detectTapGestures(
                                     onTap = {
@@ -527,7 +555,7 @@ fun ExplorerPane(
                                         }
                                         emptyAreaOffset = DpOffset(
                                             x = with(density) { offset.x.toDp() },
-                                            y = with(density) { offset.y.toDp() }
+                                            y = with(density) { (offset.y - emptyAreaHeightPx).toDp() }
                                         )
                                         showEmptyAreaMenu = true
                                     }
@@ -542,6 +570,7 @@ fun ExplorerPane(
                             ) {
                                 ContextMenuItem(
                                     text = "New File...",
+                                    icon = CrestIcons.NewFile,
                                     onClick = {
                                         showEmptyAreaMenu = false
                                         startInlineCreation(isFolder = false, parentPath = null)
@@ -549,6 +578,7 @@ fun ExplorerPane(
                                 )
                                 ContextMenuItem(
                                     text = "New Folder...",
+                                    icon = CrestIcons.NewFolder,
                                     onClick = {
                                         showEmptyAreaMenu = false
                                         startInlineCreation(isFolder = true, parentPath = null)
@@ -557,6 +587,7 @@ fun ExplorerPane(
                                 ContextMenuSeparator()
                                 ContextMenuItem(
                                     text = "Paste",
+                                    icon = CrestIcons.FileTextOutlined,
                                     shortcut = "Ctrl+V",
                                     enabled = false,
                                     onClick = { showEmptyAreaMenu = false }
@@ -564,6 +595,7 @@ fun ExplorerPane(
                                 ContextMenuSeparator()
                                 ContextMenuItem(
                                     text = "Copy Path",
+                                    icon = CrestIcons.Link,
                                     onClick = {
                                         showEmptyAreaMenu = false
                                         ClipboardHelper.copyText(context, workspaceDir?.absolutePath ?: "", "path")
@@ -573,6 +605,7 @@ fun ExplorerPane(
                                 ContextMenuSeparator()
                                 ContextMenuItem(
                                     text = "Open in Integrated Terminal",
+                                    icon = CrestIcons.TerminalAlt,
                                     onClick = {
                                         showEmptyAreaMenu = false
                                         onTerminalClick()
@@ -583,99 +616,118 @@ fun ExplorerPane(
                     }
                 }
             }
-
-            // VS Code Standard Context Menu for Item
-            if (contextMenuItem != null) {
-                val item = contextMenuItem!!
-                ContextMenu(
-                    expanded = true,
-                    offset = touchOffset,
-                    onDismissRequest = { contextMenuItem = null }
-                ) {
-                    if (item.isDirectory) {
-                        ContextMenuItem(
-                            text = "New File...",
-                            onClick = {
-                                contextMenuItem = null
-                                startInlineCreation(isFolder = false, parentPath = item.path)
-                            }
-                        )
-                        ContextMenuItem(
-                            text = "New Folder...",
-                            onClick = {
-                                contextMenuItem = null
-                                startInlineCreation(isFolder = true, parentPath = item.path)
-                            }
-                        )
-                        ContextMenuSeparator()
-                    }
-
-                    ContextMenuItem(
-                        text = "Cut",
-                        shortcut = "Ctrl+X",
-                        enabled = false,
-                        onClick = { contextMenuItem = null }
-                    )
-                    ContextMenuItem(
-                        text = "Copy",
-                        shortcut = "Ctrl+C",
-                        enabled = false,
-                        onClick = { contextMenuItem = null }
-                    )
-                    ContextMenuItem(
-                        text = "Paste",
-                        shortcut = "Ctrl+V",
-                        enabled = false,
-                        onClick = { contextMenuItem = null }
-                    )
-
-                    ContextMenuSeparator()
-
-                    ContextMenuItem(
-                        text = "Copy Path",
-                        onClick = {
-                            contextMenuItem = null
-                            ClipboardHelper.copyText(context, item.path, "path")
-                            Toast.makeText(context, "Path copied to clipboard", Toast.LENGTH_SHORT).show()
-                        }
-                    )
-                    ContextMenuItem(
-                        text = "Copy Relative Path",
-                        onClick = {
-                            contextMenuItem = null
-                            val relPath = if (workspaceDir != null) {
-                                try {
-                                    File(item.path).relativeTo(workspaceDir).path
-                                } catch (_: Exception) {
-                                    item.name
-                                }
-                            } else item.name
-                            ClipboardHelper.copyText(context, relPath, "relative_path")
-                            Toast.makeText(context, "Relative path copied to clipboard", Toast.LENGTH_SHORT).show()
-                        }
-                    )
-
-                    ContextMenuSeparator()
-
-                    ContextMenuItem(
-                        text = "Rename...",
-                        shortcut = "F2",
-                        onClick = {
-                            contextMenuItem = null
-                            startInlineRename(item)
-                        }
-                    )
-                    ContextMenuItem(
-                        text = "Delete",
-                        shortcut = "Del",
-                        isDestructive = true,
-                        onClick = {
-                            contextMenuItem = null
-                            onDeleteClick(item)
-                        }
-                    )
-                }
-            }
         }
+    }
+}
+
+@Composable
+private fun ExplorerItemContextMenu(
+    item: FileTreeItem,
+    offset: DpOffset,
+    workspaceDir: File?,
+    onDismiss: () -> Unit,
+    onNewFile: () -> Unit,
+    onNewFolder: () -> Unit,
+    onRename: () -> Unit,
+    onDelete: () -> Unit
+) {
+    val context = LocalContext.current
+
+    ContextMenu(
+        expanded = true,
+        offset = offset,
+        onDismissRequest = onDismiss
+    ) {
+        if (item.isDirectory) {
+            ContextMenuItem(
+                text = "New File...",
+                icon = CrestIcons.NewFile,
+                onClick = {
+                    onDismiss()
+                    onNewFile()
+                }
+            )
+            ContextMenuItem(
+                text = "New Folder...",
+                icon = CrestIcons.NewFolder,
+                onClick = {
+                    onDismiss()
+                    onNewFolder()
+                }
+            )
+            ContextMenuSeparator()
+        }
+
+        ContextMenuItem(
+            text = "Cut",
+            icon = CrestIcons.Scissors,
+            shortcut = "Ctrl+X",
+            enabled = false,
+            onClick = onDismiss
+        )
+        ContextMenuItem(
+            text = "Copy",
+            icon = CrestIcons.Copy,
+            shortcut = "Ctrl+C",
+            enabled = false,
+            onClick = onDismiss
+        )
+        ContextMenuItem(
+            text = "Paste",
+            icon = CrestIcons.FileTextOutlined,
+            shortcut = "Ctrl+V",
+            enabled = false,
+            onClick = onDismiss
+        )
+
+        ContextMenuSeparator()
+
+        ContextMenuItem(
+            text = "Copy Path",
+            icon = CrestIcons.Link,
+            onClick = {
+                onDismiss()
+                ClipboardHelper.copyText(context, item.path, "path")
+                Toast.makeText(context, "Path copied to clipboard", Toast.LENGTH_SHORT).show()
+            }
+        )
+        ContextMenuItem(
+            text = "Copy Relative Path",
+            icon = CrestIcons.FileCode,
+            onClick = {
+                onDismiss()
+                val relPath = if (workspaceDir != null) {
+                    try {
+                        File(item.path).relativeTo(workspaceDir).path
+                    } catch (_: Exception) {
+                        item.name
+                    }
+                } else item.name
+                ClipboardHelper.copyText(context, relPath, "relative_path")
+                Toast.makeText(context, "Relative path copied to clipboard", Toast.LENGTH_SHORT).show()
+            }
+        )
+
+        ContextMenuSeparator()
+
+        ContextMenuItem(
+            text = "Rename...",
+            icon = CrestIcons.Pencil,
+            shortcut = "F2",
+            onClick = {
+                onDismiss()
+                onRename()
+            }
+        )
+        ContextMenuItem(
+            text = "Delete",
+            icon = CrestIcons.Trash,
+            shortcut = "Del",
+            isDestructive = true,
+            onClick = {
+                onDismiss()
+                onDelete()
+            }
+        )
     }
 }

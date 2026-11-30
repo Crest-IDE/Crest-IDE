@@ -215,7 +215,7 @@ fun SettingsScreen(
                         modifier = Modifier.size(32.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Default.MoreVert,
+                            imageVector = CrestIcons.KebabVertical,
                             contentDescription = "More Actions",
                             tint = SettingsForeground,
                             modifier = Modifier.size(18.dp)
@@ -574,7 +574,7 @@ private fun SettingRow(
                             modifier = Modifier.size(24.dp)
                         ) {
                             Icon(
-                                imageVector = if (isModified) Icons.Default.SettingsBackupRestore else Icons.Default.MoreHoriz,
+                                imageVector = if (isModified) Icons.Default.SettingsBackupRestore else CrestIcons.Ellipsis,
                                 contentDescription = if (isModified) "Reset Setting" else "More",
                                 tint = if (isModified) SettingsModifiedIndicator else SettingsBadgeFg,
                                 modifier = Modifier.size(15.dp)

@@ -37,6 +37,7 @@ import com.crestide.icons.CrestIcons
 import com.crestide.ui.theme.CrestAccentPrimary
 import com.crestide.ui.theme.CrestAccentRed
 import com.crestide.ui.theme.CrestBorder
+import com.crestide.ui.theme.CrestKeyBorder
 import com.crestide.ui.theme.CrestSurface
 import com.crestide.ui.theme.CrestTextActive
 import com.crestide.ui.theme.CrestTextPrimary
@@ -46,8 +47,8 @@ import com.crestide.ui.theme.CrestTextSecondary
 // ZED-INSPIRED MINIMALIST CONTEXT MENU TOKENS
 // =============================================================================
 private val MenuBackground = CrestSurface
-private val MenuBorder = CrestBorder
-private val MenuSeparator = CrestBorder.copy(alpha = 0.65f)
+private val MenuBorder = CrestKeyBorder
+private val MenuSeparator = CrestBorder.copy(alpha = 0.75f)
 private val MenuHoverBg = Color.White.copy(alpha = 0.08f)
 private val MenuDestructiveHoverBg = CrestAccentRed.copy(alpha = 0.14f)
 private val MenuDisabledFg = CrestTextSecondary.copy(alpha = 0.5f)
@@ -57,7 +58,7 @@ private val MenuDisabledFg = CrestTextSecondary.copy(alpha = 0.5f)
  * Features:
  * - Clean elevated surface with 1dp hairline border and 6dp radius
  * - Subtle translucent row highlight instead of heavy accent bars
- * - Compact row density (30dp) with muted 14dp stroke icons and monospace keybinds
+ * - Balanced mobile row density (38dp) with muted 16dp stroke icons and monospace keybinds
  */
 @Composable
 fun ContextMenu(
@@ -82,13 +83,13 @@ fun ContextMenu(
     ) {
         Column(
             modifier = modifier
-                .widthIn(min = 172.dp, max = 264.dp)
-                .heightIn(max = 320.dp)
+                .widthIn(min = 216.dp, max = 296.dp)
+                .heightIn(max = 380.dp)
                 .shadow(elevation = 8.dp, shape = menuShape, clip = false)
                 .clip(menuShape)
                 .background(MenuBackground, menuShape)
                 .border(1.dp, MenuBorder, menuShape)
-                .padding(vertical = 4.dp)
+                .padding(vertical = 6.dp)
                 .width(IntrinsicSize.Max)
                 .verticalScroll(rememberScrollState()),
             content = content
@@ -177,8 +178,8 @@ fun ContextMenuItem(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 4.dp)
-            .height(30.dp)
+            .padding(horizontal = 5.dp)
+            .height(38.dp)
             .clip(itemShape)
             .background(rowBg, itemShape)
             .clickable(
@@ -187,12 +188,12 @@ fun ContextMenuItem(
                 indication = null,
                 onClick = onClick
             )
-            .padding(horizontal = 8.dp),
+            .padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (isChecked != null) {
             Box(
-                modifier = Modifier.size(14.dp),
+                modifier = Modifier.size(16.dp),
                 contentAlignment = Alignment.Center
             ) {
                 if (isChecked) {
@@ -200,11 +201,11 @@ fun ContextMenuItem(
                         imageVector = CrestIcons.Check,
                         contentDescription = null,
                         tint = CrestAccentPrimary,
-                        modifier = Modifier.size(13.dp)
+                        modifier = Modifier.size(14.dp)
                     )
                 }
             }
-            Spacer(modifier = Modifier.width(8.dp))
+            Spacer(modifier = Modifier.width(10.dp))
         }
 
         if (icon != null) {
@@ -212,15 +213,15 @@ fun ContextMenuItem(
                 imageVector = icon,
                 contentDescription = null,
                 tint = iconColor,
-                modifier = Modifier.size(14.dp)
+                modifier = Modifier.size(16.dp)
             )
-            Spacer(modifier = Modifier.width(8.dp))
+            Spacer(modifier = Modifier.width(10.dp))
         }
 
         Text(
             text = text,
             color = textColor,
-            fontSize = 12.5.sp,
+            fontSize = 13.5.sp,
             fontWeight = FontWeight.Normal,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -228,11 +229,11 @@ fun ContextMenuItem(
         )
 
         if (shortcut != null) {
-            Spacer(modifier = Modifier.width(12.dp))
+            Spacer(modifier = Modifier.width(14.dp))
             Text(
                 text = shortcut,
                 color = if (enabled) CrestTextSecondary.copy(alpha = 0.75f) else MenuDisabledFg,
-                fontSize = 11.sp,
+                fontSize = 11.5.sp,
                 fontFamily = FontFamily.Monospace,
                 maxLines = 1
             )
@@ -250,7 +251,7 @@ fun ContextMenuSeparator(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .padding(vertical = 3.dp)
+            .padding(vertical = 4.dp)
             .height(1.dp)
             .background(MenuSeparator)
     )
