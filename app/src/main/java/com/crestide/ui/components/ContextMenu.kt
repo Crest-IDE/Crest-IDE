@@ -6,24 +6,33 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.DpOffset
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
+import androidx.compose.ui.window.PopupProperties
 import com.crestide.icons.CrestIcons
 import com.crestide.ui.theme.CrestAccentPrimary
 import com.crestide.ui.theme.CrestAccentRed
@@ -58,29 +67,74 @@ fun ContextMenu(
     offset: DpOffset = DpOffset(0.dp, 0.dp),
     content: @Composable ColumnScope.() -> Unit
 ) {
+    if (!expanded) return
+
+    val density = LocalDensity.current
+    val positionProvider = remember(offset, density) {
+        ContextMenuPositionProvider(offset = offset, density = density)
+    }
     val menuShape = RoundedCornerShape(6.dp)
 
-    MaterialTheme(
-        colorScheme = MaterialTheme.colorScheme.copy(
-            surface = MenuBackground,
-            surfaceVariant = MenuBackground,
-            surfaceTint = Color.Transparent
-        ),
-        shapes = MaterialTheme.shapes.copy(
-            extraSmall = menuShape
-        )
+    Popup(
+        popupPositionProvider = positionProvider,
+        onDismissRequest = onDismissRequest,
+        properties = PopupProperties(focusable = true)
     ) {
-        DropdownMenu(
-            expanded = expanded,
-            onDismissRequest = onDismissRequest,
-            offset = offset,
+        Column(
             modifier = modifier
                 .widthIn(min = 172.dp, max = 264.dp)
                 .heightIn(max = 320.dp)
+                .shadow(elevation = 8.dp, shape = menuShape, clip = false)
+                .clip(menuShape)
                 .background(MenuBackground, menuShape)
-                .border(1.dp, MenuBorder, menuShape),
+                .border(1.dp, MenuBorder, menuShape)
+                .padding(vertical = 4.dp)
+                .width(IntrinsicSize.Max)
+                .verticalScroll(rememberScrollState()),
             content = content
         )
+    }
+}
+
+private class ContextMenuPositionProvider(
+    private val offset: DpOffset,
+    private val density: Density
+) : PopupPositionProvider {
+    override fun calculatePosition(
+        anchorBounds: IntRect,
+        windowSize: IntSize,
+        layoutDirection: LayoutDirection,
+        popupContentSize: IntSize
+    ): IntOffset {
+        val marginPx = with(density) { 8.dp.roundToPx() }
+        val offsetX = with(density) { offset.x.roundToPx() } *
+            if (layoutDirection == LayoutDirection.Ltr) 1 else -1
+        val offsetY = with(density) { offset.y.roundToPx() }
+
+        val toRight = anchorBounds.left + offsetX
+        val toLeft = anchorBounds.right - popupContentSize.width + offsetX
+        val toDisplayRight = windowSize.width - popupContentSize.width - marginPx
+        val toDisplayLeft = marginPx
+        val xCandidates = if (layoutDirection == LayoutDirection.Ltr) {
+            listOf(toRight, toLeft, toDisplayRight, toDisplayLeft)
+        } else {
+            listOf(toLeft, toRight, toDisplayLeft, toDisplayRight)
+        }
+        val maxX = (windowSize.width - popupContentSize.width - marginPx).coerceAtLeast(marginPx)
+        val x = xCandidates.firstOrNull { candidate ->
+            candidate >= marginPx && candidate + popupContentSize.width <= windowSize.width - marginPx
+        } ?: toRight.coerceIn(marginPx, maxX)
+
+        val toBottom = maxOf(anchorBounds.bottom + offsetY, marginPx)
+        val toTop = anchorBounds.top - popupContentSize.height + offsetY
+        val toCenter = anchorBounds.top - popupContentSize.height / 2 + offsetY
+        val toDisplayBottom = windowSize.height - popupContentSize.height - marginPx
+        val maxY = (windowSize.height - popupContentSize.height - marginPx).coerceAtLeast(marginPx)
+        val y = listOf(toBottom, toTop, toCenter, toDisplayBottom).firstOrNull { candidate ->
+            candidate >= marginPx && candidate + popupContentSize.height <= windowSize.height - marginPx
+        } ?: toBottom.coerceIn(marginPx, maxY)
+
+        return IntOffset(x, y)
     }
 }
 
@@ -193,9 +247,11 @@ fun ContextMenuItem(
 fun ContextMenuSeparator(
     modifier: Modifier = Modifier
 ) {
-    HorizontalDivider(
-        color = MenuSeparator,
-        thickness = 1.dp,
-        modifier = modifier.padding(vertical = 3.dp)
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(vertical = 3.dp)
+            .height(1.dp)
+            .background(MenuSeparator)
     )
 }

@@ -165,53 +165,33 @@ fun CrestTopBar(
                 )
             }
 
-            DropdownMenu(
+            ContextMenu(
                 expanded = showMenu,
-                onDismissRequest = { showMenu = false },
-                modifier = Modifier.background(CrestSurfaceHeader)
+                onDismissRequest = { showMenu = false }
             ) {
-                DropdownMenuItem(
-                    text = { Text("Save", color = CrestTextPrimary, fontSize = 13.sp) },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = CrestIcons.Save,
-                            contentDescription = null,
-                            tint = CrestTextPrimary,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    },
+                ContextMenuItem(
+                    text = "Save",
+                    icon = CrestIcons.Save,
                     onClick = {
                         showMenu = false
                         onSaveClick()
                     }
                 )
 
-                DropdownMenuItem(
-                    text = { Text("Extensions", color = CrestTextPrimary, fontSize = 13.sp) },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = CrestIcons.Blocks,
-                            contentDescription = null,
-                            tint = CrestTextPrimary,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    },
+                ContextMenuItem(
+                    text = "Extensions",
+                    icon = CrestIcons.Blocks,
                     onClick = {
                         showMenu = false
                         onExtensionsClick()
                     }
                 )
 
-                DropdownMenuItem(
-                    text = { Text("Settings", color = CrestTextPrimary, fontSize = 13.sp) },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = CrestIcons.SettingsGear,
-                            contentDescription = null,
-                            tint = CrestTextPrimary,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    },
+                ContextMenuSeparator()
+
+                ContextMenuItem(
+                    text = "Settings",
+                    icon = CrestIcons.SettingsGear,
                     onClick = {
                         showMenu = false
                         onSettingsClick()
