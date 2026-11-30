@@ -472,6 +472,21 @@ class MainViewModel : ViewModel() {
                 _openTabs.value = _openTabs.value.map { tab ->
                     if (tab.id == filePath) tab.copy(isModified = false, isOrphaned = false) else tab
                 }
+
+                // Sync live SettingsManager state if settings.json was saved in Mythic Editor
+                val sm = settingsManagerRef
+                if (sm != null) {
+                    val isSettingsFile = runCatching {
+                        targetFile.canonicalPath == sm.getSettingsFile().canonicalPath
+                    }.getOrElse { filePath == sm.getSettingsFile().absolutePath }
+                    if (isSettingsFile) {
+                        val applyResult = sm.setRawJson(content, persistFormatted = false)
+                        if (applyResult.isFailure) {
+                            _toastMessage.value = "settings.json saved, but invalid JSON: ${applyResult.exceptionOrNull()?.message ?: "syntax error"}"
+                        }
+                    }
+                }
+
                 onFileSavedListener?.invoke(filePath)
             }.onFailure { ex ->
                 inFlightSaves.remove(filePath)

@@ -399,6 +399,13 @@ class SettingsManager(private val context: Context) {
         return current.toString() != defaultVal.toString()
     }
 
+    fun getSettingsFile(): File {
+        if (!settingsFile.exists()) {
+            persistJson(_settingsState.value)
+        }
+        return settingsFile
+    }
+
     fun getRawJson(): String {
         return if (settingsFile.exists()) {
             settingsFile.readText()
@@ -409,7 +416,7 @@ class SettingsManager(private val context: Context) {
         }
     }
 
-    fun setRawJson(rawJson: String): Result<Unit> {
+    fun setRawJson(rawJson: String, persistFormatted: Boolean = true): Result<Unit> {
         return try {
             val parsed = JSONObject(rawJson)
             val newMap = _settingsState.value.toMutableMap()
@@ -437,7 +444,9 @@ class SettingsManager(private val context: Context) {
             }
 
             _settingsState.value = newMap
-            settingsFile.writeText(parsed.toString(2))
+            if (persistFormatted) {
+                settingsFile.writeText(parsed.toString(2))
+            }
 
             // Notify all
             newMap.forEach { (k, v) ->
