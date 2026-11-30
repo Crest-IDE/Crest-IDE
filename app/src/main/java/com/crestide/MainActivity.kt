@@ -621,6 +621,10 @@ class MainActivity : ComponentActivity() {
                 ) {
                     SettingsScreen(
                         settingsManager = settingsManager,
+                        onOpenJson = {
+                            viewModel.setShowSettings(false)
+                            viewModel.openFile(settingsManager.getSettingsFile(), webView)
+                        },
                         onClose = {
                             viewModel.setShowSettings(false)
                         },

@@ -55,7 +55,6 @@ import com.crestide.core.settings.SettingDefinition
 import com.crestide.core.settings.SettingType
 import com.crestide.core.settings.SettingsManager
 import kotlin.math.abs
-import org.json.JSONObject
 
 // =============================================================================
 // VS CODE THEME TOKENS (Direct 1:1 match with VS Code Preferences Editor)
@@ -73,7 +72,6 @@ private val SettingsRowDivider = Color(0xFF282828)           // settings.rowBord
 private val SettingsBadgeBg = Color(0xFF2D2D2D)              // badge.background
 private val SettingsBadgeFg = Color(0xFF858585)              // badge.foreground
 private val SettingsErrorFg = Color(0xFFF14C4C)              // errorForeground
-private val SettingsLinkFg = Color(0xFF3794FF)               // textLink.foreground
 
 /**
  * Pixel-perfect VS Code Settings UI for CrestEditor.
@@ -85,12 +83,13 @@ private val SettingsLinkFg = Color(0xFF3794FF)               // textLink.foregro
  * - Exact 3dp left blue vertical modified indicator bar (is-configured)
  * - Square VS Code checkboxes, flat select boxes, and border-highlighted inputs
  * - Setting action menu (Reset Setting, Copy Setting ID, Copy as JSON)
- * - Seamless "Open Settings (JSON)" editor mode
+ * - Opens `settings.json` directly in Mythic Editor via `onOpenJson`
  */
 @Composable
 fun SettingsScreen(
     settingsManager: SettingsManager,
     onClose: () -> Unit,
+    onOpenJson: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -123,25 +122,11 @@ fun SettingsScreen(
     val settingsState by settingsManager.settingsState.collectAsState()
 
     var searchQuery by remember { mutableStateOf("") }
-    var isJsonMode by remember { mutableStateOf(false) }
 
     // Top action menu & search filter menu
     var showTopMenu by remember { mutableStateOf(false) }
     var showSearchFilterMenu by remember { mutableStateOf(false) }
     var showResetAllConfirm by remember { mutableStateOf(false) }
-
-    if (isJsonMode) {
-        // VS Code settings.json Editor View
-        JsonEditorView(
-            settingsManager = settingsManager,
-            onCloseJson = { isJsonMode = false },
-            onSaveSuccess = {
-                Toast.makeText(context, "settings.json saved", Toast.LENGTH_SHORT).show()
-                isJsonMode = false
-            }
-        )
-        return
-    }
 
     Column(
         modifier = modifier
@@ -197,7 +182,7 @@ fun SettingsScreen(
 
                 // Open Settings (JSON) button - iconic VS Code "{}" file icon
                 IconButton(
-                    onClick = { isJsonMode = true },
+                    onClick = onOpenJson,
                     modifier = Modifier.size(32.dp)
                 ) {
                     Icon(
@@ -231,7 +216,7 @@ fun SettingsScreen(
                             icon = CrestIcons.Code,
                             onClick = {
                                 showTopMenu = false
-                                isJsonMode = true
+                                onOpenJson()
                             }
                         )
                         ContextMenuItem(
@@ -885,159 +870,5 @@ private fun SettingRow(
 
         // Row Separator (VS Code row divider)
         HorizontalDivider(color = SettingsRowDivider, thickness = 1.dp)
-    }
-}
-
-// =============================================================================
-// VS CODE settings.json CODE EDITOR VIEW ("Open Settings (JSON)")
-// =============================================================================
-@Composable
-private fun JsonEditorView(
-    settingsManager: SettingsManager,
-    onCloseJson: () -> Unit,
-    onSaveSuccess: () -> Unit
-) {
-    BackHandler { onCloseJson() }
-
-    var rawText by remember { mutableStateOf(settingsManager.getRawJson()) }
-    var parseError by remember { mutableStateOf<String?>(null) }
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(SettingsBg)
-            .navigationBarsPadding()
-            .imePadding()
-    ) {
-        // Tab Bar for settings.json
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(SettingsHeaderBg)
-                .statusBarsPadding()
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-            IconButton(
-                onClick = onCloseJson,
-                modifier = Modifier.size(32.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Default.ArrowBack,
-                    contentDescription = "Back to UI",
-                    tint = SettingsForeground,
-                    modifier = Modifier.size(18.dp)
-                )
-            }
-
-            // Tab badge
-            Row(
-                modifier = Modifier
-                    .background(SettingsBg, RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp))
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Code,
-                    contentDescription = null,
-                    tint = Color(0xFFCBCB41), // JSON yellow icon
-                    modifier = Modifier.size(15.dp)
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = "settings.json",
-                    color = SettingsHeaderForeground,
-                    fontSize = 13.sp,
-                    fontFamily = FontFamily.Monospace
-                )
-            }
-
-            Spacer(modifier = Modifier.weight(1f))
-
-            // Prettify / Format JSON
-            TextButton(
-                onClick = {
-                    try {
-                        val parsed = JSONObject(rawText)
-                        rawText = parsed.toString(2)
-                        parseError = null
-                    } catch (e: Exception) {
-                        parseError = "Syntax Error: ${e.message}"
-                    }
-                }
-            ) {
-                Text("Prettify", color = SettingsLinkFg, fontSize = 12.sp)
-            }
-
-            // Save JSON
-            TextButton(
-                onClick = {
-                    val res = settingsManager.setRawJson(rawText)
-                    if (res.isSuccess) {
-                        onSaveSuccess()
-                    } else {
-                        parseError = res.exceptionOrNull()?.message ?: "Invalid JSON format"
-                    }
-                }
-            ) {
-                Text("Save", color = SettingsFocusBorder, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-            }
-        }
-        }
-
-        HorizontalDivider(color = SettingsRowDivider, thickness = 1.dp)
-
-        // Error Banner if invalid
-        if (parseError != null) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(SettingsErrorFg.copy(alpha = 0.15f))
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    imageVector = Icons.Default.ErrorOutline,
-                    contentDescription = null,
-                    tint = SettingsErrorFg,
-                    modifier = Modifier.size(16.dp)
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = parseError ?: "",
-                    color = SettingsErrorFg,
-                    fontSize = 12.sp,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-
-        // Monospace Code Editor Area
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(12.dp)
-        ) {
-            BasicTextField(
-                value = rawText,
-                onValueChange = {
-                    rawText = it
-                    parseError = null
-                },
-                modifier = Modifier.fillMaxSize(),
-                textStyle = TextStyle(
-                    color = SettingsHeaderForeground,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 12.5.sp,
-                    lineHeight = 18.sp
-                ),
-                cursorBrush = SolidColor(SettingsFocusBorder)
-            )
-        }
     }
 }
