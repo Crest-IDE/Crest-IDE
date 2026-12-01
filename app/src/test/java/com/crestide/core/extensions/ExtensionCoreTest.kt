@@ -358,4 +358,73 @@ class ExtensionCoreTest {
         host.deactivateAll()
         assertEquals(ExtensionState.DISABLED, registry.getById("crest.crash")?.state)
     }
+
+    @Test
+    fun `workspace rpc handler confines reads and writes to workspace root`() {
+        val extRoot = tempFolder.newFolder("ext-root")
+        val workspaceRoot = tempFolder.newFolder("ws-root")
+        File(workspaceRoot, "src").mkdirs()
+        File(workspaceRoot, "src/App.kt").writeText("fun app() {}")
+        File(workspaceRoot, "README.md").writeText("# Crest")
+
+        val extDir = File(extRoot, "ws-ext").apply { mkdirs() }
+        File(extDir, "extension.json").writeText(
+            """
+            {
+              "schemaVersion": 1,
+              "id": "crest.ws",
+              "name": "Workspace Test",
+              "version": "0.1.0",
+              "capabilities": ["workspace:read", "workspace:write"]
+            }
+            """.trimIndent()
+        )
+
+        val registry = ExtensionRegistry(ExtensionScanner(extRoot))
+        registry.refresh()
+
+        val host = ExtensionHost(registry, CapabilityGranter())
+        com.crestide.core.extensions.host.WorkspaceRpcHandler.register(host) { workspaceRoot }
+        assertTrue(host.activate("crest.ws"))
+
+        val readReq = RpcRequest(
+            id = "w1",
+            extensionId = "crest.ws",
+            proxyId = RpcProxyId.MAIN_THREAD_WORKSPACE.value,
+            method = "readFile",
+            params = JSONObject().put("path", "src/App.kt")
+        ).toJson()
+        assertEquals("fun app() {}", JSONObject(host.handleIncomingRpc(readReq)).getString("result"))
+
+        val traversalReq = RpcRequest(
+            id = "w2",
+            extensionId = "crest.ws",
+            proxyId = RpcProxyId.MAIN_THREAD_WORKSPACE.value,
+            method = "readFile",
+            params = JSONObject().put("path", "../ext-root/ws-ext/extension.json")
+        ).toJson()
+        val traversalErr = JSONObject(host.handleIncomingRpc(traversalReq)).optJSONObject("error")
+        assertNotNull(traversalErr)
+
+        val writeReq = RpcRequest(
+            id = "w3",
+            extensionId = "crest.ws",
+            proxyId = RpcProxyId.MAIN_THREAD_WORKSPACE.value,
+            method = "writeFile",
+            params = JSONObject().put("path", "out/generated.txt").put("content", "hello")
+        ).toJson()
+        assertTrue(JSONObject(host.handleIncomingRpc(writeReq)).getBoolean("result"))
+        assertEquals("hello", File(workspaceRoot, "out/generated.txt").readText())
+
+        val findReq = RpcRequest(
+            id = "w4",
+            extensionId = "crest.ws",
+            proxyId = RpcProxyId.MAIN_THREAD_WORKSPACE.value,
+            method = "findFiles",
+            params = JSONObject().put("glob", "**/*.kt")
+        ).toJson()
+        val found = JSONObject(host.handleIncomingRpc(findReq)).getJSONArray("result")
+        assertEquals(1, found.length())
+        assertEquals("src/App.kt", found.getString(0))
+    }
 }
