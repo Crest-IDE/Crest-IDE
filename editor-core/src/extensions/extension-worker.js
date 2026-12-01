@@ -165,6 +165,28 @@ function createCrestApi(extensionId, token) {
         saveListeners.set(id, { extensionId, listener });
         return { dispose: () => saveListeners.delete(id) };
       }
+    }),
+    workspace: Object.freeze({
+      getRootPath() {
+        return sendRpcRequest(extensionId, token, 'MainThreadWorkspace', 'getRootPath');
+      },
+      readFile(relativePath) {
+        return sendRpcRequest(extensionId, token, 'MainThreadWorkspace', 'readFile', {
+          path: String(relativePath)
+        });
+      },
+      writeFile(relativePath, content) {
+        return sendRpcRequest(extensionId, token, 'MainThreadWorkspace', 'writeFile', {
+          path: String(relativePath),
+          content: String(content)
+        });
+      },
+      findFiles(glob = '**/*', maxResults = 200) {
+        return sendRpcRequest(extensionId, token, 'MainThreadWorkspace', 'findFiles', {
+          glob: String(glob),
+          maxResults: Number(maxResults) || 200
+        });
+      }
     })
   });
 }
