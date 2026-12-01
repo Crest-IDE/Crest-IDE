@@ -1,37 +1,25 @@
 package com.crestide
 
-import android.annotation.SuppressLint
 import android.content.Context
 import android.os.Bundle
 import android.util.Log
-import android.webkit.ConsoleMessage
-import android.webkit.WebChromeClient
-import android.webkit.WebResourceRequest
-import android.webkit.WebResourceResponse
 import android.webkit.WebView
-import android.webkit.WebViewClient
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.material3.*
 import com.crestide.icons.CrestIcons
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.layout.Layout
-import androidx.compose.ui.layout.layoutId
-import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -42,6 +30,7 @@ import com.crestide.core.extensions.ExtensionSystemManager
 import com.crestide.core.permission.StoragePermissionHelper
 import com.crestide.core.platform.KeyboardHelper
 import com.crestide.core.settings.SettingsManager
+import com.crestide.editor.CrestEditorScreen
 import com.crestide.editor.MythicBridge
 import com.crestide.runtime.RootfsManager
 import com.crestide.runtime.TerminalSessionManager
@@ -724,212 +713,6 @@ class MainActivity : ComponentActivity() {
                 }
                 }
             }
-        }
-    }
-}
-
-@SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
-@Composable
-fun CrestEditorScreen(
-    onWebViewCreated: (WebView) -> Unit,
-    bridge: Any,
-    backgroundColor: Int = 0xFF1E1E1E.toInt(),
-    onEditorFocus: () -> Unit = {}
-) {
-    val context = LocalContext.current
-    val currentOnEditorFocus by rememberUpdatedState(onEditorFocus)
-    val webView = remember {
-        WebView(context).apply {
-            setBackgroundColor(backgroundColor)
-            WebView.setWebContentsDebuggingEnabled(true)
-            layoutParams = android.view.ViewGroup.LayoutParams(
-                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
-                android.view.ViewGroup.LayoutParams.MATCH_PARENT
-            )
-            isFocusable = true
-            isFocusableInTouchMode = true
-
-            settings.apply {
-                javaScriptEnabled = true
-                domStorageEnabled = true
-                allowFileAccess = true
-                allowContentAccess = true
-                @Suppress("DEPRECATION")
-                allowFileAccessFromFileURLs = true
-                @Suppress("DEPRECATION")
-                allowUniversalAccessFromFileURLs = true
-                useWideViewPort = true
-                loadWithOverviewMode = true
-                setSupportZoom(false)
-                builtInZoomControls = false
-                displayZoomControls = false
-            }
-
-            addJavascriptInterface(bridge, "CrestAndroidBridge")
-
-            webChromeClient = object : WebChromeClient() {
-                override fun onConsoleMessage(consoleMessage: ConsoleMessage?): Boolean {
-                    consoleMessage?.let {
-                        Log.d("CrestWebView", "[JS Console] ${it.sourceId()}:${it.lineNumber()} -> ${it.message()}")
-                    }
-                    return true
-                }
-            }
-
-            webViewClient = object : WebViewClient() {
-                override fun onPageFinished(view: WebView?, url: String?) {
-                    super.onPageFinished(view, url)
-                    Log.d("CrestWebView", "WebView page finished loading: $url")
-                }
-
-                override fun shouldInterceptRequest(
-                    view: WebView?,
-                    request: WebResourceRequest?
-                ): WebResourceResponse? {
-                    val url = request?.url?.toString() ?: return null
-                    if (url.contains("android_asset/")) {
-                        val assetPath = url.substringAfter("android_asset/")
-                        try {
-                            val inputStream = context.assets.open(assetPath)
-                            val mimeType = when {
-                                assetPath.endsWith(".wasm") -> "application/wasm"
-                                assetPath.endsWith(".scm") -> "text/plain"
-                                assetPath.endsWith(".js") -> "application/javascript"
-                                assetPath.endsWith(".css") -> "text/css"
-                                assetPath.endsWith(".html") -> "text/html"
-                                assetPath.endsWith(".json") -> "application/json"
-                                else -> "application/octet-stream"
-                            }
-                            val response = WebResourceResponse(mimeType, "UTF-8", inputStream)
-                            response.responseHeaders = mapOf(
-                                "Access-Control-Allow-Origin" to "*",
-                                "Access-Control-Allow-Methods" to "GET, OPTIONS",
-                                "Access-Control-Allow-Headers" to "*"
-                            )
-                            return response
-                        } catch (e: Exception) {
-                            Log.e("CrestWebView", "Failed to intercept asset: $assetPath", e)
-                        }
-                    }
-                    return super.shouldInterceptRequest(view, request)
-                }
-            }
-
-            setOnTouchListener { v, event ->
-                if (event.action == android.view.MotionEvent.ACTION_DOWN) {
-                    currentOnEditorFocus()
-                    if (!v.hasFocus()) {
-                        v.requestFocus()
-                    }
-                }
-                v.parent?.requestDisallowInterceptTouchEvent(true)
-                false
-            }
-
-            loadUrl("file:///android_asset/editor/index.html")
-            onWebViewCreated(this)
-        }
-    }
-
-    DisposableEffect(Unit) {
-        onDispose {
-            webView.stopLoading()
-        }
-    }
-
-    AndroidView(
-        modifier = Modifier
-            .fillMaxSize()
-            .graphicsLayer(),
-        factory = { webView }
-    )
-}
-
-/**
- * Lays out editor, terminal and bottom bar (extra keys + status bar) in one pass.
- * Insets are read only in the measure phase, so keyboard animation never recomposes.
- *
- * During active keyboard sliding, the WebView measurement is frozen at resting height
- * so the browser engine never reflows intermediate frames, allowing the Extra Keys Bar
- * and Terminal to glide at a locked 60/120 FPS.
- */
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-fun WorkspaceLayout(
-    showTerminal: Boolean,
-    terminalFocused: Boolean,
-    modifier: Modifier = Modifier,
-    editor: @Composable () -> Unit,
-    terminal: @Composable () -> Unit,
-    bottomBar: @Composable () -> Unit
-) {
-    val ime = WindowInsets.ime
-    val nav = WindowInsets.navigationBars
-    val imeTarget = WindowInsets.imeAnimationTarget
-    val imeSource = WindowInsets.imeAnimationSource
-    Layout(
-        modifier = modifier,
-        content = {
-            Box(Modifier.layoutId("editor")) { editor() }
-            if (showTerminal) Box(Modifier.layoutId("terminal")) { terminal() }
-            Box(Modifier.layoutId("bar")) { bottomBar() }
-        }
-    ) { measurables, constraints ->
-        val w = constraints.maxWidth
-        val h = constraints.maxHeight
-        val loose = Constraints(minWidth = w, maxWidth = w, minHeight = 0, maxHeight = h)
-
-        val imePx = ime.getBottom(this)
-        val navPx = nav.getBottom(this)
-        val targetPx = imeTarget.getBottom(this)
-        val sourcePx = imeSource.getBottom(this)
-        val isAnimating = targetPx != sourcePx
-        val keyboardOpen = imePx > navPx
-
-        val bar = measurables.first { it.layoutId == "bar" }.measure(loose)
-
-        // Live animated positions (60/120 FPS smooth hardware tracking)
-        val barY = h - (if (keyboardOpen) imePx else navPx) - bar.height
-        val normalTop = h - navPx - bar.height // bar top when keyboard is closed
-
-        // Settled target geometry to avoid re-measuring WebView during continuous animation frames:
-        val targetKeyboardOpen = targetPx > navPx
-        val targetBarY = h - (if (targetKeyboardOpen) targetPx else navPx) - bar.height
-
-        val maxTermH = (if (terminalFocused && targetKeyboardOpen) targetBarY else normalTop).coerceAtLeast(0)
-        val termConstraints = Constraints(minWidth = w, maxWidth = w, minHeight = 0, maxHeight = maxTermH)
-        val term = measurables.firstOrNull { it.layoutId == "terminal" }?.measure(termConstraints)
-
-        val termY = term?.let {
-            val y = if (terminalFocused && keyboardOpen) barY - it.height
-            else normalTop - it.height
-            y.coerceAtLeast(0)
-        }
-
-        val targetTermY = term?.let {
-            val y = if (terminalFocused && targetKeyboardOpen) targetBarY - it.height
-            else normalTop - it.height
-            y.coerceAtLeast(0)
-        }
-        val settledEditorH = (if (targetTermY == null) targetBarY else minOf(targetBarY, targetTermY)).coerceAtLeast(0)
-
-        // During keyboard sliding (isAnimating), freeze editor height at resting/settled height
-        // so WebView isn't forced to perform DOM reflow on every frame:
-        val editorH = if (isAnimating && targetPx > sourcePx) {
-            // Opening: keep editor at resting height so extra keys bar glides smoothly over it at 120 FPS
-            (normalTop - (if (!terminalFocused && term != null) term.height else 0)).coerceAtLeast(0)
-        } else {
-            // Settled or Closing: use target settled height
-            settledEditorH
-        }
-
-        val ed = measurables.first { it.layoutId == "editor" }
-            .measure(Constraints.fixed(w, editorH))
-
-        layout(w, h) {
-            ed.place(0, 0)
-            if (term != null && termY != null) term.place(0, termY)
-            bar.place(0, barY)
         }
     }
 }
