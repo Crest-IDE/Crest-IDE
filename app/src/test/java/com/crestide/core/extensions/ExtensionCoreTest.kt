@@ -8,9 +8,11 @@ import com.crestide.core.extensions.host.RpcRequest
 import com.crestide.core.extensions.loader.ExtensionManifestParser
 import com.crestide.core.extensions.loader.ExtensionRegistry
 import com.crestide.core.extensions.loader.ExtensionScanner
+import com.crestide.core.extensions.loader.ExtensionStateStore
 import com.crestide.core.extensions.model.Disposable
 import com.crestide.core.extensions.model.ExtensionCapability
 import com.crestide.core.extensions.model.ExtensionState
+import com.crestide.core.logger.AppLogger
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -274,5 +276,86 @@ class ExtensionCoreTest {
         )
         assertEquals(ExtensionState.ERROR, registry.getById("crest.auth")?.state)
         assertNotNull(activateRpcId)
+    }
+
+    @Test
+    fun `state store persists disabled extension ids across instances`() {
+        val storeA = ExtensionStateStore(tempFolder.root)
+        assertTrue(storeA.loadDisabledIds().isEmpty())
+
+        storeA.setDisabled("crest.demo", disabled = true)
+        storeA.setDisabled("crest.other", disabled = true)
+        storeA.setDisabled("crest.demo", disabled = false)
+
+        val storeB = ExtensionStateStore(tempFolder.root)
+        val reloaded = storeB.loadDisabledIds()
+        assertEquals(setOf("crest.other"), reloaded)
+    }
+
+    @Test
+    fun `host captures worker logs and transitions active extensions on worker crash`() {
+        val extDir = tempFolder.newFolder("crash-ext")
+        File(extDir, "main.js").writeText("exports.activate = function() {};")
+        File(extDir, "extension.json").writeText(
+            """
+            {
+              "schemaVersion": 1,
+              "id": "crest.crash",
+              "name": "Crash Test",
+              "version": "0.1.0",
+              "main": "main.js"
+            }
+            """.trimIndent()
+        )
+
+        val registry = ExtensionRegistry(ExtensionScanner(tempFolder.root))
+        registry.refresh()
+
+        var incomingHandler: ((String) -> Unit)? = null
+        val deactivated = mutableListOf<String>()
+        val fakeTransport = object : com.crestide.core.extensions.host.ExtensionTransport {
+            override fun sendToExtension(messageJson: String) {}
+            override fun setIncomingHandler(handler: (String) -> Unit) {
+                incomingHandler = handler
+            }
+            override fun dispose() {}
+        }
+
+        AppLogger.clear()
+        val host = ExtensionHost(
+            registry = registry,
+            capabilityGranter = CapabilityGranter(),
+            transport = fakeTransport,
+            onDeactivated = { deactivated.add(it) }
+        )
+
+        assertTrue(host.activate("crest.crash"))
+        assertEquals(ExtensionState.ACTIVE, registry.getById("crest.crash")?.state)
+
+        incomingHandler?.invoke(
+            JSONObject().apply {
+                put("__workerLog", true)
+                put("level", "warn")
+                put("message", "worker debug ping")
+            }.toString()
+        )
+        assertTrue(AppLogger.getAllLogs().contains("worker debug ping"))
+
+        incomingHandler?.invoke(
+            JSONObject().apply {
+                put("__workerError", true)
+                put("message", "ReferenceError: boom")
+            }.toString()
+        )
+        val ext = registry.getById("crest.crash")
+        assertEquals(ExtensionState.ERROR, ext?.state)
+        assertEquals("ReferenceError: boom", ext?.errorMessage)
+        assertEquals(listOf("crest.crash"), deactivated)
+
+        // Verify deactivateAll clears active extensions cleanly
+        registry.updateState("crest.crash", ExtensionState.INSTALLED)
+        assertTrue(host.activate("crest.crash"))
+        host.deactivateAll()
+        assertEquals(ExtensionState.DISABLED, registry.getById("crest.crash")?.state)
     }
 }

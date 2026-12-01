@@ -3,6 +3,7 @@ package com.crestide.core.extensions.loader
 import com.crestide.core.extensions.model.ExtensionManifest
 import com.crestide.core.extensions.model.ExtensionState
 import com.crestide.core.extensions.model.InstalledExtension
+import com.crestide.core.logger.AppLogger
 import java.io.File
 
 /**
@@ -14,28 +15,38 @@ class ExtensionScanner(
 ) {
     fun scanAll(disabledIds: Set<String> = emptySet()): List<InstalledExtension> {
         if (!extensionsRootDir.exists() || !extensionsRootDir.isDirectory) {
+            AppLogger.d(TAG, "Extensions root does not exist yet: ${extensionsRootDir.absolutePath}")
             return emptyList()
         }
 
-        val candidates = extensionsRootDir.listFiles { file -> file.isDirectory }
-            ?.sortedBy { it.name }
-            ?: return emptyList()
+        val candidates = extensionsRootDir.listFiles { file ->
+            file.isDirectory && !file.name.startsWith(".")
+        }?.sortedBy { it.name } ?: return emptyList()
+
+        AppLogger.d(TAG, "Scanning ${candidates.size} folder(s) in ${extensionsRootDir.absolutePath}")
 
         val seenIds = hashSetOf<String>()
-        return candidates.mapNotNull { dir ->
+        val results = candidates.mapNotNull { dir ->
             val ext = scanDirectory(dir, disabledIds) ?: return@mapNotNull null
             if (!seenIds.add(ext.id)) {
+                AppLogger.w(TAG, "Duplicate extension id '${ext.id}' in '${dir.name}', skipping")
                 return@mapNotNull null
             }
             ext
         }
+        AppLogger.i(TAG, "Scan complete: ${results.size} extension(s) found (${results.count { it.state == ExtensionState.ERROR }} error)")
+        return results
     }
 
     private fun scanDirectory(dir: File, disabledIds: Set<String>): InstalledExtension? {
         val manifestFile = File(dir, ExtensionManifest.MANIFEST_FILE_NAME)
-        if (!manifestFile.exists() || !manifestFile.isFile) return null
+        if (!manifestFile.exists() || !manifestFile.isFile) {
+            AppLogger.d(TAG, "Skipping '${dir.name}': missing ${ExtensionManifest.MANIFEST_FILE_NAME}")
+            return null
+        }
 
         val rawJson = runCatching { manifestFile.readText() }.getOrElse { err ->
+            AppLogger.e(TAG, "Failed reading manifest in '${dir.name}': ${err.message}")
             return errorExtension(dir, err.message ?: "Failed to read manifest")
         }
 
@@ -46,9 +57,11 @@ class ExtensionScanner(
                 } else {
                     ExtensionState.INSTALLED
                 }
+                AppLogger.d(TAG, "Loaded manifest '${manifest.id}' v${manifest.version} state=$state")
                 InstalledExtension(manifest = manifest, rootDir = dir, state = state)
             },
             onFailure = { err ->
+                AppLogger.e(TAG, "Invalid manifest in '${dir.name}': ${err.message}")
                 errorExtension(dir, err.message ?: "Invalid manifest")
             }
         )
@@ -66,5 +79,9 @@ class ExtensionScanner(
             state = ExtensionState.ERROR,
             errorMessage = message
         )
+    }
+
+    private companion object {
+        const val TAG = "ExtScanner"
     }
 }

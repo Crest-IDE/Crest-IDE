@@ -4,6 +4,7 @@ import com.crestide.core.extensions.contributions.ContributionApplier
 import com.crestide.core.extensions.model.CompositeDisposable
 import com.crestide.core.extensions.model.ExtensionState
 import com.crestide.core.extensions.model.InstalledExtension
+import com.crestide.core.logger.AppLogger
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -24,6 +25,7 @@ class ExtensionRegistry(
 
     @Synchronized
     fun refresh(disabledIds: Set<String> = emptySet()) {
+        AppLogger.d(TAG, "Refreshing registry (disabledIds=${disabledIds.size})")
         disposeAllContributions()
         val discovered = scanner.scanAll(disabledIds)
         _extensions.value = discovered
@@ -40,6 +42,7 @@ class ExtensionRegistry(
 
     @Synchronized
     fun updateState(extensionId: String, state: ExtensionState, errorMessage: String? = null) {
+        AppLogger.d(TAG, "State transition '$extensionId' -> $state${if (errorMessage != null) " ($errorMessage)" else ""}")
         _extensions.update { list ->
             list.map { ext ->
                 if (ext.id == extensionId) {
@@ -51,7 +54,10 @@ class ExtensionRegistry(
         }
         val updated = getById(extensionId) ?: return
         if (!updated.isEnabled) {
-            contributionDisposables.remove(extensionId)?.dispose()
+            contributionDisposables.remove(extensionId)?.let {
+                it.dispose()
+                AppLogger.d(TAG, "Disposed contributions for '$extensionId'")
+            }
         } else if (extensionId !in contributionDisposables) {
             applyContributions(updated)
         }
@@ -62,12 +68,24 @@ class ExtensionRegistry(
         appliers.forEach { applier ->
             runCatching { applier.apply(extension) }
                 .onSuccess { composite.add(it) }
+                .onFailure { err ->
+                    AppLogger.e(TAG, "Failed applying contribution for '${extension.id}': ${err.message}")
+                }
         }
         contributionDisposables[extension.id] = composite
+        AppLogger.d(TAG, "Applied contributions for '${extension.id}'")
     }
 
     private fun disposeAllContributions() {
+        val count = contributionDisposables.size
         contributionDisposables.values.forEach { it.dispose() }
         contributionDisposables.clear()
+        if (count > 0) {
+            AppLogger.d(TAG, "Disposed contributions for $count extension(s)")
+        }
+    }
+
+    private companion object {
+        const val TAG = "ExtRegistry"
     }
 }

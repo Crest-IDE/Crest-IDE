@@ -3,6 +3,7 @@ package com.crestide.core.extensions.host
 import com.crestide.core.extensions.loader.ExtensionRegistry
 import com.crestide.core.extensions.model.ExtensionCapability
 import com.crestide.core.extensions.model.ExtensionState
+import com.crestide.core.logger.AppLogger
 import org.json.JSONObject
 import java.util.UUID
 
@@ -36,7 +37,7 @@ class ExtensionHost(
 
     init {
         transport?.setIncomingHandler { raw ->
-            if (handleIncomingResponse(raw)) return@setIncomingHandler
+            if (handleIncomingControlOrResponse(raw)) return@setIncomingHandler
             dispatchIncomingRpc(raw) { response ->
                 transport.sendToExtension(response.toJson())
             }
@@ -88,6 +89,8 @@ class ExtensionHost(
     fun broadcastEvent(proxyId: RpcProxyId, method: String, params: JSONObject = JSONObject()) {
         val activeTransport = transport ?: return
         val targets = synchronized(this) { activeExtensionIds.toList() }
+        if (targets.isEmpty()) return
+        AppLogger.d(TAG, "Broadcasting ${proxyId.value}.$method to ${targets.size} active extension(s)")
         targets.forEach { extId ->
             val req = RpcRequest(
                 id = UUID.randomUUID().toString(),
@@ -97,6 +100,9 @@ class ExtensionHost(
                 params = params
             )
             runCatching { activeTransport.sendToExtension(req.toJson()) }
+                .onFailure { err ->
+                    AppLogger.w(TAG, "Broadcast ${proxyId.value}.$method failed for '$extId': ${err.message}")
+                }
         }
     }
 
@@ -106,18 +112,32 @@ class ExtensionHost(
      */
     @Synchronized
     fun onActivationEvent(event: String) {
-        val candidates = registry.findByActivationEvent(event) + registry.findByActivationEvent("*")
-        candidates.distinctBy { it.id }.forEach { ext ->
+        val candidates = (registry.findByActivationEvent(event) + registry.findByActivationEvent("*"))
+            .distinctBy { it.id }
+        if (candidates.isNotEmpty()) {
+            AppLogger.d(TAG, "Activation event '$event' matched ${candidates.joinToString { it.id }}")
+        }
+        candidates.forEach { ext ->
             activate(ext.id)
         }
     }
 
     @Synchronized
     fun activate(extensionId: String): Boolean {
-        if (extensionId in activeExtensionIds) return true
-        val ext = registry.getById(extensionId) ?: return false
-        if (!ext.isEnabled) return false
+        if (extensionId in activeExtensionIds) {
+            AppLogger.d(TAG, "Skipping activate('$extensionId'): already active")
+            return true
+        }
+        val ext = registry.getById(extensionId) ?: run {
+            AppLogger.w(TAG, "Cannot activate unknown extension '$extensionId'")
+            return false
+        }
+        if (!ext.isEnabled) {
+            AppLogger.d(TAG, "Skipping activate('$extensionId'): extension is disabled (state=${ext.state})")
+            return false
+        }
 
+        AppLogger.i(TAG, "Activating extension '${ext.id}' (main=${ext.manifest.main ?: "none"})")
         return runCatching {
             val activeTransport = transport
             if (ext.manifest.hasScriptEntrypoint && activeTransport != null) {
@@ -149,12 +169,14 @@ class ExtensionHost(
                         put("hasNetwork", ExtensionCapability.NETWORK in ext.manifest.capabilities)
                     }
                 )
+                AppLogger.d(TAG, "Dispatching worker activate RPC for '${ext.id}' (rpcId=$rpcId, bytes=${sourceCode.length})")
                 activeTransport.sendToExtension(req.toJson())
             }
             activeExtensionIds.add(ext.id)
             registry.updateState(ext.id, ExtensionState.ACTIVE)
             true
         }.getOrElse { err ->
+            AppLogger.e(TAG, "Activation failed for '${ext.id}': ${err.message}")
             authTokens.remove(ext.id)
             registry.updateState(ext.id, ExtensionState.ERROR, err.message ?: "Activation failed")
             false
@@ -164,7 +186,9 @@ class ExtensionHost(
     @Synchronized
     fun deactivate(extensionId: String) {
         if (!activeExtensionIds.remove(extensionId)) return
+        AppLogger.i(TAG, "Deactivating extension '$extensionId'")
         authTokens.remove(extensionId)
+        pendingActivations.entries.removeAll { it.value == extensionId }
         val activeTransport = transport
         if (activeTransport != null) {
             val req = RpcRequest(
@@ -180,33 +204,80 @@ class ExtensionHost(
     }
 
     @Synchronized
-    private fun handleIncomingResponse(rawJson: String): Boolean {
+    fun deactivateAll() {
+        val active = activeExtensionIds.toList()
+        if (active.isEmpty()) return
+        AppLogger.i(TAG, "Deactivating all ${active.size} active extension(s) for reload")
+        active.forEach { deactivate(it) }
+        pendingActivations.clear()
+        authTokens.clear()
+    }
+
+    @Synchronized
+    fun reportWorkerError(extensionId: String?, message: String) {
+        AppLogger.e(TAG, "Worker error${if (!extensionId.isNullOrEmpty()) " [$extensionId]" else ""}: $message")
+        val targetIds = if (!extensionId.isNullOrEmpty()) {
+            listOf(extensionId)
+        } else {
+            activeExtensionIds.filter { id ->
+                registry.getById(id)?.manifest?.hasScriptEntrypoint == true
+            }
+        }
+        targetIds.forEach { id ->
+            activeExtensionIds.remove(id)
+            authTokens.remove(id)
+            pendingActivations.entries.removeAll { it.value == id }
+            runCatching { onDeactivated?.invoke(id) }
+            registry.updateState(id, ExtensionState.ERROR, message)
+        }
+    }
+
+    @Synchronized
+    private fun handleIncomingControlOrResponse(rawJson: String): Boolean {
         val obj = runCatching { JSONObject(rawJson) }.getOrNull() ?: return false
+        if (obj.optBoolean("__workerLog", false)) {
+            val level = obj.optString("level", "info")
+            val message = obj.optString("message", "")
+            when (level) {
+                "error" -> AppLogger.e(WORKER_TAG, message)
+                "warn" -> AppLogger.w(WORKER_TAG, message)
+                else -> AppLogger.d(WORKER_TAG, message)
+            }
+            return true
+        }
+        if (obj.optBoolean("__workerError", false)) {
+            val extId = obj.optString("extensionId").takeIf { it.isNotEmpty() }
+            val message = obj.optString("message", "Uncaught extension worker error")
+            reportWorkerError(extId, message)
+            return true
+        }
         if (obj.has("method") || obj.has("proxy")) return false
         val id = obj.optString("id")
         if (id.isEmpty()) return false
         val extId = pendingActivations.remove(id) ?: return true
         val errorObj = obj.optJSONObject("error")
         if (errorObj != null) {
+            val errMsg = errorObj.optString("message", "Activation failed in worker")
+            AppLogger.e(TAG, "Worker rejected activation for '$extId': $errMsg")
             activeExtensionIds.remove(extId)
             authTokens.remove(extId)
-            registry.updateState(
-                extId,
-                ExtensionState.ERROR,
-                errorObj.optString("message", "Activation failed in worker")
-            )
+            registry.updateState(extId, ExtensionState.ERROR, errMsg)
+        } else {
+            AppLogger.i(TAG, "Worker confirmed activation for '$extId' (rpcId=$id)")
         }
         return true
     }
 
     fun dispatchIncomingRpc(rawJson: String, onResponse: (RpcResponse) -> Unit) {
         val request = runCatching { RpcRequest.fromJson(rawJson) }.getOrElse { err ->
+            AppLogger.w(TAG, "Malformed incoming RPC: ${err.message}")
             onResponse(RpcResponse(id = "", error = "Malformed RPC request: ${err.message}"))
             return
         }
 
         val expectedToken = synchronized(this) { authTokens[request.extensionId] }
         if (expectedToken != null && request.authToken != expectedToken) {
+            AppLogger.w(TAG, "Rejected RPC ${request.proxyId}.${request.method} from '${request.extensionId}': invalid auth token")
             onResponse(
                 RpcResponse(
                     id = request.id,
@@ -218,6 +289,7 @@ class ExtensionHost(
 
         val handler = asyncHandlers[request.proxyId to request.method]
         if (handler == null) {
+            AppLogger.w(TAG, "No RPC handler registered for ${request.proxyId}.${request.method} (ext='${request.extensionId}')")
             onResponse(
                 RpcResponse(
                     id = request.id,
@@ -227,14 +299,19 @@ class ExtensionHost(
             return
         }
 
+        AppLogger.d(TAG, "RPC dispatch '${request.extensionId}' -> ${request.proxyId}.${request.method}")
         runCatching {
             handler.handle(
                 request.extensionId,
                 request.params,
                 { result -> onResponse(RpcResponse(id = request.id, result = result)) },
-                { errorMsg -> onResponse(RpcResponse(id = request.id, error = errorMsg)) }
+                { errorMsg ->
+                    AppLogger.w(TAG, "RPC error ${request.proxyId}.${request.method} for '${request.extensionId}': $errorMsg")
+                    onResponse(RpcResponse(id = request.id, error = errorMsg))
+                }
             )
         }.onFailure { err ->
+            AppLogger.e(TAG, "Unhandled exception in ${request.proxyId}.${request.method}: ${err.message}")
             onResponse(RpcResponse(id = request.id, error = err.message ?: "RPC execution error"))
         }
     }
@@ -243,5 +320,10 @@ class ExtensionHost(
         var syncResponse: RpcResponse? = null
         dispatchIncomingRpc(rawJson) { syncResponse = it }
         return syncResponse ?: RpcResponse(id = "", error = "Async RPC did not complete synchronously")
+    }
+
+    private companion object {
+        const val TAG = "ExtHost"
+        const val WORKER_TAG = "ExtWorker"
     }
 }

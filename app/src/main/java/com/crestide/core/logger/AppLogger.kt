@@ -17,7 +17,7 @@ object AppLogger {
     fun log(tag: String, message: String) {
         val time = dateFormat.format(Date())
         val entry = "[$time] [$tag] $message"
-        android.util.Log.d(tag, message)
+        runCatching { android.util.Log.d(tag, message) }
         
         logBuffer.add(entry)
         if (logBuffer.size > 2000) {
