@@ -91,6 +91,26 @@ function createCrestApi(extensionId, token) {
       }
     }),
     editor: Object.freeze({
+      getActiveDocument() {
+        return sendRpcRequest(extensionId, token, 'MainThreadEditor', 'getActiveDocument');
+      },
+      getSelection() {
+        return sendRpcRequest(extensionId, token, 'MainThreadEditor', 'getSelection');
+      },
+      setSelection(startLineNumber, startColumn, endLineNumber, endColumn) {
+        return sendRpcRequest(extensionId, token, 'MainThreadEditor', 'setSelection', {
+          startLineNumber: Number(startLineNumber) || 1,
+          startColumn: Number(startColumn) || 1,
+          endLineNumber: Number(endLineNumber ?? startLineNumber) || 1,
+          endColumn: Number(endColumn ?? startColumn) || 1
+        });
+      },
+      revealLine(lineNumber, column = 1) {
+        return sendRpcRequest(extensionId, token, 'MainThreadEditor', 'revealLine', {
+          lineNumber: Number(lineNumber) || 1,
+          column: Number(column) || 1
+        });
+      },
       getText() {
         return sendRpcRequest(extensionId, token, 'MainThreadEditor', 'getText');
       },

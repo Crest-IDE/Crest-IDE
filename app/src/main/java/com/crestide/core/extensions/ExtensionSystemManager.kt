@@ -6,6 +6,7 @@ import android.os.Looper
 import com.crestide.core.commands.CommandRegistry
 import com.crestide.core.extensions.contributions.CommandContributionApplier
 import com.crestide.core.extensions.host.CapabilityGranter
+import com.crestide.core.extensions.host.EditorRpcHandler
 import com.crestide.core.extensions.host.ExtensionHost
 import com.crestide.core.extensions.host.RpcProxyId
 import com.crestide.core.extensions.host.RpcRequest
@@ -209,6 +210,8 @@ class ExtensionSystemManager(
                 }
             }
         }
+
+        EditorRpcHandler.register(this, mainHandler)
     }
 
     fun notifyDocumentChanged(filePath: String, versionId: Int) {
