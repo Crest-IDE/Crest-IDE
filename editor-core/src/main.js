@@ -163,6 +163,51 @@ import { initExtensionHostBridge } from './extensions/ExtensionHostBridge';
     getValue: function() {
       return editorView ? editorView.getBuffer().getText() : '';
     },
+    getActiveDocument: function() {
+      if (!editorView) return null;
+      const buf = editorView.getBuffer();
+      const sel = editorView.getSelection();
+      const pos = sel.getPosition();
+      const registry = LanguageConfigurationRegistry.getInstance();
+      const langId = currentFilePath
+        ? registry.getLanguageIdByFilename(currentFilePath)
+        : 'plaintext';
+      return {
+        filePath: currentFilePath || '',
+        languageId: langId || 'plaintext',
+        lineCount: buf.getLineCount(),
+        length: buf.getLength(),
+        position: { lineNumber: pos.lineNumber, column: pos.column },
+        selection: {
+          startLineNumber: sel.startLineNumber,
+          startColumn: sel.startColumn,
+          endLineNumber: sel.endLineNumber,
+          endColumn: sel.endColumn
+        }
+      };
+    },
+    getSelection: function() {
+      if (!editorView) return null;
+      const sel = editorView.getSelection();
+      const range = {
+        startLineNumber: sel.startLineNumber,
+        startColumn: sel.startColumn,
+        endLineNumber: sel.endLineNumber,
+        endColumn: sel.endColumn
+      };
+      const text = editorView.getBuffer().getValueInRange(sel);
+      return { ...range, text: text || '' };
+    },
+    setSelection: function(startLineNumber, startColumn, endLineNumber, endColumn) {
+      if (!editorView) return false;
+      const sLine = Math.max(1, Number(startLineNumber) || 1);
+      const sCol = Math.max(1, Number(startColumn) || 1);
+      const eLine = Math.max(1, Number(endLineNumber ?? sLine));
+      const eCol = Math.max(1, Number(endColumn ?? sCol));
+      editorView.setSelection(new Selection(sLine, sCol, eLine, eCol));
+      editorView.focus();
+      return true;
+    },
     setValue: function(val) {
       const buffer = new PieceTreeTextBuffer(val || '', '\n');
       if (currentFilePath) {
