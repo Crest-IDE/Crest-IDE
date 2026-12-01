@@ -1,33 +1,19 @@
 package com.crestide.ui
 
-import android.content.Context
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
-import com.crestide.core.platform.ClipboardHelper
-import androidx.compose.animation.*
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.*
+import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -35,52 +21,22 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
-import com.crestide.icons.CrestIcons
-import com.crestide.ui.components.ContextMenu
-import com.crestide.ui.components.ContextMenuItem
-import com.crestide.ui.components.ContextMenuSeparator
-import com.crestide.ui.components.PatternListSetting
-import com.crestide.ui.components.ModalDialog
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.crestide.core.settings.SettingDefinition
-import com.crestide.core.settings.SettingType
 import com.crestide.core.settings.SettingsManager
+import com.crestide.ui.components.ModalDialog
+import com.crestide.ui.components.settings.SettingRow
+import com.crestide.ui.components.settings.SettingsSearchBar
+import com.crestide.ui.components.settings.SettingsTokens
+import com.crestide.ui.components.settings.SettingsTopBar
 import kotlin.math.abs
 
-// =============================================================================
-// VS CODE THEME TOKENS (Direct 1:1 match with VS Code Preferences Editor)
-// =============================================================================
-private val SettingsBg = Color(0xFF1E1E1E)                   // editor.background
-private val SettingsHeaderBg = Color(0xFF252526)             // titlebar / sideBar.background
-private val SettingsInputBg = Color(0xFF313131)              // settings.textInputBackground
-private val SettingsInputBorder = Color(0xFF3C3C3C)          // settings.textInputBorder
-private val SettingsFocusBorder = Color(0xFF007ACC)          // focusBorder
-private val SettingsModifiedIndicator = Color(0xFF007ACC)    // settings.modifiedItemIndicator
-private val SettingsForeground = Color(0xFFCCCCCC)           // editor.foreground
-private val SettingsHeaderForeground = Color(0xFFE7E7E7)     // settings.headerForeground
-private val SettingsDescription = Color(0xFF9D9D9D)          // descriptionForeground
-private val SettingsRowDivider = Color(0xFF282828)           // settings.rowBorder
-private val SettingsBadgeBg = Color(0xFF2D2D2D)              // badge.background
-private val SettingsBadgeFg = Color(0xFF858585)              // badge.foreground
-private val SettingsErrorFg = Color(0xFFF14C4C)              // errorForeground
-
 /**
- * Pixel-perfect VS Code Settings UI for CrestEditor.
- * 100% faithful to VS Code Desktop Preferences Editor on mobile / narrow screens:
- * - Search bar directly at the top with filter widget (@modified) and clear action
- * - NO horizontal TOC tabs (matches VS Code's narrow-width display: none for TOC)
- * - In-place anchored SelectBox ContextMenu for Enum settings (NO center alert dialogs!)
- * - Settings grouped by Category Section Headers directly in the list
- * - Exact 3dp left blue vertical modified indicator bar (is-configured)
- * - Square VS Code checkboxes, flat select boxes, and border-highlighted inputs
- * - Setting action menu (Reset Setting, Copy Setting ID, Copy as JSON)
+ * VS Code-style Settings screen for Crest-IDE:
+ * - Search bar with `@modified` filter widget and clear action
+ * - In-place anchored SelectBox ContextMenu for enum settings
+ * - Grouped category list with modified indicator strip
  * - Opens `settings.json` directly in Mythic Editor via `onOpenJson`
  */
 @Composable
@@ -116,20 +72,29 @@ fun SettingsScreen(
 
     BackHandler { onClose() }
 
-    // State observation from SettingsManager
     val settingsState by settingsManager.settingsState.collectAsState()
-
     var searchQuery by remember { mutableStateOf("") }
-
-    // Top action menu & search filter menu
-    var showTopMenu by remember { mutableStateOf(false) }
-    var showSearchFilterMenu by remember { mutableStateOf(false) }
     var showResetAllConfirm by remember { mutableStateOf(false) }
+
+    val isModifiedFilter = searchQuery.contains("@modified", ignoreCase = true)
+    val cleanQuery = searchQuery.replace("@modified", "", ignoreCase = true).trim()
+
+    val groupedSettings = remember(cleanQuery, isModifiedFilter, settingsState) {
+        SettingsManager.SCHEMA.filter { def ->
+            val matchesModified = !isModifiedFilter || settingsManager.isModified(def.key)
+            val matchesSearch = cleanQuery.isEmpty() ||
+                def.title.contains(cleanQuery, ignoreCase = true) ||
+                def.key.contains(cleanQuery, ignoreCase = true) ||
+                def.category.contains(cleanQuery, ignoreCase = true) ||
+                def.description.contains(cleanQuery, ignoreCase = true)
+            matchesModified && matchesSearch
+        }.groupBy { it.category }
+    }
 
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(SettingsBg)
+            .background(SettingsTokens.Bg)
             .navigationBarsPadding()
             .imePadding()
             .nestedScroll(nestedScrollConnection)
@@ -140,256 +105,21 @@ fun SettingsScreen(
                 })
             }
     ) {
-        // ---------------------------------------------------------------------
-        // 1. VS Code Settings Header
-        // ---------------------------------------------------------------------
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(SettingsHeaderBg)
-                .statusBarsPadding()
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                IconButton(
-                    onClick = onClose,
-                    modifier = Modifier.size(32.dp)
-                ) {
-                    Icon(
-                        imageVector = CrestIcons.ArrowLeft,
-                        contentDescription = "Back to Editor",
-                        tint = SettingsForeground,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
+        SettingsTopBar(
+            onClose = onClose,
+            onOpenJson = onOpenJson,
+            onShowModifiedOnly = { searchQuery = "@modified" },
+            onRequestResetAll = { showResetAllConfirm = true }
+        )
 
-                Spacer(modifier = Modifier.width(6.dp))
-
-                Text(
-                    text = "Settings",
-                    color = SettingsHeaderForeground,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-
-                Spacer(modifier = Modifier.weight(1f))
-
-                // Open Settings (JSON) button - iconic VS Code "{}" file icon
-                IconButton(
-                    onClick = onOpenJson,
-                    modifier = Modifier.size(32.dp)
-                ) {
-                    Icon(
-                        imageVector = CrestIcons.Code,
-                        contentDescription = "Open Settings (JSON)",
-                        tint = SettingsForeground,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-
-                // More Actions (...)
-                Box {
-                    IconButton(
-                        onClick = { showTopMenu = true },
-                        modifier = Modifier.size(32.dp)
-                    ) {
-                        Icon(
-                            imageVector = CrestIcons.KebabVertical,
-                            contentDescription = "More Actions",
-                            tint = SettingsForeground,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-
-                    ContextMenu(
-                        expanded = showTopMenu,
-                        onDismissRequest = { showTopMenu = false }
-                    ) {
-                        ContextMenuItem(
-                            text = "Open Settings (JSON)",
-                            icon = CrestIcons.Code,
-                            onClick = {
-                                showTopMenu = false
-                                onOpenJson()
-                            }
-                        )
-                        ContextMenuItem(
-                            text = "Show Modified Only (@modified)",
-                            icon = CrestIcons.Filter,
-                            onClick = {
-                                showTopMenu = false
-                                searchQuery = "@modified"
-                            }
-                        )
-                        ContextMenuSeparator()
-                        ContextMenuItem(
-                            text = "Reset All Settings",
-                            icon = CrestIcons.RotateCcw,
-                            isDestructive = true,
-                            onClick = {
-                                showTopMenu = false
-                                showResetAllConfirm = true
-                            }
-                        )
-                    }
-                }
+        SettingsSearchBar(
+            searchQuery = searchQuery,
+            onQueryChange = { searchQuery = it },
+            onDismissKeyboard = {
+                focusManager.clearFocus()
+                keyboardController?.hide()
             }
-        }
-
-        HorizontalDivider(color = SettingsRowDivider, thickness = 1.dp)
-
-        // ---------------------------------------------------------------------
-        // 2. VS Code Search Box (Exact search-container with filter widget)
-        // ---------------------------------------------------------------------
-        var isSearchFocused by remember { mutableStateOf(false) }
-
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 8.dp)
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(34.dp)
-                    .background(SettingsInputBg, RoundedCornerShape(2.dp))
-                    .border(
-                        width = 1.dp,
-                        color = if (isSearchFocused) SettingsFocusBorder else SettingsInputBorder,
-                        shape = RoundedCornerShape(2.dp)
-                    )
-                    .padding(horizontal = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    imageVector = CrestIcons.Search,
-                    contentDescription = null,
-                    tint = if (isSearchFocused) SettingsForeground else SettingsDescription,
-                    modifier = Modifier.size(16.dp)
-                )
-
-                Spacer(modifier = Modifier.width(6.dp))
-
-                Box(modifier = Modifier.weight(1f)) {
-                    if (searchQuery.isEmpty()) {
-                        Text(
-                            text = "Search settings",
-                            color = SettingsDescription,
-                            fontSize = 13.sp
-                        )
-                    }
-
-                    BasicTextField(
-                        value = searchQuery,
-                        onValueChange = { searchQuery = it },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .onFocusChanged { isSearchFocused = it.isFocused },
-                        singleLine = true,
-                        textStyle = TextStyle(
-                            color = SettingsHeaderForeground,
-                            fontSize = 13.sp,
-                            fontFamily = FontFamily.SansSerif
-                        ),
-                        cursorBrush = SolidColor(SettingsFocusBorder),
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                        keyboardActions = KeyboardActions(onSearch = {
-                            focusManager.clearFocus()
-                            keyboardController?.hide()
-                        })
-                    )
-                }
-
-                // Clear button
-                if (searchQuery.isNotEmpty()) {
-                    IconButton(
-                        onClick = {
-                            searchQuery = ""
-                            focusManager.clearFocus()
-                            keyboardController?.hide()
-                        },
-                        modifier = Modifier.size(24.dp)
-                    ) {
-                        Icon(
-                            imageVector = CrestIcons.Close,
-                            contentDescription = "Clear search",
-                            tint = SettingsDescription,
-                            modifier = Modifier.size(14.dp)
-                        )
-                    }
-                }
-
-                // Search Filter Menu
-                Box {
-                    IconButton(
-                        onClick = { showSearchFilterMenu = true },
-                        modifier = Modifier.size(24.dp)
-                    ) {
-                        Icon(
-                            imageVector = CrestIcons.Filter,
-                            contentDescription = "Filter Settings",
-                            tint = if (searchQuery.contains("@modified")) SettingsFocusBorder else SettingsDescription,
-                            modifier = Modifier.size(15.dp)
-                        )
-                    }
-
-                    ContextMenu(
-                        expanded = showSearchFilterMenu,
-                        onDismissRequest = { showSearchFilterMenu = false }
-                    ) {
-                        ContextMenuItem(
-                            text = "Filter: @modified",
-                            isChecked = searchQuery.contains("@modified"),
-                            onClick = {
-                                showSearchFilterMenu = false
-                                searchQuery = if (searchQuery.contains("@modified")) "" else "@modified"
-                                focusManager.clearFocus()
-                                keyboardController?.hide()
-                            }
-                        )
-                        ContextMenuItem(
-                            text = "Clear Filters",
-                            isChecked = false,
-                            enabled = searchQuery.isNotEmpty(),
-                            onClick = {
-                                showSearchFilterMenu = false
-                                searchQuery = ""
-                                focusManager.clearFocus()
-                                keyboardController?.hide()
-                            }
-                        )
-                    }
-                }
-            }
-        }
-
-        HorizontalDivider(color = SettingsRowDivider, thickness = 1.dp)
-
-        // ---------------------------------------------------------------------
-        // 3. Settings Tree List (Grouped by Category Section Headers, No Tabs!)
-        // ---------------------------------------------------------------------
-        val isModifiedFilter = searchQuery.contains("@modified", ignoreCase = true)
-        val cleanQuery = searchQuery.replace("@modified", "", ignoreCase = true).trim()
-
-        val groupedSettings = remember(cleanQuery, isModifiedFilter, settingsState) {
-            val filtered = SettingsManager.SCHEMA.filter { def ->
-                val matchesModified = !isModifiedFilter || settingsManager.isModified(def.key)
-                val matchesSearch = cleanQuery.isEmpty() ||
-                        def.title.contains(cleanQuery, ignoreCase = true) ||
-                        def.key.contains(cleanQuery, ignoreCase = true) ||
-                        def.category.contains(cleanQuery, ignoreCase = true) ||
-                        def.description.contains(cleanQuery, ignoreCase = true)
-
-                matchesModified && matchesSearch
-            }
-
-            // Group by category, keeping standard order
-            filtered.groupBy { it.category }
-        }
+        )
 
         if (groupedSettings.isEmpty()) {
             Box(
@@ -409,7 +139,7 @@ fun SettingsScreen(
                         "No settings have been modified from defaults."
                     else
                         "No settings found matching '$searchQuery'.",
-                    color = SettingsDescription,
+                    color = SettingsTokens.Description,
                     fontSize = 13.sp
                 )
             }
@@ -419,24 +149,22 @@ fun SettingsScreen(
                 modifier = Modifier.fillMaxSize()
             ) {
                 groupedSettings.forEach { (category, settingsList) ->
-                    // VS Code Settings Group Header (settings-group-title-label)
                     item(key = "header_$category") {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .background(SettingsBg)
+                                .background(SettingsTokens.Bg)
                                 .padding(start = 14.dp, end = 14.dp, top = 18.dp, bottom = 6.dp)
                         ) {
                             Text(
                                 text = category,
-                                color = SettingsHeaderForeground,
+                                color = SettingsTokens.HeaderForeground,
                                 fontSize = 16.sp,
                                 fontWeight = FontWeight.SemiBold
                             )
                         }
                     }
 
-                    // Setting items under this category
                     items(settingsList, key = { it.key }) { def ->
                         val isModified = settingsManager.isModified(def.key)
                         val currentValue = settingsState[def.key] ?: def.defaultValue
@@ -445,12 +173,8 @@ fun SettingsScreen(
                             definition = def,
                             currentValue = currentValue,
                             isModified = isModified,
-                            onValueChange = { newVal ->
-                                settingsManager.set(def.key, newVal)
-                            },
-                            onReset = {
-                                settingsManager.reset(def.key)
-                            }
+                            onValueChange = { newVal -> settingsManager.set(def.key, newVal) },
+                            onReset = { settingsManager.reset(def.key) }
                         )
                     }
                 }
@@ -458,9 +182,6 @@ fun SettingsScreen(
         }
     }
 
-    // -------------------------------------------------------------------------
-    // Reset All Confirmation Dialog
-    // -------------------------------------------------------------------------
     if (showResetAllConfirm) {
         ModalDialog(
             title = "Reset all settings?",
@@ -476,397 +197,5 @@ fun SettingsScreen(
             onDismiss = { showResetAllConfirm = false },
             onDismissRequest = { showResetAllConfirm = false }
         )
-    }
-}
-
-// =============================================================================
-// INDIVIDUAL VS CODE SETTING ROW (setting-item)
-// =============================================================================
-@Composable
-private fun SettingRow(
-    definition: SettingDefinition,
-    currentValue: Any,
-    isModified: Boolean,
-    onValueChange: (Any) -> Unit,
-    onReset: () -> Unit
-) {
-    val context = LocalContext.current
-    var showActionMenu by remember { mutableStateOf(false) }
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(SettingsBg)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 10.dp)
-        ) {
-            // -----------------------------------------------------------------
-            // Left Modified Indicator Bar (Exact VS Code 3dp strip)
-            // -----------------------------------------------------------------
-            Box(
-                modifier = Modifier
-                    .width(3.dp)
-                    .height(64.dp)
-                    .background(if (isModified) SettingsModifiedIndicator else Color.Transparent)
-            )
-
-            Spacer(modifier = Modifier.width(11.dp))
-
-            // -----------------------------------------------------------------
-            // Main Setting Content (setting-item-contents)
-            // -----------------------------------------------------------------
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(end = 14.dp)
-            ) {
-                // Title & Key + Gear Menu
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    // Category: Label (e.g. "Files: Auto Save")
-                    Text(
-                        text = definition.title,
-                        color = SettingsHeaderForeground,
-                        fontSize = 13.5.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-
-                    Spacer(modifier = Modifier.width(8.dp))
-
-                    // ID / Key badge
-                    Text(
-                        text = definition.key,
-                        color = SettingsBadgeFg,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 11.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-
-                    Spacer(modifier = Modifier.weight(1f))
-
-                    // Gear / Context Actions
-                    Box {
-                        IconButton(
-                            onClick = { showActionMenu = true },
-                            modifier = Modifier.size(24.dp)
-                        ) {
-                            Icon(
-                                imageVector = if (isModified) CrestIcons.RotateCcw else CrestIcons.Ellipsis,
-                                contentDescription = if (isModified) "Reset Setting" else "More",
-                                tint = if (isModified) SettingsModifiedIndicator else SettingsBadgeFg,
-                                modifier = Modifier.size(15.dp)
-                            )
-                        }
-
-                        ContextMenu(
-                            expanded = showActionMenu,
-                            onDismissRequest = { showActionMenu = false }
-                        ) {
-                            if (isModified) {
-                                ContextMenuItem(
-                                    text = "Reset Setting",
-                                    icon = CrestIcons.RotateCcw,
-                                    onClick = {
-                                        showActionMenu = false
-                                        onReset()
-                                    }
-                                )
-                                ContextMenuSeparator()
-                            }
-                            ContextMenuItem(
-                                text = "Copy Setting ID",
-                                icon = CrestIcons.Copy,
-                                onClick = {
-                                    showActionMenu = false
-                                    ClipboardHelper.copyText(context, definition.key, "setting-id")
-                                    Toast.makeText(context, "Copied: ${definition.key}", Toast.LENGTH_SHORT).show()
-                                }
-                            )
-                            ContextMenuItem(
-                                text = "Copy as JSON",
-                                icon = CrestIcons.Code,
-                                onClick = {
-                                    showActionMenu = false
-                                    val jsonSnippet = "\"${definition.key}\": ${if (currentValue is String) "\"$currentValue\"" else currentValue}"
-                                    ClipboardHelper.copyText(context, jsonSnippet, "setting-json")
-                                    Toast.makeText(context, "Copied JSON snippet", Toast.LENGTH_SHORT).show()
-                                }
-                            )
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(3.dp))
-
-                // Description
-                Text(
-                    text = definition.description,
-                    color = SettingsDescription,
-                    fontSize = 12.sp,
-                    lineHeight = 16.sp
-                )
-
-                Spacer(modifier = Modifier.height(8.dp))
-
-                // Control Widgets based on Type
-                when (definition.type) {
-                    SettingType.BOOLEAN -> {
-                        // VS Code Checkbox (Square dark box with checkmark)
-                        val isChecked = currentValue as? Boolean ?: false
-                        Row(
-                            modifier = Modifier
-                                .clickable(
-                                    interactionSource = remember { MutableInteractionSource() },
-                                    indication = null
-                                ) { onValueChange(!isChecked) }
-                                .padding(vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(18.dp)
-                                    .background(
-                                        if (isChecked) SettingsFocusBorder else SettingsInputBg,
-                                        RoundedCornerShape(2.dp)
-                                    )
-                                    .border(
-                                        width = 1.dp,
-                                        color = if (isChecked) SettingsFocusBorder else SettingsInputBorder,
-                                        shape = RoundedCornerShape(2.dp)
-                                    ),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                if (isChecked) {
-                                    Icon(
-                                        imageVector = CrestIcons.Check,
-                                        contentDescription = null,
-                                        tint = Color.White,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                }
-                            }
-
-                            Spacer(modifier = Modifier.width(8.dp))
-
-                            Text(
-                                text = if (isChecked) "Enabled" else "Disabled",
-                                color = if (isChecked) SettingsForeground else SettingsDescription,
-                                fontSize = 13.sp
-                            )
-                        }
-                    }
-
-                    SettingType.ENUM -> {
-                        // VS Code In-Place Anchored SelectBox Dropdown (Exact VS Code desktop behavior!)
-                        var isDropdownExpanded by remember { mutableStateOf(false) }
-
-                        Box {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(32.dp)
-                                    .background(SettingsInputBg, RoundedCornerShape(2.dp))
-                                    .border(
-                                        width = 1.dp,
-                                        color = if (isDropdownExpanded) SettingsFocusBorder else SettingsInputBorder,
-                                        shape = RoundedCornerShape(2.dp)
-                                    )
-                                    .clickable { isDropdownExpanded = !isDropdownExpanded }
-                                    .padding(horizontal = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text(
-                                    text = currentValue.toString(),
-                                    color = SettingsForeground,
-                                    fontSize = 13.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-
-                                Icon(
-                                    imageVector = CrestIcons.ChevronDown,
-                                    contentDescription = "Dropdown",
-                                    tint = if (isDropdownExpanded) SettingsFocusBorder else SettingsDescription,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-
-                            ContextMenu(
-                                expanded = isDropdownExpanded,
-                                onDismissRequest = { isDropdownExpanded = false }
-                            ) {
-                                definition.options.forEach { opt ->
-                                    val isSelected = opt == currentValue.toString()
-                                    ContextMenuItem(
-                                        text = opt,
-                                        isChecked = isSelected,
-                                        onClick = {
-                                            onValueChange(opt)
-                                            isDropdownExpanded = false
-                                        }
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    SettingType.INT -> {
-                        // VS Code Number Input with mini stepper
-                        val currentNum = (currentValue as? Number)?.toInt() ?: (definition.defaultValue as Int)
-                        val min = definition.min ?: 0
-                        val max = definition.max ?: 99999
-                        val step = if (definition.key.contains("Delay")) 500 else 1
-
-                        var isEditing by remember { mutableStateOf(false) }
-                        var textInput by remember(currentNum) { mutableStateOf(currentNum.toString()) }
-
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .width(140.dp)
-                                    .height(32.dp)
-                                    .background(SettingsInputBg, RoundedCornerShape(2.dp))
-                                    .border(
-                                        width = 1.dp,
-                                        color = if (isEditing) SettingsFocusBorder else SettingsInputBorder,
-                                        shape = RoundedCornerShape(2.dp)
-                                    )
-                                    .padding(start = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                BasicTextField(
-                                    value = textInput,
-                                    onValueChange = { newVal ->
-                                        textInput = newVal
-                                        val parsed = newVal.toIntOrNull()
-                                        if (parsed != null && parsed in min..max) {
-                                            onValueChange(parsed)
-                                        }
-                                    },
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .onFocusChanged { isEditing = it.isFocused },
-                                    singleLine = true,
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                    textStyle = TextStyle(
-                                        color = SettingsHeaderForeground,
-                                        fontSize = 13.sp,
-                                        fontFamily = FontFamily.Monospace
-                                    ),
-                                    cursorBrush = SolidColor(SettingsFocusBorder)
-                                )
-
-                                // Mini Stepper Buttons
-                                IconButton(
-                                    onClick = {
-                                        if (currentNum - step >= min) onValueChange(currentNum - step)
-                                    },
-                                    enabled = currentNum > min,
-                                    modifier = Modifier.size(24.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = CrestIcons.Dash,
-                                        contentDescription = "Decrease",
-                                        tint = if (currentNum > min) SettingsForeground else SettingsDescription,
-                                        modifier = Modifier.size(12.dp)
-                                    )
-                                }
-
-                                IconButton(
-                                    onClick = {
-                                        if (currentNum + step <= max) onValueChange(currentNum + step)
-                                    },
-                                    enabled = currentNum < max,
-                                    modifier = Modifier.size(24.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = CrestIcons.Plus,
-                                        contentDescription = "Increase",
-                                        tint = if (currentNum < max) SettingsForeground else SettingsDescription,
-                                        modifier = Modifier.size(12.dp)
-                                    )
-                                }
-                            }
-
-                            Spacer(modifier = Modifier.width(8.dp))
-
-                            Text(
-                                text = if (definition.key.contains("Delay")) "ms" else if (definition.key.contains("FontSize")) "px" else "",
-                                color = SettingsDescription,
-                                fontSize = 12.sp
-                            )
-                        }
-                    }
-
-                    SettingType.STRING -> {
-                        // VS Code Text Input
-                        var isTextFocused by remember { mutableStateOf(false) }
-
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(32.dp)
-                                .background(SettingsInputBg, RoundedCornerShape(2.dp))
-                                .border(
-                                    width = 1.dp,
-                                    color = if (isTextFocused) SettingsFocusBorder else SettingsInputBorder,
-                                    shape = RoundedCornerShape(2.dp)
-                                )
-                                .padding(horizontal = 8.dp),
-                            contentAlignment = Alignment.CenterStart
-                        ) {
-                            BasicTextField(
-                                value = currentValue.toString(),
-                                onValueChange = { onValueChange(it) },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .onFocusChanged { isTextFocused = it.isFocused },
-                                singleLine = true,
-                                textStyle = TextStyle(
-                                    color = SettingsHeaderForeground,
-                                    fontSize = 13.sp
-                                ),
-                                cursorBrush = SolidColor(SettingsFocusBorder)
-                            )
-                        }
-                    }
-
-                    SettingType.PATTERN_MAP -> {
-                        @Suppress("UNCHECKED_CAST")
-                        val patternMap = (currentValue as? Map<String, Boolean>) ?: emptyMap()
-                        PatternListSetting(
-                            patterns = patternMap,
-                            onTogglePattern = { pattern, enabled ->
-                                val updated = patternMap.toMutableMap()
-                                updated[pattern] = enabled
-                                onValueChange(updated)
-                            },
-                            onAddPattern = { pattern ->
-                                val updated = patternMap.toMutableMap()
-                                updated[pattern] = true
-                                onValueChange(updated)
-                            },
-                            onRemovePattern = { pattern ->
-                                val updated = patternMap.toMutableMap()
-                                updated.remove(pattern)
-                                onValueChange(updated)
-                            }
-                        )
-                    }
-                }
-            }
-        }
-
-        // Row Separator (VS Code row divider)
-        HorizontalDivider(color = SettingsRowDivider, thickness = 1.dp)
     }
 }
