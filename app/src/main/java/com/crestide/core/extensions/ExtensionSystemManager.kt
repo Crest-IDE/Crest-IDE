@@ -3,7 +3,6 @@ package com.crestide.core.extensions
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
-import android.util.Log
 import com.crestide.core.commands.CommandRegistry
 import com.crestide.core.extensions.contributions.CommandContributionApplier
 import com.crestide.core.extensions.host.CapabilityGranter
@@ -13,7 +12,10 @@ import com.crestide.core.extensions.host.RpcRequest
 import com.crestide.core.extensions.host.WebViewExtensionTransport
 import com.crestide.core.extensions.loader.ExtensionRegistry
 import com.crestide.core.extensions.loader.ExtensionScanner
+import com.crestide.core.extensions.loader.ExtensionStateStore
 import com.crestide.core.extensions.model.ExtensionCapability
+import com.crestide.core.extensions.model.ExtensionState
+import com.crestide.core.logger.AppLogger
 import com.crestide.editor.MythicBridge
 import org.json.JSONObject
 import java.io.File
@@ -29,9 +31,12 @@ class ExtensionSystemManager(
     private val onShowMessage: (String) -> Unit
 ) {
     val extensionsDir = File(context.filesDir, "extensions")
+    private val stateStore = ExtensionStateStore(extensionsDir)
     val transport = WebViewExtensionTransport()
     private val mainHandler = Handler(Looper.getMainLooper())
     private var pendingChangeRunnable: Runnable? = null
+    @Volatile
+    private var lastActiveLanguageId: String? = null
 
     private val commandApplier = CommandContributionApplier(
         commandRegistry = commandRegistry,
@@ -50,6 +55,7 @@ class ExtensionSystemManager(
         capabilityGranter = CapabilityGranter(),
         transport = transport,
         onDeactivated = { extId ->
+            AppLogger.d(TAG, "Cleaning up editor decorations for deactivated extension '$extId'")
             mainHandler.post {
                 val wv = MythicBridge.getActiveWebView() ?: return@post
                 val js = "if (window.CrestEditorAPI && window.CrestEditorAPI.disposeExtensionDecorations) { " +
@@ -208,6 +214,7 @@ class ExtensionSystemManager(
     fun notifyDocumentChanged(filePath: String, versionId: Int) {
         pendingChangeRunnable?.let { mainHandler.removeCallbacks(it) }
         val runnable = Runnable {
+            AppLogger.d(TAG, "Broadcasting onDidChange path='$filePath' version=$versionId")
             host.broadcastEvent(
                 proxyId = RpcProxyId.EXT_HOST_EDITOR,
                 method = "onDidChange",
@@ -222,6 +229,8 @@ class ExtensionSystemManager(
     }
 
     fun notifyDocumentOpened(filePath: String, languageId: String) {
+        lastActiveLanguageId = languageId.takeIf { it.isNotEmpty() }
+        AppLogger.d(TAG, "Document opened path='$filePath' language='$languageId'")
         if (languageId.isNotEmpty()) {
             host.onActivationEvent("onLanguage:$languageId")
         }
@@ -236,7 +245,7 @@ class ExtensionSystemManager(
     }
 
     fun notifyDocumentSaved(filePath: String) {
-        Log.d(TAG, "Broadcasting onDidSave for '$filePath'")
+        AppLogger.d(TAG, "Broadcasting onDidSave for '$filePath'")
         host.broadcastEvent(
             proxyId = RpcProxyId.EXT_HOST_EDITOR,
             method = "onDidSave",
@@ -247,13 +256,48 @@ class ExtensionSystemManager(
     }
 
     fun initialize(seedDemoIfEmpty: Boolean = true) {
+        AppLogger.i(TAG, "Initializing extension system (root=${extensionsDir.absolutePath})")
         if (seedDemoIfEmpty) {
             seedDemoExtensionIfEmpty()
         }
-        registry.refresh()
+        val disabledIds = stateStore.loadDisabledIds()
+        registry.refresh(disabledIds)
         val loaded = registry.extensions.value
-        Log.d(TAG, "Initialized ${loaded.size} extension(s): ${loaded.joinToString { "${it.id}(${it.state})" }}")
+        AppLogger.i(TAG, "Initialized ${loaded.size} extension(s): ${loaded.joinToString { "${it.id}(${it.state})" }}")
         host.onActivationEvent("*")
+    }
+
+    /**
+     * Persists enable/disable state and updates runtime activation + contributions.
+     */
+    fun setExtensionEnabled(extensionId: String, enabled: Boolean) {
+        AppLogger.i(TAG, "Setting extension '$extensionId' enabled=$enabled")
+        stateStore.setDisabled(extensionId, disabled = !enabled)
+        if (enabled) {
+            registry.updateState(extensionId, ExtensionState.INSTALLED)
+            host.activate(extensionId)
+        } else {
+            host.deactivate(extensionId)
+            registry.updateState(extensionId, ExtensionState.DISABLED)
+        }
+    }
+
+    /**
+     * Cleanly tears down active extensions and the WebWorker isolate, re-scans disk with
+     * persisted disabled state, and re-fires startup/language activation events (Zed reload pattern).
+     */
+    fun reload() {
+        AppLogger.i(TAG, "Reloading extension system...")
+        host.deactivateAll()
+        transport.resetWorker()
+        val disabledIds = stateStore.loadDisabledIds()
+        registry.refresh(disabledIds)
+        host.onActivationEvent("*")
+        lastActiveLanguageId?.let { lang ->
+            host.onActivationEvent("onLanguage:$lang")
+        }
+        val loaded = registry.extensions.value
+        AppLogger.i(TAG, "Reload complete: ${loaded.size} extension(s): ${loaded.joinToString { "${it.id}(${it.state})" }}")
     }
 
     /**
@@ -266,10 +310,10 @@ class ExtensionSystemManager(
     }
 
     fun executeExtensionCommand(extensionId: String, commandId: String) {
-        Log.d(TAG, "Executing command '$commandId' for extension '$extensionId'")
+        AppLogger.i(TAG, "Executing command '$commandId' for extension '$extensionId'")
         host.onActivationEvent("onCommand:$commandId")
         if (!host.activate(extensionId)) {
-            Log.w(TAG, "Failed to activate extension '$extensionId' for command '$commandId'")
+            AppLogger.w(TAG, "Failed to activate extension '$extensionId' for command '$commandId'")
             return
         }
 
@@ -284,6 +328,9 @@ class ExtensionSystemManager(
     }
 
     fun dispose() {
+        AppLogger.i(TAG, "Disposing extension system")
+        pendingChangeRunnable?.let { mainHandler.removeCallbacks(it) }
+        pendingChangeRunnable = null
         transport.dispose()
     }
 

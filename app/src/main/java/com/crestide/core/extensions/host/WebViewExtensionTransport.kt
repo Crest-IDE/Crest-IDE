@@ -1,7 +1,7 @@
 package com.crestide.core.extensions.host
 
-import android.util.Log
 import android.webkit.WebView
+import com.crestide.core.logger.AppLogger
 import org.json.JSONObject
 import java.lang.ref.WeakReference
 
@@ -21,6 +21,7 @@ class WebViewExtensionTransport : ExtensionTransport {
         val previous = webViewRef?.get()
         if (previous !== webView) {
             isReady = false
+            AppLogger.d(TAG, "Attached WebView=${webView != null}; waiting for editor ready")
         }
         webViewRef = webView?.let { WeakReference(it) }
     }
@@ -30,19 +31,19 @@ class WebViewExtensionTransport : ExtensionTransport {
         isReady = true
         val queued = pendingOutgoing.toList()
         pendingOutgoing.clear()
-        Log.d(TAG, "Transport ready; flushing ${queued.size} queued message(s)")
+        AppLogger.i(TAG, "Transport ready; flushing ${queued.size} queued RPC message(s)")
         queued.forEach { dispatchToWebView(it) }
     }
 
     fun onMessageFromWebView(messageJson: String) {
-        Log.d(TAG, "RPC <- WebView: ${messageJson.take(160)}")
+        AppLogger.d(TAG, "RPC <- WebView: ${messageJson.take(180)}")
         incomingHandler?.invoke(messageJson)
     }
 
     @Synchronized
     override fun sendToExtension(messageJson: String) {
         if (!isReady || webViewRef?.get() == null) {
-            Log.d(TAG, "Transport not ready; queueing RPC: ${messageJson.take(120)}")
+            AppLogger.d(TAG, "Transport not ready (isReady=$isReady); queued RPC: ${messageJson.take(120)}")
             pendingOutgoing.add(messageJson)
             return
         }
@@ -51,7 +52,7 @@ class WebViewExtensionTransport : ExtensionTransport {
 
     private fun dispatchToWebView(messageJson: String) {
         val wv = webViewRef?.get() ?: return
-        Log.d(TAG, "RPC -> WebView: ${messageJson.take(160)}")
+        AppLogger.d(TAG, "RPC -> WebView: ${messageJson.take(180)}")
         wv.post {
             val js = "if (window.CrestExtensionHost && window.CrestExtensionHost.receive) { " +
                 "window.CrestExtensionHost.receive(" + JSONObject.quote(messageJson) + "); } else { " +
@@ -64,10 +65,28 @@ class WebViewExtensionTransport : ExtensionTransport {
         incomingHandler = handler
     }
 
+    /**
+     * Terminates the running WebWorker so a reload starts from a clean worker isolate
+     * without detaching the active WebView or incoming RPC handler.
+     */
+    @Synchronized
+    fun resetWorker() {
+        pendingOutgoing.clear()
+        AppLogger.i(TAG, "Resetting WebWorker isolate")
+        val wv = webViewRef?.get() ?: return
+        wv.post {
+            wv.evaluateJavascript(
+                "if (window.CrestExtensionHost && window.CrestExtensionHost.dispose) { window.CrestExtensionHost.dispose(); }",
+                null
+            )
+        }
+    }
+
     @Synchronized
     override fun dispose() {
         isReady = false
         pendingOutgoing.clear()
+        AppLogger.i(TAG, "Disposing WebViewExtensionTransport")
         val wv = webViewRef?.get()
         wv?.post {
             wv.evaluateJavascript(
@@ -80,6 +99,6 @@ class WebViewExtensionTransport : ExtensionTransport {
     }
 
     private companion object {
-        const val TAG = "ExtensionSystem"
+        const val TAG = "ExtTransport"
     }
 }

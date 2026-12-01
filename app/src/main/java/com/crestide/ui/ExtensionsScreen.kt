@@ -47,7 +47,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.crestide.core.extensions.ExtensionSystemManager
-import com.crestide.core.extensions.model.ExtensionState
 import com.crestide.core.extensions.model.InstalledExtension
 import com.crestide.icons.CrestIcons
 import com.crestide.ui.components.extensions.ExtensionCard
@@ -157,7 +156,7 @@ fun ExtensionsScreen(
                 Spacer(modifier = Modifier.weight(1f))
 
                 IconButton(
-                    onClick = { extensionSystem.registry.refresh() },
+                    onClick = { extensionSystem.reload() },
                     modifier = Modifier.size(32.dp)
                 ) {
                     Icon(
@@ -271,13 +270,7 @@ private fun toggleExtensionState(
     extensionSystem: ExtensionSystemManager,
     extension: InstalledExtension
 ) {
-    if (extension.isEnabled) {
-        extensionSystem.host.deactivate(extension.id)
-        extensionSystem.registry.updateState(extension.id, ExtensionState.DISABLED)
-    } else {
-        extensionSystem.registry.updateState(extension.id, ExtensionState.INSTALLED)
-        extensionSystem.host.activate(extension.id)
-    }
+    extensionSystem.setExtensionEnabled(extension.id, enabled = !extension.isEnabled)
 }
 
 @Composable
