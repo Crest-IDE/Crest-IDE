@@ -88,9 +88,12 @@ if [ -d "$ROOTFS_DIR/tmp/shm" ]; then
 fi
 
 # Determine guest work directory
-CWD_TARGET="/public"
+CWD_TARGET="/root"
 if [ -n "$INITIAL_CWD" ] && [ -d "$INITIAL_CWD" ]; then
     case "$INITIAL_CWD" in
+        "$PREFIX/public"|"$DATA_DATA_PREFIX/public")
+            CWD_TARGET="/root"
+            ;;
         /storage/emulated/0*)
             CWD_TARGET="${INITIAL_CWD#/storage/emulated/0}"
             CWD_TARGET="/sdcard$CWD_TARGET"
@@ -108,7 +111,7 @@ CHROOT_ARGS="$CHROOT_ARGS -w $CWD_TARGET"
 
 # Pass guest environment variables
 CHROOT_ARGS="$CHROOT_ARGS -E PREFIX=$DATA_DATA_PREFIX"
-CHROOT_ARGS="$CHROOT_ARGS -E HOME=/public"
+CHROOT_ARGS="$CHROOT_ARGS -E HOME=/root"
 CHROOT_ARGS="$CHROOT_ARGS -E TERM=${TERM:-xterm-256color}"
 CHROOT_ARGS="$CHROOT_ARGS -E COLORTERM=${COLORTERM:-truecolor}"
 CHROOT_ARGS="$CHROOT_ARGS -E TMPDIR=/tmp"

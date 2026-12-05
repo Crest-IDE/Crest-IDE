@@ -1,5 +1,5 @@
 export PATH=/usr/local/bin:/usr/local/sbin:/bin:/sbin:/usr/bin:/usr/sbin:/usr/share/bin:/usr/share/sbin:/system/bin:/system/xbin:$PREFIX/local/bin
-export HOME=/public
+export HOME=/root
 export TERM=xterm-256color
 
 INSTALLING=false
@@ -74,7 +74,7 @@ fi
 # Environment setup
 export PATH=/usr/local/bin:/usr/local/sbin:/bin:/sbin:/usr/bin:/usr/sbin:/usr/share/bin:/usr/share/sbin:$PATH
 
-export HOME=/public
+export HOME=/root
 export TERM=xterm-256color
 export PIP_BREAK_SYSTEM_PACKAGES=1
 

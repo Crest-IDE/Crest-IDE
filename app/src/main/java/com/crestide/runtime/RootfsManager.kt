@@ -700,7 +700,7 @@ class RootfsManager(private val context: Context) {
             "PREFIX=$cleanFilesPath",
             "HOST_PREFIX=$filesPath",
             "NATIVE_DIR=$nativeDir",
-            "HOME=/public",
+            "HOME=/root",
             "TERM=xterm-256color",
             "TMPDIR=$filesPath/tmp",
             "CREST_CHROOT_BIN=$crestChrootBin",
