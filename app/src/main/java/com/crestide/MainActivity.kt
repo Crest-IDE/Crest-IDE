@@ -16,7 +16,10 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -99,9 +102,29 @@ class MainActivity : ComponentActivity() {
         setContent {
             CrestTheme {
                 val context = LocalContext.current
+                val focusManager = LocalFocusManager.current
+                val keyboardController = LocalSoftwareKeyboardController.current
+                val localView = LocalView.current
                 val viewModel: MainViewModel = viewModel()
                 val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
                 val scope = rememberCoroutineScope()
+
+                val hideKeyboardForSidebar = {
+                    keyboardController?.hide()
+                    val focusedView = this@MainActivity.currentFocus ?: localView
+                    KeyboardHelper.hide(focusedView)
+                    focusManager.clearFocus()
+                    webView?.clearFocus()
+                    TerminalSessionManager.activeClient?.terminalView?.clearFocus()
+                }
+
+                // Automatically dismiss soft keyboard whenever the left sidebar starts opening
+                val isDrawerOpening = drawerState.targetValue == DrawerValue.Open
+                LaunchedEffect(isDrawerOpening) {
+                    if (isDrawerOpening) {
+                        hideKeyboardForSidebar()
+                    }
+                }
 
                 val fileTreeItems by viewModel.fileTreeItems.collectAsState()
                 val fileClipboard by viewModel.fileClipboard.collectAsState()
@@ -412,7 +435,12 @@ class MainActivity : ComponentActivity() {
                                     projectName = "workspace / " + (openTabs.find { it.id == activeTabId }?.title ?: ""),
                                     onMenuClick = {
                                         scope.launch {
-                                            if (drawerState.isClosed) drawerState.open() else drawerState.close()
+                                            if (drawerState.isClosed) {
+                                                hideKeyboardForSidebar()
+                                                drawerState.open()
+                                            } else {
+                                                drawerState.close()
+                                            }
                                         }
                                     },
                                     onSaveClick = {
