@@ -176,6 +176,34 @@ class ExtensionSystemManager(
     }
 
     /**
+     * Enables or disables all currently discovered extensions in a single persisted update.
+     */
+    fun setAllExtensionsEnabled(enabled: Boolean) {
+        val current = registry.extensions.value
+        if (current.isEmpty()) return
+        AppLogger.i(TAG, "Setting all ${current.size} extension(s) enabled=$enabled")
+        val targetIds = current.map { it.id }.toSet()
+        val updatedDisabled = stateStore.loadDisabledIds().toMutableSet().apply {
+            if (enabled) removeAll(targetIds) else addAll(targetIds)
+        }
+        stateStore.saveDisabledIds(updatedDisabled)
+
+        current.forEach { ext ->
+            if (enabled) {
+                if (!ext.isEnabled) {
+                    registry.updateState(ext.id, ExtensionState.INSTALLED)
+                    host.activate(ext.id)
+                }
+            } else {
+                host.deactivate(ext.id)
+                if (ext.state != ExtensionState.DISABLED) {
+                    registry.updateState(ext.id, ExtensionState.DISABLED)
+                }
+            }
+        }
+    }
+
+    /**
      * Cleanly tears down active extensions and the WebWorker isolate, re-scans disk with
      * persisted disabled state, and re-fires startup/language activation events (Zed reload pattern).
      */

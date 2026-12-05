@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -25,6 +24,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.HorizontalDivider
@@ -40,6 +40,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.TextStyle
@@ -49,6 +50,10 @@ import androidx.compose.ui.unit.sp
 import com.crestide.core.extensions.ExtensionSystemManager
 import com.crestide.core.extensions.model.InstalledExtension
 import com.crestide.icons.CrestIcons
+import com.crestide.ui.components.ContextMenu
+import com.crestide.ui.components.ContextMenuItem
+import com.crestide.ui.components.ContextMenuSeparator
+import com.crestide.ui.components.ModalDialog
 import com.crestide.ui.components.extensions.ExtensionCard
 import com.crestide.ui.theme.CrestAccentPrimary
 import com.crestide.ui.theme.CrestBackground
@@ -86,6 +91,7 @@ fun ExtensionsScreen(
     var searchQuery by remember { mutableStateOf("") }
     var selectedFilter by remember { mutableStateOf(ExtensionFilter.ALL) }
     var selectedCategory by remember { mutableStateOf(ExtensionCategory.ALL) }
+    var showLocalInstallDialog by remember { mutableStateOf(false) }
 
     val filteredExtensions = remember(extensions, searchQuery, selectedFilter, selectedCategory) {
         val q = searchQuery.trim().lowercase()
@@ -166,12 +172,23 @@ fun ExtensionsScreen(
                         modifier = Modifier.size(18.dp)
                     )
                 }
+
+                ExtensionsOverflowMenu(
+                    hasEnabledExtensions = extensions.any { it.isEnabled },
+                    hasDisabledExtensions = extensions.any { !it.isEnabled },
+                    onEnableAll = { extensionSystem.setAllExtensionsEnabled(true) },
+                    onDisableAll = { extensionSystem.setAllExtensionsEnabled(false) },
+                    onInstallFromLocal = { showLocalInstallDialog = true }
+                )
             }
         }
 
         HorizontalDivider(thickness = 1.dp, color = CrestBorder)
 
-        // Search input + 3-segment toggle (matches Zed's 30.dp height alignment)
+        // Full-width search bar + compact status filter menu button
+        val enabledCount = remember(extensions) { extensions.count { it.isEnabled } }
+        val disabledCount = extensions.size - enabledCount
+
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -185,8 +202,11 @@ fun ExtensionsScreen(
                 modifier = Modifier.weight(1f)
             )
 
-            ExtensionSegmentedFilter(
+            ExtensionFilterMenuButton(
                 selected = selectedFilter,
+                totalCount = extensions.size,
+                enabledCount = enabledCount,
+                disabledCount = disabledCount,
                 onSelect = { selectedFilter = it }
             )
         }
@@ -264,6 +284,75 @@ fun ExtensionsScreen(
                 }
             }
     }
+
+    if (showLocalInstallDialog) {
+        ModalDialog(
+            title = "Install from Local",
+            message = "Local package installation (.zip / .vsix) is coming soon. For now, place unpacked extension folders inside ${extensionSystem.extensionsDir.name}/ and tap Refresh.",
+            confirmButtonText = "OK",
+            dismissButtonText = null,
+            onConfirm = { showLocalInstallDialog = false },
+            onDismissRequest = { showLocalInstallDialog = false }
+        )
+    }
+}
+
+@Composable
+private fun ExtensionsOverflowMenu(
+    hasEnabledExtensions: Boolean,
+    hasDisabledExtensions: Boolean,
+    onEnableAll: () -> Unit,
+    onDisableAll: () -> Unit,
+    onInstallFromLocal: () -> Unit
+) {
+    var expanded by remember { mutableStateOf(false) }
+
+    Box {
+        IconButton(
+            onClick = { expanded = true },
+            modifier = Modifier.size(32.dp)
+        ) {
+            Icon(
+                imageVector = CrestIcons.KebabVertical,
+                contentDescription = "More Extension Actions",
+                tint = CrestTextPrimary,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+
+        ContextMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false }
+        ) {
+            ContextMenuItem(
+                text = "Enable All",
+                icon = CrestIcons.CheckDouble,
+                enabled = hasDisabledExtensions,
+                onClick = {
+                    expanded = false
+                    onEnableAll()
+                }
+            )
+            ContextMenuItem(
+                text = "Disable All",
+                icon = CrestIcons.XCircle,
+                enabled = hasEnabledExtensions,
+                onClick = {
+                    expanded = false
+                    onDisableAll()
+                }
+            )
+            ContextMenuSeparator()
+            ContextMenuItem(
+                text = "Install from Local...",
+                icon = CrestIcons.FolderOpen,
+                onClick = {
+                    expanded = false
+                    onInstallFromLocal()
+                }
+            )
+        }
+    }
 }
 
 private fun toggleExtensionState(
@@ -279,38 +368,41 @@ private fun ExtensionSearchBox(
     onQueryChange: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    var isFocused by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(6.dp)
     Row(
         modifier = modifier
-            .height(32.dp)
+            .height(36.dp)
             .clip(shape)
             .background(CrestSurface)
-            .border(1.dp, CrestBorder, shape)
+            .border(1.dp, if (isFocused) CrestAccentPrimary else CrestBorder, shape)
             .padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Icon(
             imageVector = CrestIcons.Search,
             contentDescription = null,
-            tint = CrestTextSecondary,
-            modifier = Modifier.size(14.dp)
+            tint = if (isFocused) CrestTextActive else CrestTextSecondary,
+            modifier = Modifier.size(15.dp)
         )
         Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
             if (query.isEmpty()) {
                 Text(
                     text = "Search extensions...",
                     color = CrestTextSecondary,
-                    fontSize = 12.sp
+                    fontSize = 12.5.sp
                 )
             }
             BasicTextField(
                 value = query,
                 onValueChange = onQueryChange,
                 singleLine = true,
-                textStyle = TextStyle(color = CrestTextActive, fontSize = 12.sp),
+                textStyle = TextStyle(color = CrestTextActive, fontSize = 12.5.sp),
                 cursorBrush = SolidColor(CrestAccentPrimary),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .onFocusChanged { isFocused = it.isFocused }
             )
         }
         if (query.isNotEmpty()) {
@@ -327,45 +419,69 @@ private fun ExtensionSearchBox(
 }
 
 @Composable
-private fun ExtensionSegmentedFilter(
+private fun ExtensionFilterMenuButton(
     selected: ExtensionFilter,
+    totalCount: Int,
+    enabledCount: Int,
+    disabledCount: Int,
     onSelect: (ExtensionFilter) -> Unit
 ) {
+    var expanded by remember { mutableStateOf(false) }
+    val isFilterActive = selected != ExtensionFilter.ALL
     val shape = RoundedCornerShape(6.dp)
-    Row(
-        modifier = Modifier
-            .height(32.dp)
-            .clip(shape)
-            .border(1.dp, CrestBorder, shape)
-            .background(CrestSurface),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        ExtensionFilter.entries.forEachIndexed { index, filter ->
-            val isSelected = filter == selected
-            if (index > 0) {
+
+    Box {
+        Box(
+            modifier = Modifier
+                .size(36.dp)
+                .clip(shape)
+                .background(
+                    if (isFilterActive) CrestAccentPrimary.copy(alpha = 0.16f)
+                    else CrestSurface
+                )
+                .border(
+                    1.dp,
+                    if (isFilterActive) CrestAccentPrimary else CrestBorder,
+                    shape
+                )
+                .clickable { expanded = true },
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = CrestIcons.Filter,
+                contentDescription = "Filter Extensions (${selected.label})",
+                tint = if (isFilterActive) CrestAccentPrimary else CrestTextSecondary,
+                modifier = Modifier.size(16.dp)
+            )
+            if (isFilterActive) {
                 Box(
                     modifier = Modifier
-                        .width(1.dp)
-                        .fillMaxHeight()
-                        .background(CrestBorder)
+                        .align(Alignment.TopEnd)
+                        .padding(5.dp)
+                        .size(5.dp)
+                        .clip(CircleShape)
+                        .background(CrestAccentPrimary)
                 )
             }
-            Box(
-                modifier = Modifier
-                    .fillMaxHeight()
-                    .background(
-                        if (isSelected) CrestAccentPrimary.copy(alpha = 0.22f)
-                        else Color.Transparent
-                    )
-                    .clickable { onSelect(filter) }
-                    .padding(horizontal = 10.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = filter.label,
-                    color = if (isSelected) CrestTextActive else CrestTextSecondary,
-                    fontSize = 11.sp,
-                    fontWeight = if (isSelected) FontWeight.Medium else FontWeight.Normal
+        }
+
+        ContextMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false }
+        ) {
+            ExtensionFilter.entries.forEach { filter ->
+                val count = when (filter) {
+                    ExtensionFilter.ALL -> totalCount
+                    ExtensionFilter.ENABLED -> enabledCount
+                    ExtensionFilter.DISABLED -> disabledCount
+                }
+                ContextMenuItem(
+                    text = "${filter.label} ($count)",
+                    isChecked = selected == filter,
+                    onClick = {
+                        expanded = false
+                        onSelect(filter)
+                    }
                 )
             }
         }
