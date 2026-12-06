@@ -14,15 +14,14 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import com.crestide.icons.CrestIcons
+import com.crestide.ui.components.SearchBar
+import com.crestide.ui.components.SearchBarDefaults
 import androidx.compose.runtime.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -42,7 +41,6 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.crestide.core.filesystem.GlobMatcher
@@ -69,7 +67,8 @@ fun SearchPane(
     val settingsManager = remember { SettingsManager(context) }
 
     var searchQuery by remember { mutableStateOf("") }
-    var isSearchFocused by remember { mutableStateOf(false) }
+    var isIncludeFocused by remember { mutableStateOf(false) }
+    var isExcludeFocused by remember { mutableStateOf(false) }
 
     var showDetails by remember { mutableStateOf(false) }
     var filesToInclude by remember { mutableStateOf("") }
@@ -146,77 +145,20 @@ fun SearchPane(
         // -------------------------------------------------------------
         // 1. Primary Query Input Box
         // -------------------------------------------------------------
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(32.dp)
-                .background(DrawerTheme.InputBg, RoundedCornerShape(2.dp))
-                .border(
-                    width = 1.dp,
-                    color = if (isSearchFocused) DrawerTheme.FocusBorder else DrawerTheme.InputBorder,
-                    shape = RoundedCornerShape(2.dp)
-                )
-                .padding(horizontal = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(
-                imageVector = CrestIcons.Search,
-                contentDescription = null,
-                tint = if (isSearchFocused) DrawerTheme.TextActive else DrawerTheme.ActivityBarInactive,
-                modifier = Modifier.size(14.dp)
-            )
-            Spacer(modifier = Modifier.width(6.dp))
-            Box(modifier = Modifier.weight(1f)) {
-                if (searchQuery.isEmpty()) {
-                    Text(
-                        text = "Search in files",
-                        color = DrawerTheme.ActivityBarInactive,
-                        fontSize = 12.5.sp
-                    )
-                }
-                BasicTextField(
-                    value = searchQuery,
-                    onValueChange = {
-                        searchQuery = it
-                        searchTrigger = 0L
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .onFocusChanged { isSearchFocused = it.isFocused },
-                    singleLine = true,
-                    textStyle = TextStyle(
-                        color = DrawerTheme.TextActive,
-                        fontSize = 12.5.sp
-                    ),
-                    cursorBrush = SolidColor(DrawerTheme.FocusBorder),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(onSearch = {
-                        searchTrigger = System.currentTimeMillis()
-                        focusManager.clearFocus()
-                        keyboardController?.hide()
-                    })
-                )
+        SearchBar(
+            query = searchQuery,
+            onQueryChange = {
+                searchQuery = it
+                searchTrigger = 0L
+            },
+            placeholder = "Search in files",
+            onSearch = { searchTrigger = System.currentTimeMillis() },
+            onClear = {
+                searchQuery = ""
+                filteredFiles = emptyList()
+                isSearching = false
             }
-            if (searchQuery.isNotEmpty()) {
-                IconButton(
-                    onClick = {
-                        searchQuery = ""
-                        filteredFiles = emptyList()
-                        isSearching = false
-                        focusManager.clearFocus()
-                        keyboardController?.hide()
-                    },
-                    modifier = Modifier.size(18.dp)
-                ) {
-                    Icon(
-                        imageVector = CrestIcons.Close,
-                        contentDescription = "Clear",
-                        tint = DrawerTheme.ActivityBarInactive,
-                        modifier = Modifier.size(12.dp)
-                    )
-                }
-            }
-        }
+        )
 
         // -------------------------------------------------------------
         // 2. Expandable Search Details (Include/Exclude globs + Toggle)
@@ -243,18 +185,24 @@ fun SearchPane(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(28.dp)
-                            .background(DrawerTheme.InputBg, RoundedCornerShape(2.dp))
-                            .border(1.dp, DrawerTheme.InputBorder, RoundedCornerShape(2.dp))
+                            .background(SearchBarDefaults.InputBg, SearchBarDefaults.Shape)
+                            .border(
+                                width = 1.dp,
+                                color = if (isIncludeFocused) SearchBarDefaults.FocusBorder else SearchBarDefaults.InputBorder,
+                                shape = SearchBarDefaults.Shape
+                            )
                             .padding(horizontal = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         BasicTextField(
                             value = filesToInclude,
                             onValueChange = { filesToInclude = it },
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .onFocusChanged { isIncludeFocused = it.isFocused },
                             singleLine = true,
-                            textStyle = TextStyle(color = DrawerTheme.TextActive, fontSize = 11.5.sp),
-                            cursorBrush = SolidColor(DrawerTheme.FocusBorder)
+                            textStyle = TextStyle(color = SearchBarDefaults.TextColor, fontSize = 11.5.sp),
+                            cursorBrush = SolidColor(SearchBarDefaults.FocusBorder)
                         )
                     }
                 }
@@ -270,18 +218,24 @@ fun SearchPane(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(28.dp)
-                            .background(DrawerTheme.InputBg, RoundedCornerShape(2.dp))
-                            .border(1.dp, DrawerTheme.InputBorder, RoundedCornerShape(2.dp))
+                            .background(SearchBarDefaults.InputBg, SearchBarDefaults.Shape)
+                            .border(
+                                width = 1.dp,
+                                color = if (isExcludeFocused) SearchBarDefaults.FocusBorder else SearchBarDefaults.InputBorder,
+                                shape = SearchBarDefaults.Shape
+                            )
                             .padding(start = 6.dp, end = 2.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         BasicTextField(
                             value = filesToExclude,
                             onValueChange = { filesToExclude = it },
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier
+                                .weight(1f)
+                                .onFocusChanged { isExcludeFocused = it.isFocused },
                             singleLine = true,
-                            textStyle = TextStyle(color = DrawerTheme.TextActive, fontSize = 11.5.sp),
-                            cursorBrush = SolidColor(DrawerTheme.FocusBorder)
+                            textStyle = TextStyle(color = SearchBarDefaults.TextColor, fontSize = 11.5.sp),
+                            cursorBrush = SolidColor(SearchBarDefaults.FocusBorder)
                         )
 
                         // ⚙️ "Use Exclude Settings and Ignore Files" toggle button

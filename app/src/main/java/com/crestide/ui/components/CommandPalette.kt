@@ -9,7 +9,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -19,16 +18,12 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.TextFieldValue
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -236,72 +231,47 @@ fun CommandPalette(
                     .background(QuickPickTokens.Bg, RoundedCornerShape(6.dp))
                     .border(1.dp, QuickPickTokens.Border, RoundedCornerShape(6.dp))
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 7.dp)
-                        .height(34.dp)
-                        .background(QuickPickTokens.InputBoxBg, RoundedCornerShape(3.dp))
-                        .border(1.dp, QuickPickTokens.FocusBorder, RoundedCornerShape(3.dp))
-                        .padding(horizontal = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(modifier = Modifier.fillMaxWidth()) {
-                        if (rawQuery.isEmpty()) {
-                            Text(
-                                text = mode.placeholder,
-                                color = QuickPickTokens.ShortcutColor,
-                                fontSize = 13.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-
-                        BasicTextField(
-                            value = textFieldValue,
-                            onValueChange = {
-                                textFieldValue = it
-                                selectedIndex = 0
-                            },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .focusRequester(focusRequester)
-                                .onPreviewKeyEvent { event ->
-                                    if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                                    when (event.key) {
-                                        Key.DirectionDown -> {
-                                            if (selectableItems.isNotEmpty()) {
-                                                selectedIndex = (selectedIndex + 1).coerceAtMost(selectableItems.size - 1)
-                                            }
-                                            true
-                                        }
-                                        Key.DirectionUp -> {
-                                            if (selectableItems.isNotEmpty()) {
-                                                selectedIndex = (selectedIndex - 1).coerceAtLeast(0)
-                                            }
-                                            true
-                                        }
-                                        Key.Enter -> {
-                                            selectableItems.getOrNull(selectedIndex)?.onExecute?.invoke()
-                                            true
-                                        }
-                                        Key.Escape -> {
-                                            onDismiss()
-                                            true
-                                        }
-                                        else -> false
+                SearchBar(
+                    value = textFieldValue,
+                    onValueChange = {
+                        textFieldValue = it
+                        selectedIndex = 0
+                    },
+                    placeholder = mode.placeholder,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp),
+                    inputModifier = Modifier
+                        .focusRequester(focusRequester)
+                        .onPreviewKeyEvent { event ->
+                            if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                            when (event.key) {
+                                Key.DirectionDown -> {
+                                    if (selectableItems.isNotEmpty()) {
+                                        selectedIndex = (selectedIndex + 1).coerceAtMost(selectableItems.size - 1)
                                     }
-                                },
-                            singleLine = true,
-                            textStyle = TextStyle(
-                                color = QuickPickTokens.TextActive,
-                                fontSize = 13.sp,
-                                fontFamily = FontFamily.Default
-                            ),
-                            cursorBrush = SolidColor(QuickPickTokens.FocusBorder)
-                        )
-                    }
-                }
+                                    true
+                                }
+                                Key.DirectionUp -> {
+                                    if (selectableItems.isNotEmpty()) {
+                                        selectedIndex = (selectedIndex - 1).coerceAtLeast(0)
+                                    }
+                                    true
+                                }
+                                Key.Enter -> {
+                                    selectableItems.getOrNull(selectedIndex)?.onExecute?.invoke()
+                                    true
+                                }
+                                Key.Escape -> {
+                                    onDismiss()
+                                    true
+                                }
+                                else -> false
+                            }
+                        },
+                    leadingIcon = null,
+                    showClearButton = false,
+                    dismissKeyboardOnSearch = false,
+                    onSearch = { selectableItems.getOrNull(selectedIndex)?.onExecute?.invoke() }
+                )
 
                 HorizontalDivider(color = QuickPickTokens.Border, thickness = 1.dp)
 

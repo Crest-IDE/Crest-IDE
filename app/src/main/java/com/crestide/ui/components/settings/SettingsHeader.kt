@@ -1,12 +1,7 @@
 package com.crestide.ui.components.settings
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -14,18 +9,15 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.crestide.icons.CrestIcons
 import com.crestide.ui.components.ContextMenu
 import com.crestide.ui.components.ContextMenuItem
 import com.crestide.ui.components.ContextMenuSeparator
+import com.crestide.ui.components.SearchBar
+import com.crestide.ui.components.SearchBarDefaults
 
 /**
  * Top bar for the Settings screen with JSON mode shortcut and overflow actions.
@@ -146,7 +138,6 @@ internal fun SettingsSearchBar(
     onQueryChange: (String) -> Unit,
     onDismissKeyboard: () -> Unit
 ) {
-    var isSearchFocused by remember { mutableStateOf(false) }
     var showSearchFilterMenu by remember { mutableStateOf(false) }
 
     Box(
@@ -154,111 +145,56 @@ internal fun SettingsSearchBar(
             .fillMaxWidth()
             .padding(horizontal = 14.dp, vertical = 8.dp)
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(34.dp)
-                .background(SettingsTokens.InputBg, RoundedCornerShape(2.dp))
-                .border(
-                    width = 1.dp,
-                    color = if (isSearchFocused) SettingsTokens.FocusBorder else SettingsTokens.InputBorder,
-                    shape = RoundedCornerShape(2.dp)
-                )
-                .padding(horizontal = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(
-                imageVector = CrestIcons.Search,
-                contentDescription = null,
-                tint = if (isSearchFocused) SettingsTokens.Foreground else SettingsTokens.Description,
-                modifier = Modifier.size(16.dp)
-            )
+        SearchBar(
+            query = searchQuery,
+            onQueryChange = onQueryChange,
+            placeholder = "Search settings",
+            onSearch = onDismissKeyboard,
+            trailingActions = {
+                Box {
+                    IconButton(
+                        onClick = { showSearchFilterMenu = true },
+                        modifier = Modifier.size(24.dp)
+                    ) {
+                        Icon(
+                            imageVector = CrestIcons.Filter,
+                            contentDescription = "Filter Settings",
+                            tint = if (searchQuery.contains("@modified")) {
+                                SearchBarDefaults.FocusBorder
+                            } else {
+                                SearchBarDefaults.IconInactive
+                            },
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
 
-            Spacer(modifier = Modifier.width(6.dp))
-
-            Box(modifier = Modifier.weight(1f)) {
-                if (searchQuery.isEmpty()) {
-                    Text(
-                        text = "Search settings",
-                        color = SettingsTokens.Description,
-                        fontSize = 13.sp
-                    )
-                }
-
-                BasicTextField(
-                    value = searchQuery,
-                    onValueChange = onQueryChange,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .onFocusChanged { isSearchFocused = it.isFocused },
-                    singleLine = true,
-                    textStyle = TextStyle(
-                        color = SettingsTokens.HeaderForeground,
-                        fontSize = 13.sp,
-                        fontFamily = FontFamily.SansSerif
-                    ),
-                    cursorBrush = SolidColor(SettingsTokens.FocusBorder),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(onSearch = { onDismissKeyboard() })
-                )
-            }
-
-            if (searchQuery.isNotEmpty()) {
-                IconButton(
-                    onClick = {
-                        onQueryChange("")
-                        onDismissKeyboard()
-                    },
-                    modifier = Modifier.size(24.dp)
-                ) {
-                    Icon(
-                        imageVector = CrestIcons.Close,
-                        contentDescription = "Clear search",
-                        tint = SettingsTokens.Description,
-                        modifier = Modifier.size(14.dp)
-                    )
+                    ContextMenu(
+                        expanded = showSearchFilterMenu,
+                        onDismissRequest = { showSearchFilterMenu = false }
+                    ) {
+                        ContextMenuItem(
+                            text = "Filter: @modified",
+                            isChecked = searchQuery.contains("@modified"),
+                            onClick = {
+                                showSearchFilterMenu = false
+                                onQueryChange(if (searchQuery.contains("@modified")) "" else "@modified")
+                                onDismissKeyboard()
+                            }
+                        )
+                        ContextMenuItem(
+                            text = "Clear Filters",
+                            isChecked = false,
+                            enabled = searchQuery.isNotEmpty(),
+                            onClick = {
+                                showSearchFilterMenu = false
+                                onQueryChange("")
+                                onDismissKeyboard()
+                            }
+                        )
+                    }
                 }
             }
-
-            Box {
-                IconButton(
-                    onClick = { showSearchFilterMenu = true },
-                    modifier = Modifier.size(24.dp)
-                ) {
-                    Icon(
-                        imageVector = CrestIcons.Filter,
-                        contentDescription = "Filter Settings",
-                        tint = if (searchQuery.contains("@modified")) SettingsTokens.FocusBorder else SettingsTokens.Description,
-                        modifier = Modifier.size(15.dp)
-                    )
-                }
-
-                ContextMenu(
-                    expanded = showSearchFilterMenu,
-                    onDismissRequest = { showSearchFilterMenu = false }
-                ) {
-                    ContextMenuItem(
-                        text = "Filter: @modified",
-                        isChecked = searchQuery.contains("@modified"),
-                        onClick = {
-                            showSearchFilterMenu = false
-                            onQueryChange(if (searchQuery.contains("@modified")) "" else "@modified")
-                            onDismissKeyboard()
-                        }
-                    )
-                    ContextMenuItem(
-                        text = "Clear Filters",
-                        isChecked = false,
-                        enabled = searchQuery.isNotEmpty(),
-                        onClick = {
-                            showSearchFilterMenu = false
-                            onQueryChange("")
-                            onDismissKeyboard()
-                        }
-                    )
-                }
-            }
-        }
+        )
     }
 
     HorizontalDivider(color = SettingsTokens.RowDivider, thickness = 1.dp)

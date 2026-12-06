@@ -1,10 +1,10 @@
 package com.crestide.ui
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -23,15 +22,16 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -40,10 +40,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -54,6 +58,8 @@ import com.crestide.ui.components.ContextMenu
 import com.crestide.ui.components.ContextMenuItem
 import com.crestide.ui.components.ContextMenuSeparator
 import com.crestide.ui.components.ModalDialog
+import com.crestide.ui.components.SearchBar
+import com.crestide.ui.components.SearchBarDefaults
 import com.crestide.ui.components.extensions.ExtensionCard
 import com.crestide.ui.theme.CrestAccentPrimary
 import com.crestide.ui.theme.CrestBackground
@@ -62,6 +68,7 @@ import com.crestide.ui.theme.CrestSurface
 import com.crestide.ui.theme.CrestTextActive
 import com.crestide.ui.theme.CrestTextPrimary
 import com.crestide.ui.theme.CrestTextSecondary
+import kotlin.math.abs
 
 private enum class ExtensionFilter(val label: String) {
     ALL("All"),
@@ -92,6 +99,29 @@ fun ExtensionsScreen(
     var selectedFilter by remember { mutableStateOf(ExtensionFilter.ALL) }
     var selectedCategory by remember { mutableStateOf(ExtensionCategory.ALL) }
     var showLocalInstallDialog by remember { mutableStateOf(false) }
+
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val listState = rememberLazyListState()
+
+    val nestedScrollConnection = remember {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (abs(available.y) > 1f || abs(available.x) > 1f) {
+                    focusManager.clearFocus()
+                    keyboardController?.hide()
+                }
+                return Offset.Zero
+            }
+        }
+    }
+
+    LaunchedEffect(listState.isScrollInProgress) {
+        if (listState.isScrollInProgress) {
+            focusManager.clearFocus()
+            keyboardController?.hide()
+        }
+    }
 
     val filteredExtensions = remember(extensions, searchQuery, selectedFilter, selectedCategory) {
         val q = searchQuery.trim().lowercase()
@@ -124,6 +154,13 @@ fun ExtensionsScreen(
             .background(CrestBackground)
             .navigationBarsPadding()
             .imePadding()
+            .nestedScroll(nestedScrollConnection)
+            .pointerInput(Unit) {
+                detectTapGestures(onTap = {
+                    focusManager.clearFocus()
+                    keyboardController?.hide()
+                })
+            }
     ) {
         // Top Header (matches SettingsScreen top bar with statusBarsPadding)
         Box(
@@ -185,29 +222,32 @@ fun ExtensionsScreen(
 
         HorizontalDivider(thickness = 1.dp, color = CrestBorder)
 
-        // Full-width search bar + compact status filter menu button
+        // Unified search bar with in-bar status filter menu button
         val enabledCount = remember(extensions) { extensions.count { it.isEnabled } }
         val disabledCount = extensions.size - enabledCount
 
-        Row(
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = 12.dp, start = 16.dp, end = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .padding(top = 12.dp, start = 16.dp, end = 16.dp)
         ) {
-            ExtensionSearchBox(
+            SearchBar(
                 query = searchQuery,
                 onQueryChange = { searchQuery = it },
-                modifier = Modifier.weight(1f)
-            )
-
-            ExtensionFilterMenuButton(
-                selected = selectedFilter,
-                totalCount = extensions.size,
-                enabledCount = enabledCount,
-                disabledCount = disabledCount,
-                onSelect = { selectedFilter = it }
+                placeholder = "Search extensions...",
+                trailingActions = {
+                    ExtensionFilterMenuButton(
+                        selected = selectedFilter,
+                        totalCount = extensions.size,
+                        enabledCount = enabledCount,
+                        disabledCount = disabledCount,
+                        onSelect = {
+                            selectedFilter = it
+                            focusManager.clearFocus()
+                            keyboardController?.hide()
+                        }
+                    )
+                }
             )
         }
 
@@ -269,6 +309,7 @@ fun ExtensionsScreen(
                 }
             } else {
                 LazyColumn(
+                    state = listState,
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -363,62 +404,6 @@ private fun toggleExtensionState(
 }
 
 @Composable
-private fun ExtensionSearchBox(
-    query: String,
-    onQueryChange: (String) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    var isFocused by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(6.dp)
-    Row(
-        modifier = modifier
-            .height(36.dp)
-            .clip(shape)
-            .background(CrestSurface)
-            .border(1.dp, if (isFocused) CrestAccentPrimary else CrestBorder, shape)
-            .padding(horizontal = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        Icon(
-            imageVector = CrestIcons.Search,
-            contentDescription = null,
-            tint = if (isFocused) CrestTextActive else CrestTextSecondary,
-            modifier = Modifier.size(15.dp)
-        )
-        Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-            if (query.isEmpty()) {
-                Text(
-                    text = "Search extensions...",
-                    color = CrestTextSecondary,
-                    fontSize = 12.5.sp
-                )
-            }
-            BasicTextField(
-                value = query,
-                onValueChange = onQueryChange,
-                singleLine = true,
-                textStyle = TextStyle(color = CrestTextActive, fontSize = 12.5.sp),
-                cursorBrush = SolidColor(CrestAccentPrimary),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .onFocusChanged { isFocused = it.isFocused }
-            )
-        }
-        if (query.isNotEmpty()) {
-            Icon(
-                imageVector = CrestIcons.Close,
-                contentDescription = "Clear Search",
-                tint = CrestTextSecondary,
-                modifier = Modifier
-                    .size(14.dp)
-                    .clickable { onQueryChange("") }
-            )
-        }
-    }
-}
-
-@Composable
 private fun ExtensionFilterMenuButton(
     selected: ExtensionFilter,
     totalCount: Int,
@@ -428,40 +413,32 @@ private fun ExtensionFilterMenuButton(
 ) {
     var expanded by remember { mutableStateOf(false) }
     val isFilterActive = selected != ExtensionFilter.ALL
-    val shape = RoundedCornerShape(6.dp)
 
     Box {
-        Box(
-            modifier = Modifier
-                .size(36.dp)
-                .clip(shape)
-                .background(
-                    if (isFilterActive) CrestAccentPrimary.copy(alpha = 0.16f)
-                    else CrestSurface
-                )
-                .border(
-                    1.dp,
-                    if (isFilterActive) CrestAccentPrimary else CrestBorder,
-                    shape
-                )
-                .clickable { expanded = true },
-            contentAlignment = Alignment.Center
+        IconButton(
+            onClick = { expanded = true },
+            modifier = Modifier.size(24.dp)
         ) {
-            Icon(
-                imageVector = CrestIcons.Filter,
-                contentDescription = "Filter Extensions (${selected.label})",
-                tint = if (isFilterActive) CrestAccentPrimary else CrestTextSecondary,
-                modifier = Modifier.size(16.dp)
-            )
-            if (isFilterActive) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(5.dp)
-                        .size(5.dp)
-                        .clip(CircleShape)
-                        .background(CrestAccentPrimary)
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = CrestIcons.Filter,
+                    contentDescription = "Filter Extensions (${selected.label})",
+                    tint = if (isFilterActive) {
+                        SearchBarDefaults.FocusBorder
+                    } else {
+                        SearchBarDefaults.IconInactive
+                    },
+                    modifier = Modifier.size(15.dp)
                 )
+                if (isFilterActive) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .size(5.dp)
+                            .clip(CircleShape)
+                            .background(SearchBarDefaults.FocusBorder)
+                    )
+                }
             }
         }
 
