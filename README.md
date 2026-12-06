@@ -7,7 +7,7 @@
 <p align="center"><sub><em>Desktop-grade code editor &amp; Linux workspace on Android.</em></sub></p>
 
 <p align="center">
-  Built with Jetpack Compose, Mythic-Editor (Monaco), and a Void Linux PRoot environment — bringing VS Code's workflow and Zed's clean UI density to mobile without compromise.
+  Built with Jetpack Compose, Mythic-Editor, and Xt_Loader — bringing desktop editor ergonomics and a fast ptrace-free Linux terminal environment to Android.
 </p>
 
 <p align="center">
@@ -18,7 +18,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-brightgreen" alt="GPL-3.0 License" /></a>
 </p>
 
-Crest-IDE combines a touch-optimized Monaco editor (`Mythic-Editor`), a native Jetpack Compose shell with runtime VS Code color theming, and an integrated Void Linux PRoot terminal. Multi-tab editing, file exploration, workspace search, extensions, command palette, and real CLI tooling all live in one cohesive Android workspace.
+Crest-IDE combines `Mythic-Editor`, a native Jetpack Compose shell with runtime color theming, and an integrated Void Linux terminal powered by `Xt_Loader` (a fast, `ptrace`-free PRoot alternative). Multi-tab editing, file exploration, workspace search, command palette, and real CLI tooling via `cpm` all live in one cohesive Android workspace.
 
 ---
 
@@ -34,7 +34,7 @@ Grab the latest APK from the [releases page](https://github.com/Crest-IDE/Crest-
 
 ### First launch
 1. **Storage access.** Grant storage / all-files access when prompted so Crest-IDE can open and edit workspace folders on your device.
-2. **Linux environment.** Open the integrated terminal panel to initialize and use the bundled Void Linux PRoot environment for `xbps-install`, `git`, compilers, and CLI tooling.
+2. **Linux environment & packages.** Open the integrated terminal panel to initialize the `Xt_Loader` environment, then install CLI tools and packages using **`cpm`** (Crest's package manager, similar to `pkg` in Termux). Developers can also package and upload their own tools for the terminal.
 
 ---
 
@@ -52,13 +52,11 @@ Grab the latest APK from the [releases page](https://github.com/Crest-IDE/Crest-
 </p>
 -->
 
-- **Mythic-Editor (`editor-core`).** Monaco-based editing with VS Code keybindings/behavior, multi-tab workspace, auto-save, dirty state tracking, and touch-friendly selection & floating actions.
-- **Extensions & VS Code Themes.** Install extensions and switch Dark, Light, or VS Code-compatible color themes dynamically at runtime via `ThemeRegistry` and `LocalCrestColors`.
-- **Integrated Terminal & Extra Keys.** Bottom-docked, draggable/resizable terminal panel powered by `terminal-emulator` + `terminal-view` with Void Linux PRoot and a theme-aware 2-row extra keys toolbar (hold-repeat arrows, tap-to-activate / long-press-to-lock `CTRL` & `ALT`).
+- **Mythic-Editor (`editor-core`).** Custom touch-optimized code editor (independent of Monaco) with multi-tab workspace, auto-save, dirty state tracking, and floating selection actions.
+- **Integrated Terminal (`Xt_Loader` + `cpm`).** Bottom-docked, draggable/resizable terminal panel powered by `terminal-emulator`, `terminal-view`, and `Xt_Loader` (a fast `ptrace`-free Linux userland loader) with `cpm` package management and 2-row extra keys toolbar (hold-repeat arrows, tap-to-activate / long-press-to-lock `CTRL` & `ALT`).
+- **Extensions & Themes (`.cpm` — WIP).** Extension system is currently under active development; extensions and color themes are loaded via Crest's `.cpm` format and applied reactively across the UI via `LocalCrestColors`.
 - **Workspace Drawer.** File Explorer with inline creation/rename/context menus, Workspace Search, and Source Control panes.
 - **Command Palette & Quick Pick.** Fast keyboard/touch command runner and picker shell.
-- **Zed-inspired Settings UI.** Searchable settings with `@modified` filter, 4dp Zed-style segmented number steppers (`[ - | value | + ]`), dropdowns, pattern lists, and direct `settings.json` editing.
-- **In-house Iconography.** Custom 16x16 stroke-based `CrestIcons` inspired by Zed and Lucide.
 
 ---
 
@@ -66,8 +64,8 @@ Grab the latest APK from the [releases page](https://github.com/Crest-IDE/Crest-
 
 ```text
 Crest-IDE/
-├── app/                 # Jetpack Compose UI, theming, extensions, settings, PRoot runtime
-├── editor-core/         # Mythic-Editor (Monaco) integration & bridge
+├── app/                 # Jetpack Compose UI, theming, extensions, settings, Xt_Loader runtime
+├── editor-core/         # Mythic-Editor core & bridge
 ├── terminal-emulator/   # Core terminal session & PTY emulation
 ├── terminal-view/       # Android TerminalView rendering & input handling
 └── .github/workflows/   # Automated CI/CD builds (crest-ci.yml)
@@ -95,14 +93,6 @@ The debug APK is generated at `app/build/outputs/apk/debug/app-debug.apk`. Pull 
 ## <img src="https://api.iconify.design/lucide/users.svg?color=%23999999&height=22" valign="middle" /> &nbsp;Contributing
 
 Contributions are welcome. Open an issue or submit a pull request with a clear description of your change. See [CONTRIBUTING.md](docs/CONTRIBUTING.md) for guidelines.
-
----
-
-## <img src="https://api.iconify.design/lucide/handshake.svg?color=%23999999&height=22" valign="middle" /> &nbsp;Acknowledgments
-
-- [Monaco Editor](https://microsoft.github.io/monaco-editor/) for the desktop-grade editing engine behind Mythic-Editor.
-- [The Termux project](https://termux.dev/) for `terminal-emulator`, `terminal-view`, and Linux-on-Android inspiration.
-- [Zed](https://zed.dev/) and [VS Code](https://code.visualstudio.com/) for UI density, theme schema, and ergonomics inspiration.
 
 ---
 
