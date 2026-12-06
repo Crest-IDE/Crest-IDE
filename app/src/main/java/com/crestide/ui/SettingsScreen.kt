@@ -55,19 +55,16 @@ fun SettingsScreen(
     val nestedScrollConnection = remember {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                if (abs(available.y) > 1f || abs(available.x) > 1f) {
+                // Only dismiss IME on explicit user drag; ignore programmatic BringIntoView scrolls
+                // triggered when imePadding() shrinks the list around a newly focused field.
+                if (source == NestedScrollSource.Drag &&
+                    (abs(available.y) > 4f || abs(available.x) > 4f)
+                ) {
                     focusManager.clearFocus()
                     keyboardController?.hide()
                 }
                 return Offset.Zero
             }
-        }
-    }
-
-    LaunchedEffect(listState.isScrollInProgress) {
-        if (listState.isScrollInProgress) {
-            focusManager.clearFocus()
-            keyboardController?.hide()
         }
     }
 
