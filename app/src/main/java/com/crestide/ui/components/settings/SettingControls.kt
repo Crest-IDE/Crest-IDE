@@ -9,17 +9,22 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -146,7 +151,9 @@ internal fun EnumSelectBox(
 }
 
 /**
- * Number input with increment/decrement stepper buttons.
+ * Zed-styled segmented number stepper: `[ - | value | + ]`.
+ * Matches Zed's `NumberField` with left-rounded decrement button, top/bottom-bordered
+ * centered numeric field (full focus border when active), and right-rounded increment button.
  */
 @Composable
 internal fun NumberStepper(
@@ -162,79 +169,144 @@ internal fun NumberStepper(
     var isEditing by remember { mutableStateOf(false) }
     var textInput by remember(currentNum) { mutableStateOf(currentNum.toString()) }
 
+    val stepperHeight = 30.dp
+    val borderColor = colors.border
+
     Row(verticalAlignment = Alignment.CenterVertically) {
         Row(
-            modifier = Modifier
-                .width(140.dp)
-                .height(32.dp)
-                .background(colors.inputBg, RoundedCornerShape(2.dp))
-                .border(
-                    width = 1.dp,
-                    color = if (isEditing) colors.focusBorder else colors.inputBorder,
-                    shape = RoundedCornerShape(2.dp)
-                )
-                .padding(start = 8.dp),
+            modifier = Modifier.height(stepperHeight),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            BasicTextField(
-                value = textInput,
-                onValueChange = { newVal ->
-                    textInput = newVal
-                    val parsed = newVal.toIntOrNull()
-                    if (parsed != null && parsed in min..max) {
-                        onValueChange(parsed)
-                    }
-                },
-                modifier = Modifier
-                    .weight(1f)
-                    .onFocusChanged { isEditing = it.isFocused },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                textStyle = TextStyle(
-                    color = colors.headerForeground,
-                    fontSize = 13.sp,
-                    fontFamily = FontFamily.Monospace
-                ),
-                cursorBrush = SolidColor(colors.focusBorder)
+            // Decrement (-) button — rounded left corners
+            StepperSegmentButton(
+                icon = CrestIcons.Dash,
+                contentDescription = "Decrease",
+                enabled = currentNum > min,
+                shape = RoundedCornerShape(topStart = 4.dp, bottomStart = 4.dp),
+                bgColor = colors.surface,
+                borderColor = borderColor,
+                iconTint = if (currentNum > min) colors.textPrimary else colors.textMuted,
+                onClick = {
+                    val next = (currentNum - step).coerceAtLeast(min)
+                    if (next != currentNum) onValueChange(next)
+                }
             )
 
-            IconButton(
-                onClick = {
-                    if (currentNum - step >= min) onValueChange(currentNum - step)
-                },
-                enabled = currentNum > min,
-                modifier = Modifier.size(24.dp)
+            // Center numeric field — top & bottom borders (full focus border when editing)
+            Box(
+                modifier = Modifier
+                    .widthIn(min = 64.dp, max = 96.dp)
+                    .fillMaxHeight()
+                    .background(colors.surface)
+                    .then(
+                        if (isEditing) {
+                            Modifier.border(1.dp, colors.focusBorder)
+                        } else {
+                            Modifier.drawBehind {
+                                val stroke = 1.dp.toPx()
+                                val yTop = stroke / 2f
+                                val yBottom = size.height - stroke / 2f
+                                drawLine(borderColor, Offset(0f, yTop), Offset(size.width, yTop), stroke)
+                                drawLine(borderColor, Offset(0f, yBottom), Offset(size.width, yBottom), stroke)
+                            }
+                        }
+                    )
+                    .padding(horizontal = 6.dp),
+                contentAlignment = Alignment.Center
             ) {
-                Icon(
-                    imageVector = CrestIcons.Dash,
-                    contentDescription = "Decrease",
-                    tint = if (currentNum > min) colors.textPrimary else colors.textMuted,
-                    modifier = Modifier.size(12.dp)
+                BasicTextField(
+                    value = textInput,
+                    onValueChange = { newVal ->
+                        textInput = newVal
+                        val parsed = newVal.toIntOrNull()
+                        if (parsed != null && parsed in min..max) {
+                            onValueChange(parsed)
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .onFocusChanged { focusState ->
+                            isEditing = focusState.isFocused
+                            if (!focusState.isFocused) {
+                                val parsed = textInput.toIntOrNull()
+                                if (parsed != null) {
+                                    val clamped = parsed.coerceIn(min, max)
+                                    textInput = clamped.toString()
+                                    if (clamped != currentNum) onValueChange(clamped)
+                                } else {
+                                    textInput = currentNum.toString()
+                                }
+                            }
+                        },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    textStyle = TextStyle(
+                        color = colors.textPrimary,
+                        fontSize = 13.sp,
+                        fontFamily = FontFamily.Monospace,
+                        textAlign = TextAlign.Center
+                    ),
+                    cursorBrush = SolidColor(colors.focusBorder)
                 )
             }
 
-            IconButton(
-                onClick = {
-                    if (currentNum + step <= max) onValueChange(currentNum + step)
-                },
+            // Increment (+) button — rounded right corners
+            StepperSegmentButton(
+                icon = CrestIcons.Plus,
+                contentDescription = "Increase",
                 enabled = currentNum < max,
-                modifier = Modifier.size(24.dp)
-            ) {
-                Icon(
-                    imageVector = CrestIcons.Plus,
-                    contentDescription = "Increase",
-                    tint = if (currentNum < max) colors.textPrimary else colors.textMuted,
-                    modifier = Modifier.size(12.dp)
-                )
-            }
+                shape = RoundedCornerShape(topEnd = 4.dp, bottomEnd = 4.dp),
+                bgColor = colors.surface,
+                borderColor = borderColor,
+                iconTint = if (currentNum < max) colors.textPrimary else colors.textMuted,
+                onClick = {
+                    val next = (currentNum + step).coerceAtMost(max)
+                    if (next != currentNum) onValueChange(next)
+                }
+            )
         }
 
-        Spacer(modifier = Modifier.width(8.dp))
+        val unit = when {
+            definition.key.contains("Delay") -> "ms"
+            definition.key.contains("FontSize") -> "px"
+            else -> ""
+        }
+        if (unit.isNotEmpty()) {
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = unit,
+                color = colors.textMuted,
+                fontSize = 12.sp
+            )
+        }
+    }
+}
 
-        Text(
-            text = if (definition.key.contains("Delay")) "ms" else if (definition.key.contains("FontSize")) "px" else "",
-            color = colors.textMuted,
-            fontSize = 12.sp
+@Composable
+private fun StepperSegmentButton(
+    icon: ImageVector,
+    contentDescription: String,
+    enabled: Boolean,
+    shape: Shape,
+    bgColor: Color,
+    borderColor: Color,
+    iconTint: Color,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .size(30.dp)
+            .clip(shape)
+            .background(bgColor, shape)
+            .border(1.dp, borderColor, shape)
+            .clickable(enabled = enabled, onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = iconTint,
+            modifier = Modifier.size(13.dp)
         )
     }
 }
