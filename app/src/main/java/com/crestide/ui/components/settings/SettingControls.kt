@@ -100,16 +100,19 @@ internal fun EnumSelectBox(
     val colors = LocalCrestColors.current
     var isDropdownExpanded by remember { mutableStateOf(false) }
 
+    val controlShape = RoundedCornerShape(4.dp)
+
     Box {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(32.dp)
-                .background(colors.inputBg, RoundedCornerShape(2.dp))
+                .clip(controlShape)
+                .background(colors.surface, controlShape)
                 .border(
                     width = 1.dp,
-                    color = if (isDropdownExpanded) colors.focusBorder else colors.inputBorder,
-                    shape = RoundedCornerShape(2.dp)
+                    color = if (isDropdownExpanded) colors.focusBorder else colors.border,
+                    shape = controlShape
                 )
                 .clickable { isDropdownExpanded = !isDropdownExpanded }
                 .padding(horizontal = 10.dp),
@@ -322,17 +325,20 @@ internal fun StringSettingField(
     val colors = LocalCrestColors.current
     var isTextFocused by remember { mutableStateOf(false) }
 
+    val controlShape = RoundedCornerShape(4.dp)
+
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .height(32.dp)
-            .background(colors.inputBg, RoundedCornerShape(2.dp))
+            .clip(controlShape)
+            .background(colors.surface, controlShape)
             .border(
                 width = 1.dp,
-                color = if (isTextFocused) colors.focusBorder else colors.inputBorder,
-                shape = RoundedCornerShape(2.dp)
+                color = if (isTextFocused) colors.focusBorder else colors.border,
+                shape = controlShape
             )
-            .padding(horizontal = 8.dp),
+            .padding(horizontal = 10.dp),
         contentAlignment = Alignment.CenterStart
     ) {
         BasicTextField(

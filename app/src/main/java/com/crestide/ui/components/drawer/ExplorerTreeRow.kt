@@ -21,6 +21,7 @@ import androidx.compose.ui.unit.sp
 import com.crestide.core.model.FileTypeRegistry
 import com.crestide.icons.CrestIcons
 import com.crestide.ui.components.FileTreeItem
+import com.crestide.ui.components.menuTriggerHighlight
 import com.crestide.ui.theme.LocalCrestColors
 import java.io.File
 
@@ -119,6 +120,8 @@ internal fun ExplorerFileRow(
 
             Spacer(modifier = Modifier.width(4.dp))
 
+            val isButtonMenuOpen = isMenuOpen && isMenuFromButton
+
             Box {
                 IconButton(
                     onClick = onMoreButtonClick,
@@ -127,12 +130,18 @@ internal fun ExplorerFileRow(
                     Icon(
                         imageVector = CrestIcons.KebabVertical,
                         contentDescription = "More actions",
-                        tint = if (isActive) activeRowText.copy(alpha = 0.7f) else colors.textSecondary.copy(alpha = 0.45f),
-                        modifier = Modifier.size(15.dp)
+                        tint = when {
+                            isButtonMenuOpen -> if (isActive) activeRowText else colors.textActive
+                            isActive -> activeRowText.copy(alpha = 0.7f)
+                            else -> colors.textSecondary.copy(alpha = 0.45f)
+                        },
+                        modifier = Modifier
+                            .menuTriggerHighlight(isButtonMenuOpen)
+                            .size(15.dp)
                     )
                 }
 
-                if (isMenuOpen && isMenuFromButton) {
+                if (isButtonMenuOpen) {
                     ExplorerItemContextMenu(
                         item = item,
                         offset = DpOffset.Zero,
