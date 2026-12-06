@@ -43,6 +43,7 @@ import com.crestide.ui.ExtensionsScreen
 import com.crestide.ui.SettingsScreen
 import com.crestide.ui.components.*
 import com.crestide.ui.components.StoragePermissionDialog
+import com.crestide.ui.components.ColorThemePickerDialog
 import com.crestide.ui.components.CommandPalette
 import com.crestide.ui.theme.*
 import com.crestide.workspace.WorkspaceManager
@@ -156,6 +157,7 @@ class MainActivity : ComponentActivity() {
                 val showExtensions by viewModel.showExtensions.collectAsState()
 
                 var showCommandPalette by remember { mutableStateOf(false) }
+                var showThemePicker by remember { mutableStateOf(false) }
                 var isTerminalMaximized by remember { mutableStateOf(false) }
                 var commandPaletteInitialQuery by remember { mutableStateOf(">") }
                 var currentLineCount by remember { mutableStateOf(1) }
@@ -234,16 +236,15 @@ class MainActivity : ComponentActivity() {
                         )
                     )
                     extensionSystem.reapplyCommandContributions()
-                    extensionSystem.themeRegistry.themes.value.forEach { theme ->
-                        commandRegistry.register(
-                            CommandItem(
-                                id = "theme.select.${theme.id}",
-                                title = "Color Theme: ${theme.label}",
-                                category = "Preferences",
-                                action = { settingsManager.set(SettingsManager.KEY_EDITOR_THEME, theme.id) }
-                            )
+                    commandRegistry.register(
+                        CommandItem(
+                            id = "workbench.action.selectTheme",
+                            title = "Preferences: Color Theme",
+                            category = "Preferences",
+                            shortcut = "Ctrl+K Ctrl+T",
+                            action = { showThemePicker = true }
                         )
-                    }
+                    )
                 }
 
                 var isCtrlActive by remember { mutableStateOf(false) }
@@ -703,6 +704,17 @@ class MainActivity : ComponentActivity() {
                             viewModel.setShowExtensions(false)
                         },
                         modifier = Modifier.fillMaxSize()
+                    )
+                }
+
+                if (showThemePicker) {
+                    ColorThemePickerDialog(
+                        themes = availableThemes,
+                        activeThemeId = activeThemeId,
+                        onSelectTheme = { theme ->
+                            settingsManager.set(SettingsManager.KEY_EDITOR_THEME, theme.id)
+                        },
+                        onDismiss = { showThemePicker = false }
                     )
                 }
 
