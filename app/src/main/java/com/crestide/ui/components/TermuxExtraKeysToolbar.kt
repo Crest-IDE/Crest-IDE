@@ -17,19 +17,13 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.crestide.ui.theme.CrestColors
+import com.crestide.ui.theme.LocalCrestColors
 import kotlinx.coroutines.delay
-
-// Termux Signature Colors
-private val TermuxToolbarBg = Color(0xFF000000)
-private val TermuxDividerColor = Color(0xFF1E1E1E)
-private val TermuxKeyActiveBg = Color(0xFF333333)
-private val TermuxKeyPressedBg = Color(0xFF282828)
-private val TermuxKeyTextActive = Color(0xFFEF5350) // Termux red_400
-private val TermuxKeyTextDefault = Color(0xFFFFFFFF)
 
 /**
  * Exact Termux-style 2-row extra keys toolbar.
- * Flat edge-to-edge black slab, 7 equal-width columns per row, auto-repeat on hold for arrows/nav keys,
+ * Flat edge-to-edge themed slab, 7 equal-width columns per row, auto-repeat on hold for arrows/nav keys,
  * and tap-to-activate / long-press-to-lock for CTRL & ALT keys.
  */
 @Composable
@@ -45,17 +39,19 @@ fun TermuxExtraKeysToolbar(
     onToggleKeyboard: () -> Unit = {},
     onKeyClick: (String) -> Unit
 ) {
+    val colors = LocalCrestColors.current
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(TermuxToolbarBg)
+            .background(colors.surface)
     ) {
         // Subtle top border divider
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(0.5.dp)
-                .background(TermuxDividerColor)
+                .background(colors.border)
         )
 
         // Row 1 (7 keys): ESC, { }, = +, HOME, ↑, END, PGUP
@@ -65,19 +61,19 @@ fun TermuxExtraKeysToolbar(
                 .height(36.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            TermuxKeyCell(label = "ESC", modifier = Modifier.weight(1f), onClick = { onKeyClick("\u001b") })
-            TermuxDivider()
-            TermuxKeyCell(label = "{ }", modifier = Modifier.weight(1f), onClick = { onKeyClick("{}") })
-            TermuxDivider()
-            TermuxKeyCell(label = "= +", modifier = Modifier.weight(1f), onClick = { onKeyClick("=") })
-            TermuxDivider()
-            TermuxKeyCell(label = "HOME", modifier = Modifier.weight(1f), onClick = { onKeyClick("\u001b[1~") })
-            TermuxDivider()
-            TermuxKeyCell(label = "↑", isRepeatable = true, modifier = Modifier.weight(1f), onClick = { onKeyClick("\u001b[A") })
-            TermuxDivider()
-            TermuxKeyCell(label = "END", modifier = Modifier.weight(1f), onClick = { onKeyClick("\u001b[4~") })
-            TermuxDivider()
-            TermuxKeyCell(label = "PGUP", isRepeatable = true, modifier = Modifier.weight(1f), onClick = { onKeyClick("\u001b[5~") })
+            TermuxKeyCell(label = "ESC", colors = colors, modifier = Modifier.weight(1f), onClick = { onKeyClick("\u001b") })
+            TermuxDivider(colors)
+            TermuxKeyCell(label = "{ }", colors = colors, modifier = Modifier.weight(1f), onClick = { onKeyClick("{}") })
+            TermuxDivider(colors)
+            TermuxKeyCell(label = "= +", colors = colors, modifier = Modifier.weight(1f), onClick = { onKeyClick("=") })
+            TermuxDivider(colors)
+            TermuxKeyCell(label = "HOME", colors = colors, modifier = Modifier.weight(1f), onClick = { onKeyClick("\u001b[1~") })
+            TermuxDivider(colors)
+            TermuxKeyCell(label = "↑", colors = colors, isRepeatable = true, modifier = Modifier.weight(1f), onClick = { onKeyClick("\u001b[A") })
+            TermuxDivider(colors)
+            TermuxKeyCell(label = "END", colors = colors, modifier = Modifier.weight(1f), onClick = { onKeyClick("\u001b[4~") })
+            TermuxDivider(colors)
+            TermuxKeyCell(label = "PGUP", colors = colors, isRepeatable = true, modifier = Modifier.weight(1f), onClick = { onKeyClick("\u001b[5~") })
         }
 
         // Horizontal divider between Row 1 and Row 2
@@ -85,7 +81,7 @@ fun TermuxExtraKeysToolbar(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(0.5.dp)
-                .background(TermuxDividerColor)
+                .background(colors.border)
         )
 
         // Row 2 (7 keys): TAB, CTRL, ALT, ←, ↓, →, PGDN
@@ -95,33 +91,35 @@ fun TermuxExtraKeysToolbar(
                 .height(36.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            TermuxKeyCell(label = "TAB", modifier = Modifier.weight(1f), onClick = { onKeyClick("\t") })
-            TermuxDivider()
+            TermuxKeyCell(label = "TAB", colors = colors, modifier = Modifier.weight(1f), onClick = { onKeyClick("\t") })
+            TermuxDivider(colors)
             TermuxKeyCell(
                 label = "CTRL",
+                colors = colors,
                 isActive = isCtrlActive,
                 isLocked = isCtrlLocked,
                 modifier = Modifier.weight(1f),
                 onClick = onToggleCtrl,
                 onLongClick = onLockCtrl
             )
-            TermuxDivider()
+            TermuxDivider(colors)
             TermuxKeyCell(
                 label = "ALT",
+                colors = colors,
                 isActive = isAltActive,
                 isLocked = isAltLocked,
                 modifier = Modifier.weight(1f),
                 onClick = onToggleAlt,
                 onLongClick = onLockAlt
             )
-            TermuxDivider()
-            TermuxKeyCell(label = "←", isRepeatable = true, modifier = Modifier.weight(1f), onClick = { onKeyClick("\u001b[D") })
-            TermuxDivider()
-            TermuxKeyCell(label = "↓", isRepeatable = true, modifier = Modifier.weight(1f), onClick = { onKeyClick("\u001b[B") })
-            TermuxDivider()
-            TermuxKeyCell(label = "→", isRepeatable = true, modifier = Modifier.weight(1f), onClick = { onKeyClick("\u001b[C") })
-            TermuxDivider()
-            TermuxKeyCell(label = "PGDN", isRepeatable = true, modifier = Modifier.weight(1f), onClick = { onKeyClick("\u001b[6~") })
+            TermuxDivider(colors)
+            TermuxKeyCell(label = "←", colors = colors, isRepeatable = true, modifier = Modifier.weight(1f), onClick = { onKeyClick("\u001b[D") })
+            TermuxDivider(colors)
+            TermuxKeyCell(label = "↓", colors = colors, isRepeatable = true, modifier = Modifier.weight(1f), onClick = { onKeyClick("\u001b[B") })
+            TermuxDivider(colors)
+            TermuxKeyCell(label = "→", colors = colors, isRepeatable = true, modifier = Modifier.weight(1f), onClick = { onKeyClick("\u001b[C") })
+            TermuxDivider(colors)
+            TermuxKeyCell(label = "PGDN", colors = colors, isRepeatable = true, modifier = Modifier.weight(1f), onClick = { onKeyClick("\u001b[6~") })
         }
     }
 }
@@ -133,6 +131,7 @@ fun TermuxExtraKeysToolbar(
 @Composable
 private fun TermuxKeyCell(
     label: String,
+    colors: CrestColors,
     modifier: Modifier = Modifier,
     isActive: Boolean = false,
     isLocked: Boolean = false,
@@ -162,8 +161,8 @@ private fun TermuxKeyCell(
             modifier
                 .fillMaxHeight()
                 .background(
-                    if (isActive) TermuxKeyActiveBg
-                    else if (isPressed) TermuxKeyPressedBg
+                    if (isActive) colors.selectionBg
+                    else if (isPressed) colors.hoverBg
                     else Color.Transparent,
                     RectangleShape
                 )
@@ -185,8 +184,8 @@ private fun TermuxKeyCell(
             modifier
                 .fillMaxHeight()
                 .background(
-                    if (isActive) TermuxKeyActiveBg
-                    else if (isPressed) TermuxKeyPressedBg
+                    if (isActive) colors.selectionBg
+                    else if (isPressed) colors.hoverBg
                     else Color.Transparent,
                     RectangleShape
                 )
@@ -206,7 +205,7 @@ private fun TermuxKeyCell(
             modifier
                 .fillMaxHeight()
                 .background(
-                    if (isActive) TermuxKeyActiveBg else Color.Transparent,
+                    if (isActive) colors.selectionBg else Color.Transparent,
                     RectangleShape
                 )
                 .clickable(onClick = onClick)
@@ -219,7 +218,7 @@ private fun TermuxKeyCell(
     ) {
         Text(
             text = label,
-            color = if (isActive) TermuxKeyTextActive else TermuxKeyTextDefault,
+            color = if (isActive) colors.accentRed else colors.textPrimary,
             fontSize = if (isArrow) 16.sp else 13.5.sp,
             fontFamily = FontFamily.Default,
             fontWeight = FontWeight.Bold,
@@ -234,7 +233,7 @@ private fun TermuxKeyCell(
                     .fillMaxWidth()
                     .height(2.5.dp)
                     .align(Alignment.BottomCenter)
-                    .background(TermuxKeyTextActive)
+                    .background(colors.accentRed)
             )
         }
     }
@@ -244,11 +243,11 @@ private fun TermuxKeyCell(
  * Hairline divider between keys.
  */
 @Composable
-private fun TermuxDivider() {
+private fun TermuxDivider(colors: CrestColors) {
     Box(
         modifier = Modifier
             .fillMaxHeight()
             .width(0.5.dp)
-            .background(TermuxDividerColor)
+            .background(colors.border)
     )
 }
