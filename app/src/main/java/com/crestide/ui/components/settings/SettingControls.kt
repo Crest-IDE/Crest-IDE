@@ -21,6 +21,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
@@ -98,7 +100,9 @@ internal fun EnumSelectBox(
     onOptionSelected: (String) -> Unit
 ) {
     val colors = LocalCrestColors.current
+    val density = LocalDensity.current
     var isDropdownExpanded by remember { mutableStateOf(false) }
+    var anchorWidth by remember { mutableStateOf(0.dp) }
 
     val controlShape = RoundedCornerShape(4.dp)
 
@@ -107,6 +111,9 @@ internal fun EnumSelectBox(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(32.dp)
+                .onGloballyPositioned { coords ->
+                    anchorWidth = with(density) { coords.size.width.toDp() }
+                }
                 .clip(controlShape)
                 .background(colors.surface, controlShape)
                 .border(
@@ -137,7 +144,8 @@ internal fun EnumSelectBox(
 
         ContextMenu(
             expanded = isDropdownExpanded,
-            onDismissRequest = { isDropdownExpanded = false }
+            onDismissRequest = { isDropdownExpanded = false },
+            fixedWidth = anchorWidth.takeIf { it > 0.dp }
         ) {
             options.forEach { opt ->
                 ContextMenuItem(

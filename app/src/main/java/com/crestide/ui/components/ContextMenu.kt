@@ -71,6 +71,7 @@ fun ContextMenu(
     onDismissRequest: () -> Unit,
     modifier: Modifier = Modifier,
     offset: DpOffset = DpOffset(0.dp, 0.dp),
+    fixedWidth: Dp? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
     if (!expanded) return
@@ -81,6 +82,13 @@ fun ContextMenu(
         ContextMenuPositionProvider(offset = offset, density = density)
     }
     val menuShape = RoundedCornerShape(6.dp)
+    val widthModifier = if (fixedWidth != null) {
+        Modifier.width(fixedWidth)
+    } else {
+        Modifier
+            .widthIn(min = 216.dp, max = 296.dp)
+            .width(IntrinsicSize.Max)
+    }
 
     Popup(
         popupPositionProvider = positionProvider,
@@ -89,14 +97,13 @@ fun ContextMenu(
     ) {
         Column(
             modifier = modifier
-                .widthIn(min = 216.dp, max = 296.dp)
+                .then(widthModifier)
                 .heightIn(max = 380.dp)
                 .shadow(elevation = 8.dp, shape = menuShape, clip = false)
                 .clip(menuShape)
                 .background(colors.surface, menuShape)
                 .border(1.dp, colors.buttonSecondaryBorder, menuShape)
                 .padding(vertical = 6.dp)
-                .width(IntrinsicSize.Max)
                 .verticalScroll(rememberScrollState()),
             content = content
         )
