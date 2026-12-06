@@ -28,7 +28,7 @@ Crest-IDE combines a touch-optimized Monaco editor (`Mythic-Editor`), a native J
 </p>
 -->
 
-## <img src="https://api.iconify.design/lucide:download.svg?color=%23999999&height=22" valign="middle" /> &nbsp;Install
+## <img src="https://api.iconify.design/lucide/download.svg?color=%23999999&height=22" valign="middle" /> &nbsp;Install
 
 Grab the latest APK from the [releases page](https://github.com/Crest-IDE/Crest-IDE/releases/latest) (or from the latest [GitHub Actions](https://github.com/Crest-IDE/Crest-IDE/actions/workflows/crest-ci.yml) build artifact) and open it in your file manager. Grant unknown-source install permission if prompted.
 
@@ -38,7 +38,7 @@ Grab the latest APK from the [releases page](https://github.com/Crest-IDE/Crest-
 
 ---
 
-## <img src="https://api.iconify.design/lucide:layers.svg?color=%23999999&height=22" valign="middle" /> &nbsp;What's inside
+## <img src="https://api.iconify.design/lucide/layers.svg?color=%23999999&height=22" valign="middle" /> &nbsp;What's inside
 
 <!-- Uncomment and add screenshots when ready:
 <p align="center">
@@ -62,7 +62,7 @@ Grab the latest APK from the [releases page](https://github.com/Crest-IDE/Crest-
 
 ---
 
-## <img src="https://api.iconify.design/lucide:folder-tree.svg?color=%23999999&height=22" valign="middle" /> &nbsp;Project structure
+## <img src="https://api.iconify.design/lucide/folder-tree.svg?color=%23999999&height=22" valign="middle" /> &nbsp;Project structure
 
 ```text
 Crest-IDE/
@@ -75,7 +75,7 @@ Crest-IDE/
 
 ---
 
-## <img src="https://api.iconify.design/lucide:hammer.svg?color=%23999999&height=22" valign="middle" /> &nbsp;Build from source
+## <img src="https://api.iconify.design/lucide/hammer.svg?color=%23999999&height=22" valign="middle" /> &nbsp;Build from source
 
 Requirements:
 - JDK 17+
@@ -92,13 +92,13 @@ The debug APK is generated at `app/build/outputs/apk/debug/app-debug.apk`. Pull 
 
 ---
 
-## <img src="https://api.iconify.design/lucide:users.svg?color=%23999999&height=22" valign="middle" /> &nbsp;Contributing
+## <img src="https://api.iconify.design/lucide/users.svg?color=%23999999&height=22" valign="middle" /> &nbsp;Contributing
 
 Contributions are welcome. Open an issue or submit a pull request with a clear description of your change. See [CONTRIBUTING.md](docs/CONTRIBUTING.md) for guidelines.
 
 ---
 
-## <img src="https://api.iconify.design/lucide:handshake.svg?color=%23999999&height=22" valign="middle" /> &nbsp;Acknowledgments
+## <img src="https://api.iconify.design/lucide/handshake.svg?color=%23999999&height=22" valign="middle" /> &nbsp;Acknowledgments
 
 - [Monaco Editor](https://microsoft.github.io/monaco-editor/) for the desktop-grade editing engine behind Mythic-Editor.
 - [The Termux project](https://termux.dev/) for `terminal-emulator`, `terminal-view`, and Linux-on-Android inspiration.
@@ -106,6 +106,6 @@ Contributions are welcome. Open an issue or submit a pull request with a clear d
 
 ---
 
-## <img src="https://api.iconify.design/lucide:file-text.svg?color=%23999999&height=22" valign="middle" /> &nbsp;License
+## <img src="https://api.iconify.design/lucide/file-text.svg?color=%23999999&height=22" valign="middle" /> &nbsp;License
 
 Licensed under the GNU General Public License v3.0 (GPL-3.0). See [LICENSE](LICENSE) for details.
