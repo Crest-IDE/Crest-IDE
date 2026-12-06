@@ -427,4 +427,62 @@ class ExtensionCoreTest {
         assertEquals(1, found.length())
         assertEquals("src/App.kt", found.getString(0))
     }
+
+    @Test
+    fun `theme applier registers vscode theme into ThemeRegistry and disposes cleanly`() {
+        val extDir = tempFolder.newFolder("tokyo-theme")
+        File(extDir, "themes").mkdirs()
+        File(extDir, "themes/tokyo.json").writeText(
+            """
+            {
+              "name": "Tokyo Night",
+              "type": "dark",
+              "colors": {
+                "editor.background": "#1A1B26",
+                "editor.foreground": "#C0CAF5",
+                "sideBar.background": "#16161E",
+                "button.background": "#7AA2F7"
+              },
+              "tokenColors": [
+                { "scope": "keyword", "settings": { "foreground": "#BB9AF7" } },
+                { "scope": ["string", "string.quoted"], "settings": { "foreground": "#9ECE6A" } }
+              ]
+            }
+            """.trimIndent()
+        )
+        File(extDir, "extension.json").writeText(
+            """
+            {
+              "schemaVersion": 1,
+              "id": "crest.tokyo-night",
+              "name": "Tokyo Night",
+              "version": "1.0.0",
+              "contributes": {
+                "themes": [
+                  {
+                    "id": "tokyo-night",
+                    "label": "Tokyo Night",
+                    "uiTheme": "dark",
+                    "path": "themes/tokyo.json"
+                  }
+                ]
+              }
+            }
+            """.trimIndent()
+        )
+
+        val themeRegistry = com.crestide.core.extensions.contributions.ThemeRegistry()
+        val applier = com.crestide.core.extensions.contributions.ThemeContributionApplier(themeRegistry)
+        val registry = ExtensionRegistry(ExtensionScanner(tempFolder.root), listOf(applier))
+        registry.refresh()
+
+        val resolved = themeRegistry.resolve("tokyo-night")
+        assertEquals("Tokyo Night", resolved.label)
+        assertEquals("#1A1B26", resolved.mythicCssVars["--mythic-editor-bg"])
+        assertEquals("#BB9AF7", resolved.mythicCssVars["--mythic-token-keyword"])
+        assertEquals("#9ECE6A", resolved.mythicCssVars["--mythic-token-string"])
+
+        registry.updateState("crest.tokyo-night", ExtensionState.DISABLED)
+        assertEquals("vs-dark", themeRegistry.resolve("tokyo-night").id)
+    }
 }

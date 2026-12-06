@@ -5,6 +5,8 @@ import android.os.Handler
 import android.os.Looper
 import com.crestide.core.commands.CommandRegistry
 import com.crestide.core.extensions.contributions.CommandContributionApplier
+import com.crestide.core.extensions.contributions.ThemeContributionApplier
+import com.crestide.core.extensions.contributions.ThemeRegistry
 import com.crestide.core.extensions.host.CapabilityGranter
 import com.crestide.core.extensions.host.EditorRpcHandler
 import com.crestide.core.extensions.host.ExtensionHost
@@ -49,9 +51,11 @@ class ExtensionSystemManager(
         }
     )
 
+    val themeRegistry = ThemeRegistry()
+
     val registry = ExtensionRegistry(
         scanner = ExtensionScanner(extensionsDir),
-        appliers = listOf(commandApplier)
+        appliers = listOf(commandApplier, ThemeContributionApplier(themeRegistry))
     )
 
     val host = ExtensionHost(

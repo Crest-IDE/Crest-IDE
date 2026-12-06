@@ -454,6 +454,26 @@ import { initExtensionHostBridge } from './extensions/ExtensionHostBridge';
     },
     setTheme: function(themeName) {
       return true;
+    },
+    setThemeCssVars: function(cssVars) {
+      const target = container?.querySelector('.mythic-editor') || container;
+      if (!target) return false;
+      if (Array.isArray(window.__crestAppliedThemeVars)) {
+        for (const key of window.__crestAppliedThemeVars) {
+          target.style.removeProperty(key);
+        }
+      }
+      const applied = [];
+      if (cssVars && typeof cssVars === 'object') {
+        for (const [k, v] of Object.entries(cssVars)) {
+          if (typeof k === 'string' && k.startsWith('--mythic-') && typeof v === 'string') {
+            target.style.setProperty(k, v);
+            applied.push(k);
+          }
+        }
+      }
+      window.__crestAppliedThemeVars = applied;
+      return true;
     }
   };
 

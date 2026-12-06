@@ -100,13 +100,32 @@ class MainActivity : ComponentActivity() {
         initialViewModel.initAutoSave(settingsManager)
 
         setContent {
-            CrestTheme {
+            val context = LocalContext.current
+            val viewModel: MainViewModel = viewModel()
+            val commandRegistry = remember { CommandRegistry() }
+            val extensionSystem = remember {
+                ExtensionSystemManager(
+                    context = context.applicationContext,
+                    commandRegistry = commandRegistry,
+                    onShowMessage = { msg -> viewModel.showToastMessage(msg) }
+                ).also { it.initialize(seedDemoIfEmpty = true) }
+            }
+            val settingsMap by settingsManager.settingsState.collectAsState()
+            val availableThemes by extensionSystem.themeRegistry.themes.collectAsState()
+            val activeThemeId = (settingsMap[SettingsManager.KEY_EDITOR_THEME] as? String) ?: "vs-dark"
+            val activeTheme = remember(activeThemeId, availableThemes) {
+                extensionSystem.themeRegistry.resolve(activeThemeId)
+            }
+
+            LaunchedEffect(activeTheme) {
+                MythicBridge.applyThemeCssVars(webView, activeTheme.mythicCssVarsJson())
+            }
+
+            CrestTheme(colors = activeTheme.colors) {
                 val colors = LocalCrestColors.current
-                val context = LocalContext.current
                 val focusManager = LocalFocusManager.current
                 val keyboardController = LocalSoftwareKeyboardController.current
                 val localView = LocalView.current
-                val viewModel: MainViewModel = viewModel()
                 val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
                 val scope = rememberCoroutineScope()
 
@@ -140,14 +159,6 @@ class MainActivity : ComponentActivity() {
                 var isTerminalMaximized by remember { mutableStateOf(false) }
                 var commandPaletteInitialQuery by remember { mutableStateOf(">") }
                 var currentLineCount by remember { mutableStateOf(1) }
-                val commandRegistry = remember { CommandRegistry() }
-                val extensionSystem = remember {
-                    ExtensionSystemManager(
-                        context = context.applicationContext,
-                        commandRegistry = commandRegistry,
-                        onShowMessage = { msg -> viewModel.showToastMessage(msg) }
-                    ).also { it.initialize(seedDemoIfEmpty = true) }
-                }
 
                 DisposableEffect(extensionSystem) {
                     viewModel.onFileSavedListener = { path ->
@@ -223,6 +234,16 @@ class MainActivity : ComponentActivity() {
                         )
                     )
                     extensionSystem.reapplyCommandContributions()
+                    extensionSystem.themeRegistry.themes.value.forEach { theme ->
+                        commandRegistry.register(
+                            CommandItem(
+                                id = "theme.select.${theme.id}",
+                                title = "Color Theme: ${theme.label}",
+                                category = "Preferences",
+                                action = { settingsManager.set(SettingsManager.KEY_EDITOR_THEME, theme.id) }
+                            )
+                        )
+                    }
                 }
 
                 var isCtrlActive by remember { mutableStateOf(false) }
@@ -252,6 +273,7 @@ class MainActivity : ComponentActivity() {
                         onReadyCallback = {
                             extensionSystem.transport.markReady()
                             MythicBridge.applySettings(webView, settingsManager.getSettingsJsonObject())
+                            MythicBridge.applyThemeCssVars(webView, activeTheme.mythicCssVarsJson())
                             val activePath = viewModel.activeTabId.value
                             if (activePath.isNotEmpty()) {
                                 viewModel.openFile(File(activePath), webView)

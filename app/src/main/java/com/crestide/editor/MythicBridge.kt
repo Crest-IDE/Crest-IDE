@@ -315,6 +315,15 @@ class MythicBridge(
                 }
             }
         }
+
+        fun applyThemeCssVars(webView: WebView?, cssVarsJson: JSONObject) {
+            val target = webView ?: activeWebView?.get() ?: return
+            target.post {
+                val jsCode = "if (window.CrestEditorAPI && window.CrestEditorAPI.setThemeCssVars) { " +
+                        "window.CrestEditorAPI.setThemeCssVars(" + cssVarsJson.toString() + "); }"
+                target.evaluateJavascript(jsCode, null)
+            }
+        }
     }
 }
 
