@@ -1,38 +1,12 @@
 package com.crestide.ui.components
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Text
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.key.*
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
-import androidx.compose.ui.window.DialogWindowProvider
 import com.crestide.core.commands.*
 import com.crestide.core.filesystem.GlobMatcher
 import com.crestide.core.settings.SettingsManager
-import com.crestide.ui.theme.LocalCrestColors
 import com.crestide.workspace.IndexedFile
 import com.crestide.workspace.ProjectFileIndex
 import kotlinx.coroutines.Dispatchers
@@ -70,7 +44,6 @@ fun CommandPalette(
     var textFieldValue by remember {
         mutableStateOf(TextFieldValue(text = initialQuery, selection = TextRange(initialQuery.length)))
     }
-    val focusRequester = remember { FocusRequester() }
 
     val rawQuery = textFieldValue.text
     val (mode, queryParam) = remember(rawQuery) { QuickAccessMode.resolve(rawQuery) }
@@ -176,157 +149,20 @@ fun CommandPalette(
     }
 
     val entries = if (mode == QuickAccessMode.FILES) asyncFileEntries else nonFileEntries
-    val selectableItems = remember(entries) { entries.filterIsInstance<QuickPickEntry.Item>() }
-
-    var selectedIndex by remember(entries) { mutableStateOf(0) }
-    val listState = rememberLazyListState()
-    val keyboardController = LocalSoftwareKeyboardController.current
-
-    LaunchedEffect(listState.isScrollInProgress) {
-        if (listState.isScrollInProgress) keyboardController?.hide()
-    }
-    LaunchedEffect(Unit) { focusRequester.requestFocus() }
-    LaunchedEffect(selectedIndex) {
-        if (selectedIndex > 0 && selectedIndex in selectableItems.indices) {
-            val visualIndex = entries.indexOf(selectableItems[selectedIndex])
-            if (visualIndex >= 0) listState.animateScrollToItem(visualIndex)
-        }
+    val emptyMessage = when (mode) {
+        QuickAccessMode.COMMANDS -> "No matching commands found"
+        QuickAccessMode.FILES -> "No matching files found"
+        QuickAccessMode.GOTO_LINE -> "Invalid line number"
+        QuickAccessMode.VIEW -> "No matching views found"
+        QuickAccessMode.HELP -> "No help entries available"
     }
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            dismissOnBackPress = true,
-            dismissOnClickOutside = true
-        )
-    ) {
-        val dialogWindow = (LocalView.current.parent as? DialogWindowProvider)?.window
-        SideEffect { dialogWindow?.setDimAmount(0f) }
-
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Transparent)
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null
-                ) { onDismiss() },
-            contentAlignment = Alignment.TopCenter
-        ) {
-            Column(
-                modifier = Modifier
-                    .padding(top = 8.dp)
-                    .fillMaxWidth(0.92f)
-                    .widthIn(max = 560.dp)
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null
-                    ) { /* Consume click inside modal */ }
-                    .shadow(
-                        elevation = 14.dp,
-                        shape = RoundedCornerShape(6.dp),
-                        spotColor = Color(0x80000000),
-                        ambientColor = Color(0x80000000)
-                    )
-                    .background(LocalCrestColors.current.surface, RoundedCornerShape(6.dp))
-                    .border(1.dp, LocalCrestColors.current.inputBorder, RoundedCornerShape(6.dp))
-            ) {
-                SearchBar(
-                    value = textFieldValue,
-                    onValueChange = {
-                        textFieldValue = it
-                        selectedIndex = 0
-                    },
-                    placeholder = mode.placeholder,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp),
-                    inputModifier = Modifier
-                        .focusRequester(focusRequester)
-                        .onPreviewKeyEvent { event ->
-                            if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                            when (event.key) {
-                                Key.DirectionDown -> {
-                                    if (selectableItems.isNotEmpty()) {
-                                        selectedIndex = (selectedIndex + 1).coerceAtMost(selectableItems.size - 1)
-                                    }
-                                    true
-                                }
-                                Key.DirectionUp -> {
-                                    if (selectableItems.isNotEmpty()) {
-                                        selectedIndex = (selectedIndex - 1).coerceAtLeast(0)
-                                    }
-                                    true
-                                }
-                                Key.Enter -> {
-                                    selectableItems.getOrNull(selectedIndex)?.onExecute?.invoke()
-                                    true
-                                }
-                                Key.Escape -> {
-                                    onDismiss()
-                                    true
-                                }
-                                else -> false
-                            }
-                        },
-                    leadingIcon = null,
-                    showClearButton = false,
-                    dismissKeyboardOnSearch = false,
-                    onSearch = { selectableItems.getOrNull(selectedIndex)?.onExecute?.invoke() }
-                )
-
-                HorizontalDivider(color = LocalCrestColors.current.inputBorder, thickness = 1.dp)
-
-                if (entries.isEmpty()) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 24.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = when (mode) {
-                                QuickAccessMode.COMMANDS -> "No matching commands found"
-                                QuickAccessMode.FILES -> "No matching files found"
-                                QuickAccessMode.GOTO_LINE -> "Invalid line number"
-                                QuickAccessMode.VIEW -> "No matching views found"
-                                QuickAccessMode.HELP -> "No help entries available"
-                            },
-                            color = LocalCrestColors.current.textSecondary,
-                            fontSize = 12.5.sp
-                        )
-                    }
-                } else {
-                    LazyColumn(
-                        state = listState,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 280.dp)
-                            .padding(vertical = 4.dp, horizontal = 4.dp)
-                    ) {
-                        itemsIndexed(
-                            items = entries,
-                            key = { index, entry ->
-                                when (entry) {
-                                    is QuickPickEntry.Header -> "header_${entry.title}_$index"
-                                    is QuickPickEntry.Item -> "item_${entry.id}_$index"
-                                }
-                            }
-                        ) { _, entry ->
-                            when (entry) {
-                                is QuickPickEntry.Header -> QuickPickHeaderRow(entry.title)
-                                is QuickPickEntry.Item -> {
-                                    val isSelected = selectableItems.getOrNull(selectedIndex) == entry
-                                    QuickPickItemRow(
-                                        entry = entry,
-                                        isSelected = isSelected,
-                                        onClick = { entry.onExecute() }
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
+    QuickPickShell(
+        value = textFieldValue,
+        onValueChange = { textFieldValue = it },
+        placeholder = mode.placeholder,
+        entries = entries,
+        emptyMessage = emptyMessage,
+        onDismiss = onDismiss
+    )
 }
