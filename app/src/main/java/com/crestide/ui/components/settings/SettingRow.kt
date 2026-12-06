@@ -24,6 +24,7 @@ import com.crestide.icons.CrestIcons
 import com.crestide.ui.components.ContextMenu
 import com.crestide.ui.components.ContextMenuItem
 import com.crestide.ui.components.ContextMenuSeparator
+import com.crestide.ui.components.menuTriggerHighlight
 import com.crestide.ui.theme.LocalCrestColors
 
 /**
@@ -92,12 +93,18 @@ internal fun SettingRow(
                     Box {
                         IconButton(
                             onClick = { showActionMenu = true },
-                            modifier = Modifier.size(24.dp)
+                            modifier = Modifier
+                                .size(24.dp)
+                                .menuTriggerHighlight(showActionMenu)
                         ) {
                             Icon(
                                 imageVector = if (isModified) CrestIcons.RotateCcw else CrestIcons.Ellipsis,
                                 contentDescription = if (isModified) "Reset Setting" else "More",
-                                tint = if (isModified) colors.accentPrimary else colors.textSecondary,
+                                tint = when {
+                                    isModified -> colors.accentPrimary
+                                    showActionMenu -> colors.textActive
+                                    else -> colors.textSecondary
+                                },
                                 modifier = Modifier.size(15.dp)
                             )
                         }

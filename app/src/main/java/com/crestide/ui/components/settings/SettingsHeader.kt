@@ -17,6 +17,7 @@ import com.crestide.ui.components.ContextMenu
 import com.crestide.ui.components.ContextMenuItem
 import com.crestide.ui.components.ContextMenuSeparator
 import com.crestide.ui.components.SearchBar
+import com.crestide.ui.components.menuTriggerHighlight
 import com.crestide.ui.theme.LocalCrestColors
 
 /**
@@ -82,12 +83,14 @@ internal fun SettingsTopBar(
             Box {
                 IconButton(
                     onClick = { showTopMenu = true },
-                    modifier = Modifier.size(32.dp)
+                    modifier = Modifier
+                        .size(32.dp)
+                        .menuTriggerHighlight(showTopMenu)
                 ) {
                     Icon(
                         imageVector = CrestIcons.KebabVertical,
                         contentDescription = "More Actions",
-                        tint = colors.textPrimary,
+                        tint = if (showTopMenu) colors.textActive else colors.textPrimary,
                         modifier = Modifier.size(18.dp)
                     )
                 }
@@ -156,15 +159,17 @@ internal fun SettingsSearchBar(
                 Box {
                     IconButton(
                         onClick = { showSearchFilterMenu = true },
-                        modifier = Modifier.size(24.dp)
+                        modifier = Modifier
+                            .size(24.dp)
+                            .menuTriggerHighlight(showSearchFilterMenu)
                     ) {
                         Icon(
                             imageVector = CrestIcons.Filter,
                             contentDescription = "Filter Settings",
-                            tint = if (searchQuery.contains("@modified")) {
-                                colors.focusBorder
-                            } else {
-                                colors.textSecondary
+                            tint = when {
+                                searchQuery.contains("@modified") -> colors.focusBorder
+                                showSearchFilterMenu -> colors.textActive
+                                else -> colors.textSecondary
                             },
                             modifier = Modifier.size(15.dp)
                         )

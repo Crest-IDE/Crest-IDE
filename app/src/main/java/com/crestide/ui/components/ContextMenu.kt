@@ -23,6 +23,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
@@ -35,6 +36,22 @@ import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import com.crestide.icons.CrestIcons
 import com.crestide.ui.theme.LocalCrestColors
+
+/**
+ * Highlights a menu-trigger button (Zed / VS Code style) while its associated menu is open.
+ */
+@Composable
+fun Modifier.menuTriggerHighlight(
+    isOpen: Boolean,
+    cornerRadius: Dp = 4.dp
+): Modifier {
+    if (!isOpen) return this
+    val colors = LocalCrestColors.current
+    val shape = RoundedCornerShape(cornerRadius)
+    return this
+        .clip(shape)
+        .background(colors.textPrimary.copy(alpha = 0.14f), shape)
+}
 
 /**
  * Zed-style minimalist Context Menu for Crest-IDE.

@@ -56,6 +56,7 @@ import com.crestide.core.extensions.model.InstalledExtension
 import com.crestide.icons.CrestIcons
 import com.crestide.ui.components.ContextMenu
 import com.crestide.ui.components.ContextMenuItem
+import com.crestide.ui.components.menuTriggerHighlight
 import com.crestide.ui.components.ContextMenuSeparator
 import com.crestide.ui.components.ModalDialog
 import com.crestide.ui.components.SearchBar
@@ -340,17 +341,20 @@ private fun ExtensionsOverflowMenu(
     onDisableAll: () -> Unit,
     onInstallFromLocal: () -> Unit
 ) {
+    val colors = LocalCrestColors.current
     var expanded by remember { mutableStateOf(false) }
 
     Box {
         IconButton(
             onClick = { expanded = true },
-            modifier = Modifier.size(32.dp)
+            modifier = Modifier
+                .size(32.dp)
+                .menuTriggerHighlight(expanded)
         ) {
             Icon(
                 imageVector = CrestIcons.KebabVertical,
                 contentDescription = "More Extension Actions",
-                tint = LocalCrestColors.current.textPrimary,
+                tint = if (expanded) colors.textActive else colors.textPrimary,
                 modifier = Modifier.size(18.dp)
             )
         }
@@ -412,16 +416,18 @@ private fun ExtensionFilterMenuButton(
     Box {
         IconButton(
             onClick = { expanded = true },
-            modifier = Modifier.size(24.dp)
+            modifier = Modifier
+                .size(24.dp)
+                .menuTriggerHighlight(expanded)
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Icon(
                     imageVector = CrestIcons.Filter,
                     contentDescription = "Filter Extensions (${selected.label})",
-                    tint = if (isFilterActive) {
-                        colors.focusBorder
-                    } else {
-                        colors.textSecondary
+                    tint = when {
+                        isFilterActive -> colors.focusBorder
+                        expanded -> colors.textActive
+                        else -> colors.textSecondary
                     },
                     modifier = Modifier.size(15.dp)
                 )
