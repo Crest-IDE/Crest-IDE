@@ -17,7 +17,7 @@ import com.crestide.ui.components.ContextMenu
 import com.crestide.ui.components.ContextMenuItem
 import com.crestide.ui.components.ContextMenuSeparator
 import com.crestide.ui.components.SearchBar
-import com.crestide.ui.components.SearchBarDefaults
+import com.crestide.ui.theme.LocalCrestColors
 
 /**
  * Top bar for the Settings screen with JSON mode shortcut and overflow actions.
@@ -29,12 +29,13 @@ internal fun SettingsTopBar(
     onShowModifiedOnly: () -> Unit,
     onRequestResetAll: () -> Unit
 ) {
+    val colors = LocalCrestColors.current
     var showTopMenu by remember { mutableStateOf(false) }
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .background(SettingsTokens.HeaderBg)
+            .background(colors.surface)
             .statusBarsPadding()
     ) {
         Row(
@@ -50,7 +51,7 @@ internal fun SettingsTopBar(
                 Icon(
                     imageVector = CrestIcons.ArrowLeft,
                     contentDescription = "Back to Editor",
-                    tint = SettingsTokens.Foreground,
+                    tint = colors.textPrimary,
                     modifier = Modifier.size(18.dp)
                 )
             }
@@ -59,7 +60,7 @@ internal fun SettingsTopBar(
 
             Text(
                 text = "Settings",
-                color = SettingsTokens.HeaderForeground,
+                color = colors.headerForeground,
                 fontSize = 15.sp,
                 fontWeight = FontWeight.SemiBold
             )
@@ -73,7 +74,7 @@ internal fun SettingsTopBar(
                 Icon(
                     imageVector = CrestIcons.Code,
                     contentDescription = "Open Settings (JSON)",
-                    tint = SettingsTokens.Foreground,
+                    tint = colors.textPrimary,
                     modifier = Modifier.size(18.dp)
                 )
             }
@@ -86,7 +87,7 @@ internal fun SettingsTopBar(
                     Icon(
                         imageVector = CrestIcons.KebabVertical,
                         contentDescription = "More Actions",
-                        tint = SettingsTokens.Foreground,
+                        tint = colors.textPrimary,
                         modifier = Modifier.size(18.dp)
                     )
                 }
@@ -126,7 +127,7 @@ internal fun SettingsTopBar(
         }
     }
 
-    HorizontalDivider(color = SettingsTokens.RowDivider, thickness = 1.dp)
+    HorizontalDivider(color = colors.rowDivider, thickness = 1.dp)
 }
 
 /**
@@ -138,6 +139,7 @@ internal fun SettingsSearchBar(
     onQueryChange: (String) -> Unit,
     onDismissKeyboard: () -> Unit
 ) {
+    val colors = LocalCrestColors.current
     var showSearchFilterMenu by remember { mutableStateOf(false) }
 
     Box(
@@ -160,9 +162,9 @@ internal fun SettingsSearchBar(
                             imageVector = CrestIcons.Filter,
                             contentDescription = "Filter Settings",
                             tint = if (searchQuery.contains("@modified")) {
-                                SearchBarDefaults.FocusBorder
+                                colors.focusBorder
                             } else {
-                                SearchBarDefaults.IconInactive
+                                colors.textSecondary
                             },
                             modifier = Modifier.size(15.dp)
                         )
@@ -197,5 +199,5 @@ internal fun SettingsSearchBar(
         )
     }
 
-    HorizontalDivider(color = SettingsTokens.RowDivider, thickness = 1.dp)
+    HorizontalDivider(color = colors.rowDivider, thickness = 1.dp)
 }

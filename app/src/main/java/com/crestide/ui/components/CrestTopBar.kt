@@ -9,13 +9,12 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.crestide.icons.CrestIcons
-import com.crestide.ui.theme.*
+import com.crestide.ui.theme.LocalCrestColors
 
 @Composable
 fun CrestTopBar(
@@ -29,11 +28,13 @@ fun CrestTopBar(
     onExtensionsClick: () -> Unit = {},
     onSettingsClick: () -> Unit = {}
 ) {
+    val colors = LocalCrestColors.current
+
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxWidth()
             .height(44.dp)
-            .background(CrestSurfaceHeader)
+            .background(colors.surfaceHeader)
             .padding(horizontal = 8.dp)
     ) {
         val totalWidth = maxWidth
@@ -53,7 +54,7 @@ fun CrestTopBar(
                 Icon(
                     imageVector = CrestIcons.Menu,
                     contentDescription = "Open File Explorer",
-                    tint = CrestTextPrimary,
+                    tint = colors.textPrimary,
                     modifier = Modifier.size(18.dp)
                 )
             }
@@ -68,7 +69,7 @@ fun CrestTopBar(
                 Icon(
                     imageVector = CrestIcons.ArrowLeft,
                     contentDescription = "Navigate Back",
-                    tint = CrestTextPrimary,
+                    tint = colors.textPrimary,
                     modifier = Modifier.size(17.dp)
                 )
             }
@@ -83,7 +84,7 @@ fun CrestTopBar(
                 Icon(
                     imageVector = CrestIcons.ArrowRight,
                     contentDescription = "Navigate Forward",
-                    tint = CrestTextPrimary.copy(alpha = 0.75f),
+                    tint = colors.textPrimary.copy(alpha = 0.75f),
                     modifier = Modifier.size(17.dp)
                 )
             }
@@ -103,12 +104,12 @@ fun CrestTopBar(
                 .width(searchWidth)
                 .height(32.dp)
                 .background(
-                    color = Color(0xFF2E2E2E),
+                    color = colors.topBarInputBg,
                     shape = RoundedCornerShape(8.dp)
                 )
                 .border(
                     width = 1.5.dp,
-                    color = Color(0xFF555555),
+                    color = colors.topBarInputBorder,
                     shape = RoundedCornerShape(8.dp)
                 )
                 .clickable { onSearchClick() }
@@ -118,7 +119,7 @@ fun CrestTopBar(
             Icon(
                 imageVector = CrestIcons.Search,
                 contentDescription = "Search",
-                tint = Color(0xFF9D9D9D),
+                tint = colors.textMuted,
                 modifier = Modifier.size(15.dp)
             )
 
@@ -126,7 +127,7 @@ fun CrestTopBar(
 
             Text(
                 text = projectName,
-                color = Color(0xFFCCCCCC),
+                color = colors.textPrimary,
                 fontSize = 12.5.sp,
                 fontWeight = FontWeight.Normal,
                 maxLines = 1,
@@ -139,7 +140,7 @@ fun CrestTopBar(
             Icon(
                 imageVector = CrestIcons.ChevronDown,
                 contentDescription = null,
-                tint = Color(0xFF9D9D9D),
+                tint = colors.textMuted,
                 modifier = Modifier.size(15.dp)
             )
         }
@@ -160,7 +161,7 @@ fun CrestTopBar(
                 Icon(
                     imageVector = CrestIcons.KebabVertical,
                     contentDescription = "More Actions",
-                    tint = CrestTextPrimary,
+                    tint = colors.textPrimary,
                     modifier = Modifier.size(18.dp)
                 )
             }

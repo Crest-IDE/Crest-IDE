@@ -20,22 +20,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-
-// =============================================================================
-// MODAL TOKENS (Compact, High-Contrast Slate)
-// =============================================================================
-private val DialogBackground = Color(0xFF252526)      // editorWidget.background
-private val DialogBorder = Color(0xFF383838)          // editorWidget.border
-private val DialogTitle = Color(0xFFFFFFFF)           // foreground active
-private val DialogMessage = Color(0xFFCCCCCC)         // foreground muted
-private val ButtonPrimaryBg = Color(0xFF007ACC)       // button.background
-private val ButtonPrimaryPressed = Color(0xFF0062A3)
-private val ButtonDestructiveBg = Color(0xFFF14C4C)   // error / delete
-private val ButtonDestructivePressed = Color(0xFFD03A3A)
-private val ButtonSecondaryBg = Color(0xFF333333)     // button.secondaryBackground
-private val ButtonSecondaryBorder = Color(0xFF444444)
-private val ButtonSecondaryPressed = Color(0xFF3D3D3D)
-private val ButtonSecondaryText = Color(0xFFCCCCCC)
+import com.crestide.ui.theme.LocalCrestColors
 
 /**
  * Unified Styled Modal Dialog for Crest-IDE.
@@ -60,6 +45,8 @@ fun ModalDialog(
     properties: DialogProperties = DialogProperties(usePlatformDefaultWidth = false),
     content: (@Composable ColumnScope.() -> Unit)? = null
 ) {
+    val colors = LocalCrestColors.current
+
     Dialog(
         onDismissRequest = onDismissRequest,
         properties = properties
@@ -69,8 +56,8 @@ fun ModalDialog(
                 .fillMaxWidth(0.92f)
                 .widthIn(max = 440.dp)
                 .clip(RoundedCornerShape(6.dp))
-                .background(DialogBackground)
-                .border(1.dp, DialogBorder, RoundedCornerShape(6.dp))
+                .background(colors.surface)
+                .border(1.dp, colors.widgetBorder, RoundedCornerShape(6.dp))
                 .then(modifier)
                 .padding(20.dp)
         ) {
@@ -83,7 +70,7 @@ fun ModalDialog(
                     text = title,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = DialogTitle
+                    color = colors.textActive
                 )
 
                 // Message or Custom Content
@@ -92,7 +79,7 @@ fun ModalDialog(
                         text = message,
                         fontSize = 13.sp,
                         lineHeight = 19.sp,
-                        color = DialogMessage
+                        color = colors.textPrimary
                     )
                 }
 
@@ -149,20 +136,21 @@ fun DialogActionButton(
     isPrimary: Boolean = true,
     isDestructive: Boolean = false
 ) {
+    val colors = LocalCrestColors.current
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
 
     val backgroundColor = when {
-        isDestructive && isPressed -> ButtonDestructivePressed
-        isDestructive -> ButtonDestructiveBg
-        isPrimary && isPressed -> ButtonPrimaryPressed
-        isPrimary -> ButtonPrimaryBg
-        isPressed -> ButtonSecondaryPressed
-        else -> ButtonSecondaryBg
+        isDestructive && isPressed -> colors.accentRedPressed
+        isDestructive -> colors.accentRed
+        isPrimary && isPressed -> colors.accentPrimaryPressed
+        isPrimary -> colors.accentPrimary
+        isPressed -> colors.buttonSecondaryPressed
+        else -> colors.buttonSecondaryBg
     }
 
-    val textColor = if (isPrimary || isDestructive) Color.White else ButtonSecondaryText
-    val borderColor = if (isPrimary || isDestructive) Color.Transparent else ButtonSecondaryBorder
+    val textColor = if (isPrimary || isDestructive) Color.White else colors.textPrimary
+    val borderColor = if (isPrimary || isDestructive) Color.Transparent else colors.buttonSecondaryBorder
 
     Box(
         modifier = modifier

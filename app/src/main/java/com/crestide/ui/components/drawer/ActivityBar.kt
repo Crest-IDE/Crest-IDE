@@ -15,6 +15,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import com.crestide.icons.CrestIcons
 import com.crestide.ui.components.SideBarView
+import com.crestide.ui.theme.LocalCrestColors
 
 /**
  * Individual Activity Bar Icon with Left Indicator Line.
@@ -27,6 +28,8 @@ fun ActivityBarItem(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val colors = LocalCrestColors.current
+
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -43,7 +46,7 @@ fun ActivityBarItem(
                 modifier = Modifier
                     .width(2.dp)
                     .height(24.dp)
-                    .background(DrawerTheme.ActivityBarIndicator)
+                    .background(colors.textActive)
                     .align(Alignment.CenterStart)
             )
         }
@@ -51,7 +54,7 @@ fun ActivityBarItem(
         Icon(
             imageVector = icon,
             contentDescription = contentDescription,
-            tint = if (isSelected) DrawerTheme.ActivityBarFg else DrawerTheme.ActivityBarInactive,
+            tint = if (isSelected) colors.textActive else colors.textSecondary,
             modifier = Modifier.size(22.dp)
         )
     }
@@ -69,14 +72,16 @@ fun ActivityBar(
     onSettingsClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val colors = LocalCrestColors.current
+
     Column(
         modifier = modifier
             .width(48.dp)
             .fillMaxHeight()
-            .background(DrawerTheme.ActivityBarBg)
+            .background(colors.activityBarBg)
             .border(
                 width = 1.dp,
-                color = DrawerTheme.SideBarBorder,
+                color = colors.sideBarBorder,
                 shape = RectangleShape
             ),
         horizontalAlignment = Alignment.CenterHorizontally

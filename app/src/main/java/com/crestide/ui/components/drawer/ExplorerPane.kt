@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.sp
 import com.crestide.icons.CrestIcons
 import com.crestide.ui.components.FileClipboardItem
 import com.crestide.ui.components.FileTreeItem
+import com.crestide.ui.theme.LocalCrestColors
 import java.io.File
 
 /**
@@ -121,10 +122,12 @@ fun ExplorerPane(
         }
     }
 
+    val colors = LocalCrestColors.current
+
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(DrawerTheme.SideBarBg)
+            .background(colors.surface)
     ) {
         Row(
             modifier = Modifier
@@ -135,7 +138,7 @@ fun ExplorerPane(
         ) {
             Text(
                 text = "EXPLORER",
-                color = DrawerTheme.SideBarTitle,
+                color = colors.sideBarTitle,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Bold,
                 letterSpacing = 0.5.sp
@@ -314,11 +317,13 @@ private fun ExplorerProjectHeader(
     onRefresh: () -> Unit,
     onCollapseAll: () -> Unit
 ) {
+    val colors = LocalCrestColors.current
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .height(32.dp)
-            .background(DrawerTheme.SectionHeaderBg)
+            .background(colors.sectionHeaderBg)
             .padding(start = 6.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -331,13 +336,13 @@ private fun ExplorerProjectHeader(
             Icon(
                 imageVector = if (isCollapsed) CrestIcons.ChevronRight else CrestIcons.ChevronDown,
                 contentDescription = null,
-                tint = DrawerTheme.SectionHeaderFg,
+                tint = colors.textPrimary,
                 modifier = Modifier.size(17.dp)
             )
             Spacer(modifier = Modifier.width(4.dp))
             Text(
                 text = projectName.uppercase(),
-                color = DrawerTheme.SectionHeaderFg,
+                color = colors.textPrimary,
                 fontSize = 11.5.sp,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
@@ -347,16 +352,16 @@ private fun ExplorerProjectHeader(
 
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onNewFile, modifier = Modifier.size(28.dp)) {
-                Icon(CrestIcons.NewFile, "New File", tint = DrawerTheme.TextPrimary, modifier = Modifier.size(19.dp))
+                Icon(CrestIcons.NewFile, "New File", tint = colors.textPrimary, modifier = Modifier.size(19.dp))
             }
             IconButton(onClick = onNewFolder, modifier = Modifier.size(28.dp)) {
-                Icon(CrestIcons.NewFolder, "New Folder", tint = DrawerTheme.TextPrimary, modifier = Modifier.size(19.dp))
+                Icon(CrestIcons.NewFolder, "New Folder", tint = colors.textPrimary, modifier = Modifier.size(19.dp))
             }
             IconButton(onClick = onRefresh, modifier = Modifier.size(28.dp)) {
-                Icon(CrestIcons.Refresh, "Refresh Explorer", tint = DrawerTheme.TextPrimary, modifier = Modifier.size(18.dp))
+                Icon(CrestIcons.Refresh, "Refresh Explorer", tint = colors.textPrimary, modifier = Modifier.size(18.dp))
             }
             IconButton(onClick = onCollapseAll, modifier = Modifier.size(28.dp)) {
-                Icon(CrestIcons.CollapseAll, "Collapse Folders", tint = DrawerTheme.TextPrimary, modifier = Modifier.size(19.dp))
+                Icon(CrestIcons.CollapseAll, "Collapse Folders", tint = colors.textPrimary, modifier = Modifier.size(19.dp))
             }
         }
     }

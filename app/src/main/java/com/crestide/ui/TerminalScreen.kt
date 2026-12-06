@@ -42,6 +42,7 @@ import com.crestide.runtime.NativeTerminalClient
 import com.crestide.runtime.RootfsManager
 import com.crestide.runtime.TerminalService
 import com.crestide.runtime.TerminalSessionManager
+import com.crestide.ui.theme.LocalCrestColors
 
 /**
  * Exact VS Code Integrated Terminal Panel (Bottom Docked Overlay).
@@ -62,6 +63,7 @@ fun TerminalScreen(
     onTerminalFocus: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val colors = LocalCrestColors.current
     val context = LocalContext.current
     val currentOnTerminalFocus by androidx.compose.runtime.rememberUpdatedState(onTerminalFocus)
     val keyboardController = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
@@ -150,7 +152,7 @@ fun TerminalScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(10.dp)
-                .background(Color(0xFF1E1E1E))
+                .background(colors.background)
                 .pointerInput(totalHeightPx) {
                     detectVerticalDragGestures(
                         onDragEnd = {
@@ -191,7 +193,7 @@ fun TerminalScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(1.dp)
-                    .background(Color(0xFF2B2B2B))
+                    .background(colors.rowDivider)
                     .align(Alignment.TopCenter)
             )
             // Subtle centered grab pill
@@ -199,7 +201,7 @@ fun TerminalScreen(
                 modifier = Modifier
                     .width(36.dp)
                     .height(3.dp)
-                    .background(Color(0xFF5A5D5E), RoundedCornerShape(1.5.dp))
+                    .background(colors.textSecondary.copy(alpha = 0.65f), RoundedCornerShape(1.5.dp))
             )
         }
 
@@ -210,8 +212,8 @@ fun TerminalScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(30.dp)
-                .background(Color(0xFF1E1E1E))
-                .border(width = 1.dp, color = Color(0xFF2B2B2B))
+                .background(colors.background)
+                .border(width = 1.dp, color = colors.rowDivider)
                 .padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -226,7 +228,7 @@ fun TerminalScreen(
                 ) {
                     Text(
                         text = "TERMINAL",
-                        color = Color.White,
+                        color = colors.textActive,
                         fontSize = 11.5.sp,
                         fontWeight = FontWeight.Bold,
                         letterSpacing = 0.5.sp
@@ -246,7 +248,7 @@ fun TerminalScreen(
                     modifier = Modifier
                         .width(68.dp)
                         .height(2.dp)
-                        .background(Color(0xFF007ACC))
+                        .background(colors.accentPrimary)
                 )
             }
 
@@ -255,7 +257,7 @@ fun TerminalScreen(
             Text(
                 text = if (currentSession != null) "1: bash" else statusText,
                 fontSize = 11.sp,
-                color = Color(0xFF858585),
+                color = colors.textSecondary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f, fill = false)
@@ -295,7 +297,7 @@ fun TerminalScreen(
                 Icon(
                     imageVector = CrestIcons.Refresh,
                     contentDescription = "Restart Terminal",
-                    tint = Color(0xFFC5C5C5),
+                    tint = colors.textPrimary,
                     modifier = Modifier.size(15.dp)
                 )
             }
@@ -309,7 +311,7 @@ fun TerminalScreen(
                 Icon(
                     imageVector = CrestIcons.ClearAll,
                     contentDescription = "Clear",
-                    tint = Color(0xFFC5C5C5),
+                    tint = colors.textPrimary,
                     modifier = Modifier.size(15.dp)
                 )
             }
@@ -323,7 +325,7 @@ fun TerminalScreen(
                 Icon(
                     imageVector = CrestIcons.Keyboard,
                     contentDescription = "Show Keyboard",
-                    tint = Color(0xFFC5C5C5),
+                    tint = colors.textPrimary,
                     modifier = Modifier.size(15.dp)
                 )
             }
@@ -337,7 +339,7 @@ fun TerminalScreen(
                 Icon(
                     imageVector = if (isMaximized) CrestIcons.ChevronDown else CrestIcons.ChevronUp,
                     contentDescription = if (isMaximized) "Restore Panel" else "Maximize Panel",
-                    tint = Color(0xFFC5C5C5),
+                    tint = colors.textPrimary,
                     modifier = Modifier.size(16.dp)
                 )
             }
@@ -351,7 +353,7 @@ fun TerminalScreen(
                 Icon(
                     imageVector = CrestIcons.Close,
                     contentDescription = "Close Panel",
-                    tint = Color(0xFFC5C5C5),
+                    tint = colors.textPrimary,
                     modifier = Modifier.size(15.dp)
                 )
             }
@@ -439,8 +441,8 @@ fun TerminalScreen(
                         .fillMaxWidth()
                         .height(2.dp)
                         .align(Alignment.TopCenter),
-                    color = Color(0xFF007ACC),
-                    trackColor = Color(0xFF1E1E1E)
+                    color = colors.accentPrimary,
+                    trackColor = colors.background
                 )
             }
         }

@@ -28,6 +28,7 @@ import com.crestide.icons.CrestIcons
 import com.crestide.ui.components.ContextMenu
 import com.crestide.ui.components.ContextMenuItem
 import com.crestide.ui.components.PatternListSetting
+import com.crestide.ui.theme.LocalCrestColors
 
 /**
  * VS Code-styled square checkbox for boolean settings.
@@ -37,6 +38,8 @@ internal fun BooleanSettingControl(
     isChecked: Boolean,
     onCheckedChange: (Boolean) -> Unit
 ) {
+    val colors = LocalCrestColors.current
+
     Row(
         modifier = Modifier
             .clickable(
@@ -50,12 +53,12 @@ internal fun BooleanSettingControl(
             modifier = Modifier
                 .size(18.dp)
                 .background(
-                    if (isChecked) SettingsTokens.FocusBorder else SettingsTokens.InputBg,
+                    if (isChecked) colors.focusBorder else colors.inputBg,
                     RoundedCornerShape(2.dp)
                 )
                 .border(
                     width = 1.dp,
-                    color = if (isChecked) SettingsTokens.FocusBorder else SettingsTokens.InputBorder,
+                    color = if (isChecked) colors.focusBorder else colors.inputBorder,
                     shape = RoundedCornerShape(2.dp)
                 ),
             contentAlignment = Alignment.Center
@@ -74,7 +77,7 @@ internal fun BooleanSettingControl(
 
         Text(
             text = if (isChecked) "Enabled" else "Disabled",
-            color = if (isChecked) SettingsTokens.Foreground else SettingsTokens.Description,
+            color = if (isChecked) colors.textPrimary else colors.textMuted,
             fontSize = 13.sp
         )
     }
@@ -89,6 +92,7 @@ internal fun EnumSelectBox(
     options: List<String>,
     onOptionSelected: (String) -> Unit
 ) {
+    val colors = LocalCrestColors.current
     var isDropdownExpanded by remember { mutableStateOf(false) }
 
     Box {
@@ -96,10 +100,10 @@ internal fun EnumSelectBox(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(32.dp)
-                .background(SettingsTokens.InputBg, RoundedCornerShape(2.dp))
+                .background(colors.inputBg, RoundedCornerShape(2.dp))
                 .border(
                     width = 1.dp,
-                    color = if (isDropdownExpanded) SettingsTokens.FocusBorder else SettingsTokens.InputBorder,
+                    color = if (isDropdownExpanded) colors.focusBorder else colors.inputBorder,
                     shape = RoundedCornerShape(2.dp)
                 )
                 .clickable { isDropdownExpanded = !isDropdownExpanded }
@@ -109,7 +113,7 @@ internal fun EnumSelectBox(
         ) {
             Text(
                 text = currentValue,
-                color = SettingsTokens.Foreground,
+                color = colors.textPrimary,
                 fontSize = 13.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -118,7 +122,7 @@ internal fun EnumSelectBox(
             Icon(
                 imageVector = CrestIcons.ChevronDown,
                 contentDescription = "Dropdown",
-                tint = if (isDropdownExpanded) SettingsTokens.FocusBorder else SettingsTokens.Description,
+                tint = if (isDropdownExpanded) colors.focusBorder else colors.textMuted,
                 modifier = Modifier.size(18.dp)
             )
         }
@@ -150,6 +154,7 @@ internal fun NumberStepper(
     currentNum: Int,
     onValueChange: (Int) -> Unit
 ) {
+    val colors = LocalCrestColors.current
     val min = definition.min ?: 0
     val max = definition.max ?: 99999
     val step = if (definition.key.contains("Delay")) 500 else 1
@@ -162,10 +167,10 @@ internal fun NumberStepper(
             modifier = Modifier
                 .width(140.dp)
                 .height(32.dp)
-                .background(SettingsTokens.InputBg, RoundedCornerShape(2.dp))
+                .background(colors.inputBg, RoundedCornerShape(2.dp))
                 .border(
                     width = 1.dp,
-                    color = if (isEditing) SettingsTokens.FocusBorder else SettingsTokens.InputBorder,
+                    color = if (isEditing) colors.focusBorder else colors.inputBorder,
                     shape = RoundedCornerShape(2.dp)
                 )
                 .padding(start = 8.dp),
@@ -186,11 +191,11 @@ internal fun NumberStepper(
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 textStyle = TextStyle(
-                    color = SettingsTokens.HeaderForeground,
+                    color = colors.headerForeground,
                     fontSize = 13.sp,
                     fontFamily = FontFamily.Monospace
                 ),
-                cursorBrush = SolidColor(SettingsTokens.FocusBorder)
+                cursorBrush = SolidColor(colors.focusBorder)
             )
 
             IconButton(
@@ -203,7 +208,7 @@ internal fun NumberStepper(
                 Icon(
                     imageVector = CrestIcons.Dash,
                     contentDescription = "Decrease",
-                    tint = if (currentNum > min) SettingsTokens.Foreground else SettingsTokens.Description,
+                    tint = if (currentNum > min) colors.textPrimary else colors.textMuted,
                     modifier = Modifier.size(12.dp)
                 )
             }
@@ -218,7 +223,7 @@ internal fun NumberStepper(
                 Icon(
                     imageVector = CrestIcons.Plus,
                     contentDescription = "Increase",
-                    tint = if (currentNum < max) SettingsTokens.Foreground else SettingsTokens.Description,
+                    tint = if (currentNum < max) colors.textPrimary else colors.textMuted,
                     modifier = Modifier.size(12.dp)
                 )
             }
@@ -228,7 +233,7 @@ internal fun NumberStepper(
 
         Text(
             text = if (definition.key.contains("Delay")) "ms" else if (definition.key.contains("FontSize")) "px" else "",
-            color = SettingsTokens.Description,
+            color = colors.textMuted,
             fontSize = 12.sp
         )
     }
@@ -242,16 +247,17 @@ internal fun StringSettingField(
     value: String,
     onValueChange: (String) -> Unit
 ) {
+    val colors = LocalCrestColors.current
     var isTextFocused by remember { mutableStateOf(false) }
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .height(32.dp)
-            .background(SettingsTokens.InputBg, RoundedCornerShape(2.dp))
+            .background(colors.inputBg, RoundedCornerShape(2.dp))
             .border(
                 width = 1.dp,
-                color = if (isTextFocused) SettingsTokens.FocusBorder else SettingsTokens.InputBorder,
+                color = if (isTextFocused) colors.focusBorder else colors.inputBorder,
                 shape = RoundedCornerShape(2.dp)
             )
             .padding(horizontal = 8.dp),
@@ -265,10 +271,10 @@ internal fun StringSettingField(
                 .onFocusChanged { isTextFocused = it.isFocused },
             singleLine = true,
             textStyle = TextStyle(
-                color = SettingsTokens.HeaderForeground,
+                color = colors.headerForeground,
                 fontSize = 13.sp
             ),
-            cursorBrush = SolidColor(SettingsTokens.FocusBorder)
+            cursorBrush = SolidColor(colors.focusBorder)
         )
     }
 }

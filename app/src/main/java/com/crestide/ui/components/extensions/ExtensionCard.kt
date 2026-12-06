@@ -33,15 +33,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.crestide.core.extensions.model.ExtensionState
 import com.crestide.core.extensions.model.InstalledExtension
-import com.crestide.ui.theme.CrestAccentGreen
-import com.crestide.ui.theme.CrestAccentPrimary
-import com.crestide.ui.theme.CrestAccentRed
-import com.crestide.ui.theme.CrestAccentYellow
-import com.crestide.ui.theme.CrestBorder
-import com.crestide.ui.theme.CrestSurface
-import com.crestide.ui.theme.CrestTextActive
-import com.crestide.ui.theme.CrestTextPrimary
-import com.crestide.ui.theme.CrestTextSecondary
+import com.crestide.ui.theme.LocalCrestColors
 
 /**
  * Port of Zed's `ExtensionCard` (`crates/extensions_ui/src/components/extension_card.rs`).
@@ -54,6 +46,7 @@ fun ExtensionCard(
     onToggleEnabled: (InstalledExtension) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val colors = LocalCrestColors.current
     val manifest = extension.manifest
     val shape = RoundedCornerShape(6.dp)
     val features = buildList {
@@ -67,8 +60,8 @@ fun ExtensionCard(
             .fillMaxWidth()
             .defaultMinSize(minHeight = 110.dp)
             .clip(shape)
-            .background(CrestSurface.copy(alpha = 0.65f))
-            .border(1.dp, CrestBorder, shape)
+            .background(colors.surface.copy(alpha = 0.65f))
+            .border(1.dp, colors.border, shape)
             .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
@@ -85,7 +78,7 @@ fun ExtensionCard(
             ) {
                 Text(
                     text = manifest.name,
-                    color = CrestTextActive,
+                    color = colors.textActive,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
@@ -94,7 +87,7 @@ fun ExtensionCard(
                 )
                 Text(
                     text = "v${manifest.version}",
-                    color = CrestTextSecondary,
+                    color = colors.textSecondary,
                     fontSize = 12.sp,
                     maxLines = 1
                 )
@@ -113,11 +106,11 @@ fun ExtensionCard(
                 shape = RoundedCornerShape(4.dp),
                 border = BorderStroke(
                     1.dp,
-                    if (extension.isEnabled) CrestBorder else CrestAccentPrimary
+                    if (extension.isEnabled) colors.border else colors.accentPrimary
                 ),
                 colors = ButtonDefaults.outlinedButtonColors(
                     containerColor = Color.Transparent,
-                    contentColor = if (extension.isEnabled) CrestTextPrimary else CrestAccentPrimary
+                    contentColor = if (extension.isEnabled) colors.textPrimary else colors.accentPrimary
                 ),
                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
             ) {
@@ -139,7 +132,7 @@ fun ExtensionCard(
                 ?: manifest.description.ifBlank { "No description provided." }
             Text(
                 text = descText,
-                color = if (extension.state == ExtensionState.ERROR) CrestAccentRed else CrestTextPrimary,
+                color = if (extension.state == ExtensionState.ERROR) colors.accentRed else colors.textPrimary,
                 fontSize = 12.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -150,7 +143,7 @@ fun ExtensionCard(
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
                     text = "${manifest.capabilities.size} cap(s)",
-                    color = CrestTextSecondary,
+                    color = colors.textSecondary,
                     fontSize = 11.sp
                 )
             }
@@ -170,12 +163,12 @@ fun ExtensionCard(
                 Icon(
                     imageVector = CrestIcons.Person,
                     contentDescription = null,
-                    tint = CrestTextSecondary,
+                    tint = colors.textSecondary,
                     modifier = Modifier.size(12.dp)
                 )
                 Text(
                     text = manifest.publisher.ifBlank { "Local Extension" },
-                    color = CrestTextSecondary,
+                    color = colors.textSecondary,
                     fontSize = 12.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -184,7 +177,7 @@ fun ExtensionCard(
 
             Text(
                 text = extension.id,
-                color = CrestTextSecondary,
+                color = colors.textSecondary,
                 fontSize = 11.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -195,11 +188,12 @@ fun ExtensionCard(
 
 @Composable
 private fun StateBadge(state: ExtensionState) {
+    val colors = LocalCrestColors.current
     val (label, color) = when (state) {
-        ExtensionState.ACTIVE -> "Active" to CrestAccentGreen
-        ExtensionState.INSTALLED -> "Ready" to CrestAccentYellow
-        ExtensionState.DISABLED -> "Disabled" to CrestTextSecondary
-        ExtensionState.ERROR -> "Error" to CrestAccentRed
+        ExtensionState.ACTIVE -> "Active" to colors.accentGreen
+        ExtensionState.INSTALLED -> "Ready" to colors.accentYellow
+        ExtensionState.DISABLED -> "Disabled" to colors.textSecondary
+        ExtensionState.ERROR -> "Error" to colors.accentRed
     }
     Box(
         modifier = Modifier
@@ -219,15 +213,16 @@ private fun StateBadge(state: ExtensionState) {
 
 @Composable
 private fun FeatureChip(label: String) {
+    val colors = LocalCrestColors.current
     Box(
         modifier = Modifier
             .clip(RoundedCornerShape(4.dp))
-            .border(1.dp, CrestBorder, RoundedCornerShape(4.dp))
+            .border(1.dp, colors.border, RoundedCornerShape(4.dp))
             .padding(horizontal = 5.dp, vertical = 1.dp)
     ) {
         Text(
             text = label,
-            color = CrestTextSecondary,
+            color = colors.textSecondary,
             fontSize = 10.sp
         )
     }

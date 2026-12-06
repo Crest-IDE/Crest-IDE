@@ -21,6 +21,7 @@ import androidx.compose.ui.unit.sp
 import com.crestide.core.model.FileTypeRegistry
 import com.crestide.icons.CrestIcons
 import com.crestide.ui.components.FileTreeItem
+import com.crestide.ui.theme.LocalCrestColors
 import java.io.File
 
 @Composable
@@ -48,14 +49,16 @@ internal fun ExplorerFileRow(
     onRename: () -> Unit,
     onDelete: () -> Unit
 ) {
+    val colors = LocalCrestColors.current
     val isFolder = item.isDirectory
+    val activeRowText = if (colors.isDark) colors.textActive else Color.White
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .height(32.dp)
             .alpha(if (isCutPending) 0.5f else 1f)
-            .background(if (isActive) DrawerTheme.ListSelectionBg else Color.Transparent)
+            .background(if (isActive) colors.selectionBg else Color.Transparent)
             .pointerInput(item.path, isExpanded, inlineOpState) {
                 detectTapGestures(
                     onTap = { onTap() },
@@ -70,7 +73,7 @@ internal fun ExplorerFileRow(
                     .padding(start = guideX)
                     .width(1.dp)
                     .fillMaxHeight()
-                    .background(DrawerTheme.TreeIndentGuideActive)
+                    .background(colors.treeIndentGuide)
             )
         }
 
@@ -88,7 +91,7 @@ internal fun ExplorerFileRow(
                     Icon(
                         imageVector = if (isExpanded) CrestIcons.ChevronDown else CrestIcons.ChevronRight,
                         contentDescription = null,
-                        tint = DrawerTheme.ActivityBarInactive,
+                        tint = colors.textSecondary,
                         modifier = Modifier.size(17.dp)
                     )
                 } else {
@@ -106,7 +109,7 @@ internal fun ExplorerFileRow(
 
             Text(
                 text = item.name,
-                color = if (isActive) DrawerTheme.TextActive else DrawerTheme.TextPrimary,
+                color = if (isActive) activeRowText else colors.textPrimary,
                 fontSize = 14.sp,
                 fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
                 maxLines = 1,
@@ -124,7 +127,7 @@ internal fun ExplorerFileRow(
                     Icon(
                         imageVector = CrestIcons.KebabVertical,
                         contentDescription = "More actions",
-                        tint = if (isActive) DrawerTheme.TextActive.copy(alpha = 0.7f) else DrawerTheme.ActivityBarInactive.copy(alpha = 0.45f),
+                        tint = if (isActive) activeRowText.copy(alpha = 0.7f) else colors.textSecondary.copy(alpha = 0.45f),
                         modifier = Modifier.size(15.dp)
                     )
                 }

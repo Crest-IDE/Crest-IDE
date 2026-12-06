@@ -47,6 +47,7 @@ import com.crestide.core.filesystem.GlobMatcher
 import com.crestide.core.model.FileTypeRegistry
 import com.crestide.core.settings.SettingsManager
 import com.crestide.ui.components.FileTreeItem
+import com.crestide.ui.theme.LocalCrestColors
 import kotlin.math.abs
 
 /**
@@ -63,6 +64,7 @@ fun SearchPane(
     onFileSelect: (FileTreeItem) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val colors = LocalCrestColors.current
     val context = LocalContext.current
     val settingsManager = remember { SettingsManager(context) }
 
@@ -123,7 +125,7 @@ fun SearchPane(
         ) {
             Text(
                 text = "SEARCH",
-                color = DrawerTheme.SideBarTitle,
+                color = colors.sideBarTitle,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Bold,
                 letterSpacing = 0.5.sp
@@ -136,7 +138,7 @@ fun SearchPane(
                 Icon(
                     imageVector = CrestIcons.Ellipsis,
                     contentDescription = "Toggle Search Details",
-                    tint = if (showDetails) DrawerTheme.FocusBorder else DrawerTheme.ActivityBarInactive,
+                    tint = if (showDetails) colors.focusBorder else colors.textSecondary,
                     modifier = Modifier.size(16.dp)
                 )
             }
@@ -178,17 +180,17 @@ fun SearchPane(
                 Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Text(
                         text = "files to include",
-                        color = DrawerTheme.ActivityBarInactive,
+                        color = colors.textSecondary,
                         fontSize = 11.sp
                     )
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(28.dp)
-                            .background(SearchBarDefaults.InputBg, SearchBarDefaults.Shape)
+                            .background(colors.inputBg, SearchBarDefaults.Shape)
                             .border(
                                 width = 1.dp,
-                                color = if (isIncludeFocused) SearchBarDefaults.FocusBorder else SearchBarDefaults.InputBorder,
+                                color = if (isIncludeFocused) colors.focusBorder else colors.inputBorder,
                                 shape = SearchBarDefaults.Shape
                             )
                             .padding(horizontal = 6.dp),
@@ -201,8 +203,8 @@ fun SearchPane(
                                 .fillMaxWidth()
                                 .onFocusChanged { isIncludeFocused = it.isFocused },
                             singleLine = true,
-                            textStyle = TextStyle(color = SearchBarDefaults.TextColor, fontSize = 11.5.sp),
-                            cursorBrush = SolidColor(SearchBarDefaults.FocusBorder)
+                            textStyle = TextStyle(color = colors.textActive, fontSize = 11.5.sp),
+                            cursorBrush = SolidColor(colors.focusBorder)
                         )
                     }
                 }
@@ -211,17 +213,17 @@ fun SearchPane(
                 Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Text(
                         text = "files to exclude",
-                        color = DrawerTheme.ActivityBarInactive,
+                        color = colors.textSecondary,
                         fontSize = 11.sp
                     )
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(28.dp)
-                            .background(SearchBarDefaults.InputBg, SearchBarDefaults.Shape)
+                            .background(colors.inputBg, SearchBarDefaults.Shape)
                             .border(
                                 width = 1.dp,
-                                color = if (isExcludeFocused) SearchBarDefaults.FocusBorder else SearchBarDefaults.InputBorder,
+                                color = if (isExcludeFocused) colors.focusBorder else colors.inputBorder,
                                 shape = SearchBarDefaults.Shape
                             )
                             .padding(start = 6.dp, end = 2.dp),
@@ -234,8 +236,8 @@ fun SearchPane(
                                 .weight(1f)
                                 .onFocusChanged { isExcludeFocused = it.isFocused },
                             singleLine = true,
-                            textStyle = TextStyle(color = SearchBarDefaults.TextColor, fontSize = 11.5.sp),
-                            cursorBrush = SolidColor(SearchBarDefaults.FocusBorder)
+                            textStyle = TextStyle(color = colors.textActive, fontSize = 11.5.sp),
+                            cursorBrush = SolidColor(colors.focusBorder)
                         )
 
                         // ⚙️ "Use Exclude Settings and Ignore Files" toggle button
@@ -249,7 +251,7 @@ fun SearchPane(
                             Icon(
                                 imageVector = CrestIcons.Filter,
                                 contentDescription = "Use Exclude Settings and Ignore Files",
-                                tint = if (useExcludeSettings) DrawerTheme.FocusBorder else DrawerTheme.ActivityBarInactive,
+                                tint = if (useExcludeSettings) colors.focusBorder else colors.textSecondary,
                                 modifier = Modifier.size(15.dp)
                             )
                         }
@@ -346,7 +348,7 @@ fun SearchPane(
                     .fillMaxWidth()
                     .height(2.dp)
                     .padding(top = 4.dp),
-                color = DrawerTheme.FocusBorder,
+                color = colors.focusBorder,
                 trackColor = Color.Transparent
             )
         } else {
@@ -358,7 +360,7 @@ fun SearchPane(
         if (searchQuery.isNotBlank()) {
             Text(
                 text = "${filteredFiles.size} results in files",
-                color = DrawerTheme.ActivityBarInactive,
+                color = colors.textSecondary,
                 fontSize = 11.5.sp,
                 modifier = Modifier.padding(bottom = 6.dp)
             )
@@ -377,7 +379,7 @@ fun SearchPane(
                 ) {
                     Text(
                         text = "No files found matching '$searchQuery'.",
-                        color = DrawerTheme.ActivityBarInactive,
+                        color = colors.textSecondary,
                         fontSize = 12.sp
                     )
                 }
@@ -412,7 +414,7 @@ fun SearchPane(
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
                                 text = item.name,
-                                color = DrawerTheme.TextPrimary,
+                                color = colors.textPrimary,
                                 fontSize = 13.5.sp,
                                 maxLines = 1
                             )
@@ -424,7 +426,7 @@ fun SearchPane(
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
                                     text = parentFolder,
-                                    color = DrawerTheme.ActivityBarInactive,
+                                    color = colors.textSecondary,
                                     fontSize = 11.sp,
                                     maxLines = 1
                                 )

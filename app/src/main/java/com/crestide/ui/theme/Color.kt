@@ -1,23 +1,200 @@
 package com.crestide.ui.theme
 
+import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
 
-// Crest Dark Theme Colors (VS Code / Spck Editor inspired premium slate)
-val CrestBackground = Color(0xFF1E1E1E)
-val CrestSurface = Color(0xFF252526)
-val CrestSurfaceHeader = Color(0xFF2D2D2D)
-val CrestBorder = Color(0xFF333333)
+/**
+ * Unified semantic color palette for Crest IDE.
+ * All UI components read these tokens via [LocalCrestColors] so that extension-provided
+ * VS Code-compatible themes can re-skin the entire IDE reactively at runtime.
+ */
+@Immutable
+data class CrestColors(
+    val isDark: Boolean = true,
 
-val CrestAccentPrimary = Color(0xFF007ACC)
-val CrestAccentGreen = Color(0xFF4EC9B0)
-val CrestAccentYellow = Color(0xFFDCDCAA)
-val CrestAccentRed = Color(0xFFF14C4C)
+    // Core surfaces & backgrounds
+    val background: Color = Color(0xFF1E1E1E),           // editor.background
+    val surface: Color = Color(0xFF252526),              // sideBar.background / editorWidget.background
+    val surfaceHeader: Color = Color(0xFF2D2D2D),        // titleBar.activeBackground / tab.inactiveBackground
+    val activityBarBg: Color = Color(0xFF181818),        // activityBar.background
+    val sectionHeaderBg: Color = Color(0x33808080),      // sideBarSectionHeader.background
+    val tabActiveBg: Color = Color(0xFF1E1E1E),          // tab.activeBackground
+    val tabInactiveBg: Color = Color(0xFF2D2D2D),        // tab.inactiveBackground
 
-val CrestTextPrimary = Color(0xFFCCCCCC)
-val CrestTextSecondary = Color(0xFF858585)
-val CrestTextActive = Color(0xFFFFFFFF)
+    // Borders & dividers
+    val border: Color = Color(0xFF333333),               // panel.border
+    val widgetBorder: Color = Color(0xFF383838),         // editorWidget.border
+    val rowDivider: Color = Color(0xFF282828),           // settings.rowBorder
+    val sideBarBorder: Color = Color(0xFF1E1E1E),        // sideBar.border
+    val treeIndentGuide: Color = Color(0xFF6E6E6E),      // tree.indentGuidesStroke
 
-val CrestTabActiveBg = Color(0xFF1E1E1E)
-val CrestTabInactiveBg = Color(0xFF2D2D2D)
-val CrestKeyBg = Color(0xFF333333)
-val CrestKeyBorder = Color(0xFF444444)
+    // Inputs & command center
+    val inputBg: Color = Color(0xFF313131),              // input.background / settings.textInputBackground
+    val inputBorder: Color = Color(0xFF3C3C3C),          // input.border / settings.textInputBorder
+    val focusBorder: Color = Color(0xFF007ACC),          // focusBorder
+    val topBarInputBg: Color = Color(0xFF2E2E2E),        // commandCenter.background
+    val topBarInputBorder: Color = Color(0xFF555555),    // commandCenter.border
+
+    // Text & foregrounds
+    val textPrimary: Color = Color(0xFFCCCCCC),          // editor.foreground
+    val textSecondary: Color = Color(0xFF858585),        // activityBar.inactiveForeground / badge.foreground
+    val textMuted: Color = Color(0xFF9D9D9D),            // descriptionForeground
+    val textActive: Color = Color(0xFFFFFFFF),           // activityBar.foreground / active foreground
+    val headerForeground: Color = Color(0xFFE7E7E7),     // settings.headerForeground
+    val sideBarTitle: Color = Color(0xFFBBBBBB),         // sideBarTitle.foreground
+
+    // Accents & semantic status
+    val accentPrimary: Color = Color(0xFF007ACC),        // statusBar.background / button.background
+    val accentPrimaryPressed: Color = Color(0xFF0062A3), // button.hoverBackground
+    val accentBlue: Color = Color(0xFF3794FF),           // textLink.foreground / list.highlightForeground
+    val accentGreen: Color = Color(0xFF4EC9B0),          // terminal.ansiGreen / active status
+    val accentYellow: Color = Color(0xFFDCDCAA),         // warning / ready status
+    val accentOrange: Color = Color(0xFFE2C08D),         // gitDecoration.modifiedResourceForeground
+    val accentRed: Color = Color(0xFFF14C4C),            // errorForeground
+    val accentRedPressed: Color = Color(0xFFD03A3A),
+
+    // Lists, buttons & validation
+    val selectionBg: Color = Color(0xFF04395E),          // list.activeSelectionBackground
+    val hoverBg: Color = Color(0xFF2A2D2E),              // list.hoverBackground
+    val buttonSecondaryBg: Color = Color(0xFF333333),    // button.secondaryBackground
+    val buttonSecondaryBorder: Color = Color(0xFF444444),
+    val buttonSecondaryPressed: Color = Color(0xFF3D3D3D),
+    val errorBorder: Color = Color(0xFFBE1100),          // inputValidation.errorBorder
+    val errorTooltipBg: Color = Color(0xFF5A1D1D)        // inputValidation.errorBackground
+) {
+    companion object {
+        /**
+         * Builds a [CrestColors] instance from a VS Code theme `"colors"` map.
+         * Unspecified keys fall back cleanly to [DarkCrestColors] or [LightCrestColors].
+         */
+        fun fromVsCodeTheme(
+            colors: Map<String, String>,
+            uiTheme: String = "dark"
+        ): CrestColors {
+            val isLight = uiTheme.equals("light", ignoreCase = true) ||
+                uiTheme.equals("vs", ignoreCase = true)
+            val base = if (isLight) LightCrestColors else DarkCrestColors
+
+            fun pick(vararg keys: String, fallback: Color): Color {
+                for (key in keys) {
+                    val raw = colors[key] ?: continue
+                    parseVsCodeHexColor(raw)?.let { return it }
+                }
+                return fallback
+            }
+
+            val bg = pick("editor.background", fallback = base.background)
+            val surface = pick("sideBar.background", "editorWidget.background", fallback = base.surface)
+            val header = pick("titleBar.activeBackground", "tab.inactiveBackground", fallback = base.surfaceHeader)
+            val primaryAccent = pick("button.background", "statusBar.background", "focusBorder", fallback = base.accentPrimary)
+            val focus = pick("focusBorder", "button.background", fallback = base.focusBorder)
+            val primaryText = pick("editor.foreground", "foreground", fallback = base.textPrimary)
+            val activeText = pick("activityBar.foreground", "tab.activeForeground", fallback = base.textActive)
+            val secondaryText = pick("activityBar.inactiveForeground", "badge.foreground", fallback = base.textSecondary)
+            val mutedText = pick("descriptionForeground", "activityBar.inactiveForeground", fallback = base.textMuted)
+            val widgetBorder = pick("editorWidget.border", "panel.border", fallback = base.widgetBorder)
+
+            return base.copy(
+                background = bg,
+                surface = surface,
+                surfaceHeader = header,
+                activityBarBg = pick("activityBar.background", fallback = base.activityBarBg),
+                sectionHeaderBg = pick("sideBarSectionHeader.background", fallback = base.sectionHeaderBg),
+                tabActiveBg = pick("tab.activeBackground", "editor.background", fallback = bg),
+                tabInactiveBg = pick("tab.inactiveBackground", fallback = header),
+                border = pick("panel.border", "contrastBorder", fallback = base.border),
+                widgetBorder = widgetBorder,
+                rowDivider = pick("settings.rowBorder", "panel.border", fallback = base.rowDivider),
+                sideBarBorder = pick("sideBar.border", fallback = bg),
+                treeIndentGuide = pick("tree.indentGuidesStroke", fallback = base.treeIndentGuide),
+                inputBg = pick("input.background", "settings.textInputBackground", fallback = base.inputBg),
+                inputBorder = pick("input.border", "settings.textInputBorder", fallback = base.inputBorder),
+                focusBorder = focus,
+                topBarInputBg = pick("commandCenter.background", "input.background", fallback = base.topBarInputBg),
+                topBarInputBorder = pick("commandCenter.border", "input.border", fallback = base.topBarInputBorder),
+                textPrimary = primaryText,
+                textSecondary = secondaryText,
+                textMuted = mutedText,
+                textActive = activeText,
+                headerForeground = pick("settings.headerForeground", fallback = primaryText),
+                sideBarTitle = pick("sideBarTitle.foreground", fallback = primaryText),
+                accentPrimary = primaryAccent,
+                accentPrimaryPressed = pick("button.hoverBackground", fallback = primaryAccent),
+                accentBlue = pick("textLink.foreground", "list.highlightForeground", fallback = focus),
+                accentGreen = pick("terminal.ansiGreen", fallback = base.accentGreen),
+                accentYellow = pick("terminal.ansiYellow", fallback = base.accentYellow),
+                accentOrange = pick("gitDecoration.modifiedResourceForeground", fallback = base.accentOrange),
+                accentRed = pick("errorForeground", fallback = base.accentRed),
+                accentRedPressed = pick("errorForeground", fallback = base.accentRedPressed),
+                selectionBg = pick("list.activeSelectionBackground", fallback = base.selectionBg),
+                hoverBg = pick("list.hoverBackground", fallback = base.hoverBg),
+                buttonSecondaryBg = pick("button.secondaryBackground", fallback = base.buttonSecondaryBg),
+                buttonSecondaryBorder = pick("button.secondaryBorder", "contrastBorder", fallback = widgetBorder),
+                buttonSecondaryPressed = pick("button.secondaryHoverBackground", fallback = base.buttonSecondaryPressed),
+                errorBorder = pick("inputValidation.errorBorder", fallback = base.errorBorder),
+                errorTooltipBg = pick("inputValidation.errorBackground", fallback = base.errorTooltipBg)
+            )
+        }
+    }
+}
+
+val DarkCrestColors = CrestColors(isDark = true)
+
+val LightCrestColors = CrestColors(
+    isDark = false,
+    background = Color(0xFFFFFFFF),
+    surface = Color(0xFFF3F3F3),
+    surfaceHeader = Color(0xFFDDDDDD),
+    activityBarBg = Color(0xFF2C2C2C),
+    sectionHeaderBg = Color(0x1A000000),
+    tabActiveBg = Color(0xFFFFFFFF),
+    tabInactiveBg = Color(0xFFECECEC),
+    border = Color(0xFFE5E5E5),
+    widgetBorder = Color(0xFFC8C8C8),
+    rowDivider = Color(0xFFEAEAEA),
+    sideBarBorder = Color(0xFFE5E5E5),
+    treeIndentGuide = Color(0xFFA9A9A9),
+    inputBg = Color(0xFFFFFFFF),
+    inputBorder = Color(0xFFCECECE),
+    focusBorder = Color(0xFF0090F1),
+    topBarInputBg = Color(0xFFEAEAEA),
+    topBarInputBorder = Color(0xFFC8C8C8),
+    textPrimary = Color(0xFF3B3B3B),
+    textSecondary = Color(0xFF717171),
+    textMuted = Color(0xFF616161),
+    textActive = Color(0xFF1F1F1F),
+    headerForeground = Color(0xFF333333),
+    sideBarTitle = Color(0xFF6F6F6F),
+    accentPrimary = Color(0xFF007ACC),
+    accentPrimaryPressed = Color(0xFF0062A3),
+    accentBlue = Color(0xFF006AB1),
+    accentGreen = Color(0xFF16825D),
+    accentYellow = Color(0xFFBF8803),
+    accentOrange = Color(0xFF895503),
+    accentRed = Color(0xFFE51400),
+    accentRedPressed = Color(0xFFC41000),
+    selectionBg = Color(0xFF0060C0),
+    hoverBg = Color(0xFFE8E8E8),
+    buttonSecondaryBg = Color(0xFF5F6A79),
+    buttonSecondaryBorder = Color(0xFFD4D4D4),
+    buttonSecondaryPressed = Color(0xFF4C5561),
+    errorBorder = Color(0xFFBE1100),
+    errorTooltipBg = Color(0xFFF2DEDE)
+)
+
+/**
+ * Parses CSS/VS Code hex strings (`#RGB`, `#RGBA`, `#RRGGBB`, `#RRGGBBAA`) into Compose [Color].
+ */
+internal fun parseVsCodeHexColor(raw: String): Color? {
+    val hex = raw.trim().removePrefix("#")
+    val normalized = when (hex.length) {
+        3 -> "${hex[0]}${hex[0]}${hex[1]}${hex[1]}${hex[2]}${hex[2]}FF"
+        4 -> "${hex[0]}${hex[0]}${hex[1]}${hex[1]}${hex[2]}${hex[2]}${hex[3]}${hex[3]}"
+        6 -> "${hex}FF"
+        8 -> hex
+        else -> return null
+    }
+    val rgb = normalized.substring(0, 6).toLongOrNull(16) ?: return null
+    val alpha = normalized.substring(6, 8).toLongOrNull(16) ?: return null
+    return Color((alpha shl 24) or rgb)
+}

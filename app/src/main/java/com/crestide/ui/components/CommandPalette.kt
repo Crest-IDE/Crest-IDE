@@ -32,6 +32,7 @@ import androidx.compose.ui.window.DialogWindowProvider
 import com.crestide.core.commands.*
 import com.crestide.core.filesystem.GlobMatcher
 import com.crestide.core.settings.SettingsManager
+import com.crestide.ui.theme.LocalCrestColors
 import com.crestide.workspace.IndexedFile
 import com.crestide.workspace.ProjectFileIndex
 import kotlinx.coroutines.Dispatchers
@@ -228,8 +229,8 @@ fun CommandPalette(
                         spotColor = Color(0x80000000),
                         ambientColor = Color(0x80000000)
                     )
-                    .background(QuickPickTokens.Bg, RoundedCornerShape(6.dp))
-                    .border(1.dp, QuickPickTokens.Border, RoundedCornerShape(6.dp))
+                    .background(LocalCrestColors.current.surface, RoundedCornerShape(6.dp))
+                    .border(1.dp, LocalCrestColors.current.inputBorder, RoundedCornerShape(6.dp))
             ) {
                 SearchBar(
                     value = textFieldValue,
@@ -273,7 +274,7 @@ fun CommandPalette(
                     onSearch = { selectableItems.getOrNull(selectedIndex)?.onExecute?.invoke() }
                 )
 
-                HorizontalDivider(color = QuickPickTokens.Border, thickness = 1.dp)
+                HorizontalDivider(color = LocalCrestColors.current.inputBorder, thickness = 1.dp)
 
                 if (entries.isEmpty()) {
                     Box(
@@ -290,7 +291,7 @@ fun CommandPalette(
                                 QuickAccessMode.VIEW -> "No matching views found"
                                 QuickAccessMode.HELP -> "No help entries available"
                             },
-                            color = QuickPickTokens.ShortcutColor,
+                            color = LocalCrestColors.current.textSecondary,
                             fontSize = 12.5.sp
                         )
                     }

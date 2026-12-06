@@ -25,19 +25,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-
-// =============================================================================
-// VS CODE PATTERN LIST THEME TOKENS
-// =============================================================================
-private val RowBg = Color(0xFF252526)
-private val RowBorder = Color(0xFF383838)
-private val FocusBorder = Color(0xFF007ACC)
-private val TextFg = Color(0xFFCCCCCC)
-private val TextActive = Color(0xFFFFFFFF)
-private val DeleteFg = Color(0xFF858585)
-private val DeleteHover = Color(0xFFF14C4C)
-private val ButtonBg = Color(0xFF333333)
-private val ButtonBorder = Color(0xFF444444)
+import com.crestide.ui.theme.LocalCrestColors
 
 /**
  * VS Code Pattern List Widget for files.exclude and search.exclude settings.
@@ -54,6 +42,7 @@ fun PatternListSetting(
     onRemovePattern: (pattern: String) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val colors = LocalCrestColors.current
     var isAdding by remember { mutableStateOf(false) }
     var newPatternText by remember { mutableStateOf("") }
 
@@ -67,8 +56,8 @@ fun PatternListSetting(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(32.dp)
-                    .background(RowBg, RoundedCornerShape(3.dp))
-                    .border(1.dp, RowBorder, RoundedCornerShape(3.dp))
+                    .background(colors.surface, RoundedCornerShape(3.dp))
+                    .border(1.dp, colors.widgetBorder, RoundedCornerShape(3.dp))
                     .padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -76,8 +65,8 @@ fun PatternListSetting(
                 Box(
                     modifier = Modifier
                         .size(16.dp)
-                        .background(if (enabled) FocusBorder else Color(0xFF1E1E1E), RoundedCornerShape(2.dp))
-                        .border(1.dp, if (enabled) FocusBorder else RowBorder, RoundedCornerShape(2.dp))
+                        .background(if (enabled) colors.focusBorder else colors.background, RoundedCornerShape(2.dp))
+                        .border(1.dp, if (enabled) colors.focusBorder else colors.widgetBorder, RoundedCornerShape(2.dp))
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null
@@ -101,7 +90,7 @@ fun PatternListSetting(
                 // Pattern text
                 Text(
                     text = pattern,
-                    color = if (enabled) TextActive else TextFg,
+                    color = if (enabled) colors.textActive else colors.textPrimary,
                     fontSize = 12.5.sp,
                     fontFamily = FontFamily.Monospace,
                     modifier = Modifier.weight(1f)
@@ -115,7 +104,7 @@ fun PatternListSetting(
                     Icon(
                         imageVector = CrestIcons.Close,
                         contentDescription = "Remove pattern",
-                        tint = DeleteFg,
+                        tint = colors.textSecondary,
                         modifier = Modifier.size(14.dp)
                     )
                 }
@@ -128,8 +117,8 @@ fun PatternListSetting(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(34.dp)
-                    .background(RowBg, RoundedCornerShape(3.dp))
-                    .border(1.dp, FocusBorder, RoundedCornerShape(3.dp))
+                    .background(colors.surface, RoundedCornerShape(3.dp))
+                    .border(1.dp, colors.focusBorder, RoundedCornerShape(3.dp))
                     .padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -139,11 +128,11 @@ fun PatternListSetting(
                     modifier = Modifier.weight(1f),
                     singleLine = true,
                     textStyle = TextStyle(
-                        color = TextActive,
+                        color = colors.textActive,
                         fontSize = 12.5.sp,
                         fontFamily = FontFamily.Monospace
                     ),
-                    cursorBrush = SolidColor(FocusBorder),
+                    cursorBrush = SolidColor(colors.focusBorder),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                     keyboardActions = KeyboardActions(onDone = {
                         val trimmed = newPatternText.trim()
@@ -169,7 +158,7 @@ fun PatternListSetting(
                     Icon(
                         imageVector = CrestIcons.Check,
                         contentDescription = "Confirm",
-                        tint = FocusBorder,
+                        tint = colors.focusBorder,
                         modifier = Modifier.size(16.dp)
                     )
                 }
@@ -184,7 +173,7 @@ fun PatternListSetting(
                     Icon(
                         imageVector = CrestIcons.Close,
                         contentDescription = "Cancel",
-                        tint = DeleteFg,
+                        tint = colors.textSecondary,
                         modifier = Modifier.size(14.dp)
                     )
                 }
@@ -194,8 +183,8 @@ fun PatternListSetting(
             Box(
                 modifier = Modifier
                     .clip(RoundedCornerShape(3.dp))
-                    .background(ButtonBg)
-                    .border(1.dp, ButtonBorder, RoundedCornerShape(3.dp))
+                    .background(colors.buttonSecondaryBg)
+                    .border(1.dp, colors.buttonSecondaryBorder, RoundedCornerShape(3.dp))
                     .clickable { isAdding = true }
                     .padding(horizontal = 10.dp, vertical = 6.dp)
             ) {
@@ -206,14 +195,14 @@ fun PatternListSetting(
                     Icon(
                         imageVector = CrestIcons.Plus,
                         contentDescription = null,
-                        tint = TextActive,
+                        tint = colors.textActive,
                         modifier = Modifier.size(13.dp)
                     )
                     Text(
                         text = "Add Pattern",
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Medium,
-                        color = TextActive
+                        color = colors.textActive
                     )
                 }
             }

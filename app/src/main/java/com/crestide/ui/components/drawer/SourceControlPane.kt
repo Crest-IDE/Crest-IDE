@@ -11,6 +11,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.crestide.ui.theme.LocalCrestColors
 
 /**
  * VS Code Source Control (Git) View Pane.
@@ -19,6 +20,8 @@ import androidx.compose.ui.unit.sp
 fun SourceControlPane(
     modifier: Modifier = Modifier
 ) {
+    val colors = LocalCrestColors.current
+
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -26,7 +29,7 @@ fun SourceControlPane(
     ) {
         Text(
             text = "SOURCE CONTROL",
-            color = DrawerTheme.SideBarTitle,
+            color = colors.sideBarTitle,
             fontSize = 11.sp,
             fontWeight = FontWeight.Bold,
             letterSpacing = 0.5.sp,
@@ -37,20 +40,20 @@ fun SourceControlPane(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(26.dp)
-                .background(DrawerTheme.SectionHeaderBg)
+                .background(colors.sectionHeaderBg)
                 .padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(
                 imageVector = CrestIcons.ChevronDown,
                 contentDescription = null,
-                tint = DrawerTheme.SectionHeaderFg,
+                tint = colors.textPrimary,
                 modifier = Modifier.size(16.dp)
             )
             Spacer(modifier = Modifier.width(4.dp))
             Text(
                 text = "CHANGES",
-                color = DrawerTheme.SectionHeaderFg,
+                color = colors.textPrimary,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Bold
             )
@@ -60,7 +63,7 @@ fun SourceControlPane(
 
         Text(
             text = "Workspace Git repository synced.",
-            color = DrawerTheme.ActivityBarInactive,
+            color = colors.textSecondary,
             fontSize = 12.sp,
             modifier = Modifier.padding(horizontal = 8.dp)
         )

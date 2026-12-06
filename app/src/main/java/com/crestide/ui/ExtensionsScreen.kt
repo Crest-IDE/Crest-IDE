@@ -59,15 +59,8 @@ import com.crestide.ui.components.ContextMenuItem
 import com.crestide.ui.components.ContextMenuSeparator
 import com.crestide.ui.components.ModalDialog
 import com.crestide.ui.components.SearchBar
-import com.crestide.ui.components.SearchBarDefaults
 import com.crestide.ui.components.extensions.ExtensionCard
-import com.crestide.ui.theme.CrestAccentPrimary
-import com.crestide.ui.theme.CrestBackground
-import com.crestide.ui.theme.CrestBorder
-import com.crestide.ui.theme.CrestSurface
-import com.crestide.ui.theme.CrestTextActive
-import com.crestide.ui.theme.CrestTextPrimary
-import com.crestide.ui.theme.CrestTextSecondary
+import com.crestide.ui.theme.LocalCrestColors
 import kotlin.math.abs
 
 private enum class ExtensionFilter(val label: String) {
@@ -94,6 +87,7 @@ fun ExtensionsScreen(
     onClose: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val colors = LocalCrestColors.current
     val extensions by extensionSystem.registry.extensions.collectAsState()
     var searchQuery by remember { mutableStateOf("") }
     var selectedFilter by remember { mutableStateOf(ExtensionFilter.ALL) }
@@ -151,7 +145,7 @@ fun ExtensionsScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(CrestBackground)
+            .background(colors.background)
             .navigationBarsPadding()
             .imePadding()
             .nestedScroll(nestedScrollConnection)
@@ -166,7 +160,7 @@ fun ExtensionsScreen(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(CrestSurface)
+                .background(colors.surface)
                 .statusBarsPadding()
         ) {
             Row(
@@ -182,7 +176,7 @@ fun ExtensionsScreen(
                     Icon(
                         imageVector = CrestIcons.ArrowLeft,
                         contentDescription = "Back to Editor",
-                        tint = CrestTextPrimary,
+                        tint = colors.textPrimary,
                         modifier = Modifier.size(18.dp)
                     )
                 }
@@ -191,7 +185,7 @@ fun ExtensionsScreen(
 
                 Text(
                     text = "Extensions",
-                    color = CrestTextActive,
+                    color = colors.textActive,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.SemiBold
                 )
@@ -205,7 +199,7 @@ fun ExtensionsScreen(
                     Icon(
                         imageVector = CrestIcons.Refresh,
                         contentDescription = "Refresh Extensions",
-                        tint = CrestTextPrimary,
+                        tint = colors.textPrimary,
                         modifier = Modifier.size(18.dp)
                     )
                 }
@@ -220,7 +214,7 @@ fun ExtensionsScreen(
             }
         }
 
-        HorizontalDivider(thickness = 1.dp, color = CrestBorder)
+        HorizontalDivider(thickness = 1.dp, color = colors.border)
 
         // Unified search bar with in-bar status filter menu button
         val enabledCount = remember(extensions) { extensions.count { it.isEnabled } }
@@ -266,12 +260,12 @@ fun ExtensionsScreen(
                         modifier = Modifier
                             .clip(chipShape)
                             .background(
-                                if (isSelected) CrestAccentPrimary.copy(alpha = 0.18f)
+                                if (isSelected) colors.accentPrimary.copy(alpha = 0.18f)
                                 else Color.Transparent
                             )
                             .border(
                                 1.dp,
-                                if (isSelected) CrestAccentPrimary else CrestBorder,
+                                if (isSelected) colors.accentPrimary else colors.border,
                                 chipShape
                             )
                             .clickable { selectedCategory = category }
@@ -279,7 +273,7 @@ fun ExtensionsScreen(
                     ) {
                         Text(
                             text = category.label,
-                            color = if (isSelected) CrestTextActive else CrestTextSecondary,
+                            color = if (isSelected) colors.textActive else colors.textSecondary,
                             fontSize = 12.sp,
                             fontWeight = if (isSelected) FontWeight.Medium else FontWeight.Normal
                         )
@@ -287,7 +281,7 @@ fun ExtensionsScreen(
                 }
             }
 
-            HorizontalDivider(thickness = 1.dp, color = CrestBorder)
+            HorizontalDivider(thickness = 1.dp, color = colors.border)
 
             // Extension Cards List
             if (filteredExtensions.isEmpty()) {
@@ -303,7 +297,7 @@ fun ExtensionsScreen(
                         } else {
                             "No extensions match your current filter."
                         },
-                        color = CrestTextSecondary,
+                        color = colors.textSecondary,
                         fontSize = 13.sp
                     )
                 }
@@ -356,7 +350,7 @@ private fun ExtensionsOverflowMenu(
             Icon(
                 imageVector = CrestIcons.KebabVertical,
                 contentDescription = "More Extension Actions",
-                tint = CrestTextPrimary,
+                tint = LocalCrestColors.current.textPrimary,
                 modifier = Modifier.size(18.dp)
             )
         }
@@ -411,6 +405,7 @@ private fun ExtensionFilterMenuButton(
     disabledCount: Int,
     onSelect: (ExtensionFilter) -> Unit
 ) {
+    val colors = LocalCrestColors.current
     var expanded by remember { mutableStateOf(false) }
     val isFilterActive = selected != ExtensionFilter.ALL
 
@@ -424,9 +419,9 @@ private fun ExtensionFilterMenuButton(
                     imageVector = CrestIcons.Filter,
                     contentDescription = "Filter Extensions (${selected.label})",
                     tint = if (isFilterActive) {
-                        SearchBarDefaults.FocusBorder
+                        colors.focusBorder
                     } else {
-                        SearchBarDefaults.IconInactive
+                        colors.textSecondary
                     },
                     modifier = Modifier.size(15.dp)
                 )
@@ -436,7 +431,7 @@ private fun ExtensionFilterMenuButton(
                             .align(Alignment.TopEnd)
                             .size(5.dp)
                             .clip(CircleShape)
-                            .background(SearchBarDefaults.FocusBorder)
+                            .background(colors.focusBorder)
                     )
                 }
             }

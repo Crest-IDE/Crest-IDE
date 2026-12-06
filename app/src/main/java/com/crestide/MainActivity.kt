@@ -101,6 +101,7 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             CrestTheme {
+                val colors = LocalCrestColors.current
                 val context = LocalContext.current
                 val focusManager = LocalFocusManager.current
                 val keyboardController = LocalSoftwareKeyboardController.current
@@ -423,12 +424,12 @@ class MainActivity : ComponentActivity() {
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
-                            .background(CrestBackground)
+                            .background(colors.background)
                     ) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .background(CrestSurfaceHeader)
+                                .background(colors.surfaceHeader)
                                 .statusBarsPadding()
                         ) {
                                 CrestTopBar(
@@ -508,27 +509,27 @@ class MainActivity : ComponentActivity() {
                                     Box(
                                         modifier = Modifier
                                             .fillMaxSize()
-                                            .background(CrestBackground),
+                                            .background(colors.background),
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                             Icon(
                                                 imageVector = CrestIcons.Code,
                                                 contentDescription = null,
-                                                tint = CrestTextSecondary,
+                                                tint = colors.textSecondary,
                                                 modifier = Modifier.size(48.dp)
                                             )
                                             Spacer(modifier = Modifier.height(12.dp))
                                             Text(
                                                 text = "No Open Files",
-                                                color = CrestTextSecondary,
+                                                color = colors.textSecondary,
                                                 fontSize = 16.sp,
                                                 fontWeight = FontWeight.Medium
                                             )
                                             Spacer(modifier = Modifier.height(6.dp))
                                             Text(
                                                 text = "Select a file from the menu drawer to start editing",
-                                                color = CrestTextSecondary.copy(alpha = 0.7f),
+                                                color = colors.textSecondary.copy(alpha = 0.7f),
                                                 fontSize = 12.sp
                                             )
                                         }

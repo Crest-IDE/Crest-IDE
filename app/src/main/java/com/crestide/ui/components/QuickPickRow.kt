@@ -23,24 +23,12 @@ import androidx.compose.ui.unit.sp
 import com.crestide.core.commands.QuickPickEntry
 import com.crestide.core.commands.QuickPickIcon
 import com.crestide.icons.CrestIcons
-
-internal object QuickPickTokens {
-    val Bg = Color(0xFF252526)
-    val Border = Color(0xFF3C3C3C)
-    val InputBoxBg = Color(0xFF313131)
-    val FocusBorder = Color(0xFF007ACC)
-    val SelectionBg = Color(0xFF04395E)
-    val CategoryHeader = Color(0xFF3794FF)
-    val TextPrimary = Color(0xFFCCCCCC)
-    val TextActive = Color(0xFFFFFFFF)
-    val ShortcutColor = Color(0xFF858585)
-    val HighlightColor = Color(0xFF3794FF)
-    val DescriptionColor = Color(0xFF969696)
-    val DirtyDotColor = Color(0xFFE2C08D)
-}
+import com.crestide.ui.theme.LocalCrestColors
 
 @Composable
 internal fun QuickPickHeaderRow(title: String) {
+    val colors = LocalCrestColors.current
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -49,13 +37,13 @@ internal fun QuickPickHeaderRow(title: String) {
     ) {
         Text(
             text = title,
-            color = QuickPickTokens.CategoryHeader,
+            color = colors.accentBlue,
             fontSize = 11.sp,
             fontWeight = FontWeight.Bold
         )
         Spacer(modifier = Modifier.width(8.dp))
         HorizontalDivider(
-            color = Color(0x33808080),
+            color = colors.sectionHeaderBg,
             modifier = Modifier.weight(1f),
             thickness = 1.dp
         )
@@ -68,12 +56,15 @@ internal fun QuickPickItemRow(
     isSelected: Boolean,
     onClick: () -> Unit
 ) {
+    val colors = LocalCrestColors.current
+    val selectedText = if (colors.isDark) colors.textActive else Color.White
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .height(34.dp)
             .background(
-                if (isSelected) QuickPickTokens.SelectionBg else Color.Transparent,
+                if (isSelected) colors.selectionBg else Color.Transparent,
                 RoundedCornerShape(3.dp)
             )
             .clickable(onClick = onClick)
@@ -96,7 +87,7 @@ internal fun QuickPickItemRow(
                 Icon(
                     imageVector = CrestIcons.Code,
                     contentDescription = null,
-                    tint = if (isSelected) QuickPickTokens.TextActive else QuickPickTokens.ShortcutColor,
+                    tint = if (isSelected) selectedText else colors.textSecondary,
                     modifier = Modifier
                         .size(15.dp)
                         .padding(end = 6.dp)
@@ -105,7 +96,7 @@ internal fun QuickPickItemRow(
             QuickPickIcon.GOTO_LINE -> {
                 Text(
                     text = "#",
-                    color = QuickPickTokens.HighlightColor,
+                    color = colors.accentBlue,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.padding(end = 6.dp)
@@ -115,7 +106,7 @@ internal fun QuickPickItemRow(
                 Icon(
                     imageVector = CrestIcons.Split,
                     contentDescription = null,
-                    tint = if (isSelected) QuickPickTokens.TextActive else QuickPickTokens.ShortcutColor,
+                    tint = if (isSelected) selectedText else colors.textSecondary,
                     modifier = Modifier
                         .size(15.dp)
                         .padding(end = 6.dp)
@@ -125,7 +116,7 @@ internal fun QuickPickItemRow(
                 Icon(
                     imageVector = CrestIcons.CircleHelp,
                     contentDescription = null,
-                    tint = if (isSelected) QuickPickTokens.TextActive else QuickPickTokens.ShortcutColor,
+                    tint = if (isSelected) selectedText else colors.textSecondary,
                     modifier = Modifier
                         .size(15.dp)
                         .padding(end = 6.dp)
@@ -136,7 +127,9 @@ internal fun QuickPickItemRow(
         val labelText = formatHighlightedText(
             text = entry.label,
             matchIndices = entry.labelMatchIndices,
-            isSelected = isSelected
+            isSelected = isSelected,
+            baseColor = if (isSelected) selectedText else colors.textPrimary,
+            highlightColor = colors.accentBlue
         )
 
         Text(
@@ -150,7 +143,7 @@ internal fun QuickPickItemRow(
             Spacer(modifier = Modifier.width(8.dp))
             Text(
                 text = desc,
-                color = if (isSelected) QuickPickTokens.TextActive.copy(alpha = 0.8f) else QuickPickTokens.DescriptionColor,
+                color = if (isSelected) selectedText.copy(alpha = 0.8f) else colors.textMuted,
                 fontSize = 11.5.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -163,7 +156,7 @@ internal fun QuickPickItemRow(
         if (entry.isModified) {
             Text(
                 text = "●",
-                color = QuickPickTokens.DirtyDotColor,
+                color = colors.accentOrange,
                 fontSize = 11.sp,
                 modifier = Modifier.padding(end = 6.dp)
             )
@@ -172,7 +165,7 @@ internal fun QuickPickItemRow(
         entry.shortcut?.let { shortcut ->
             Text(
                 text = shortcut,
-                color = if (isSelected) QuickPickTokens.TextActive else QuickPickTokens.ShortcutColor,
+                color = if (isSelected) selectedText else colors.textSecondary,
                 fontSize = 11.sp,
                 fontFamily = FontFamily.Monospace,
                 fontWeight = FontWeight.Medium
@@ -184,9 +177,10 @@ internal fun QuickPickItemRow(
 private fun formatHighlightedText(
     text: String,
     matchIndices: List<Int>,
-    isSelected: Boolean
+    isSelected: Boolean,
+    baseColor: Color,
+    highlightColor: Color
 ): AnnotatedString {
-    val baseColor = if (isSelected) QuickPickTokens.TextActive else QuickPickTokens.TextPrimary
     val baseWeight = if (isSelected) FontWeight.Medium else FontWeight.Normal
     if (matchIndices.isEmpty()) {
         return buildAnnotatedString {
@@ -198,7 +192,7 @@ private fun formatHighlightedText(
     return buildAnnotatedString {
         for (i in text.indices) {
             if (matchSet.contains(i)) {
-                withStyle(SpanStyle(color = QuickPickTokens.HighlightColor, fontWeight = FontWeight.Bold)) {
+                withStyle(SpanStyle(color = highlightColor, fontWeight = FontWeight.Bold)) {
                     append(text[i])
                 }
             } else {

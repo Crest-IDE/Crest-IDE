@@ -11,6 +11,7 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.unit.dp
 import com.crestide.core.model.FileTypeRegistry
 import com.crestide.ui.components.drawer.*
+import com.crestide.ui.theme.LocalCrestColors
 import java.io.File
 
 enum class SideBarView {
@@ -74,7 +75,7 @@ fun CrestFileDrawer(
         modifier = Modifier
             .fillMaxHeight()
             .width(310.dp)
-            .background(DrawerTheme.SideBarBg)
+            .background(LocalCrestColors.current.surface)
     ) {
         // =====================================================================
         // 1. ACTIVITY BAR (48dp Width - Exact VS Code Left Dock)

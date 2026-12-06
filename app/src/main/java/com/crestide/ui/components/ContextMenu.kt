@@ -34,24 +34,7 @@ import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import com.crestide.icons.CrestIcons
-import com.crestide.ui.theme.CrestAccentPrimary
-import com.crestide.ui.theme.CrestAccentRed
-import com.crestide.ui.theme.CrestBorder
-import com.crestide.ui.theme.CrestKeyBorder
-import com.crestide.ui.theme.CrestSurface
-import com.crestide.ui.theme.CrestTextActive
-import com.crestide.ui.theme.CrestTextPrimary
-import com.crestide.ui.theme.CrestTextSecondary
-
-// =============================================================================
-// ZED-INSPIRED MINIMALIST CONTEXT MENU TOKENS
-// =============================================================================
-private val MenuBackground = CrestSurface
-private val MenuBorder = CrestKeyBorder
-private val MenuSeparator = CrestBorder.copy(alpha = 0.75f)
-private val MenuHoverBg = Color.White.copy(alpha = 0.08f)
-private val MenuDestructiveHoverBg = CrestAccentRed.copy(alpha = 0.14f)
-private val MenuDisabledFg = CrestTextSecondary.copy(alpha = 0.5f)
+import com.crestide.ui.theme.LocalCrestColors
 
 /**
  * Zed-style minimalist Context Menu for Crest-IDE.
@@ -70,6 +53,7 @@ fun ContextMenu(
 ) {
     if (!expanded) return
 
+    val colors = LocalCrestColors.current
     val density = LocalDensity.current
     val positionProvider = remember(offset, density) {
         ContextMenuPositionProvider(offset = offset, density = density)
@@ -87,8 +71,8 @@ fun ContextMenu(
                 .heightIn(max = 380.dp)
                 .shadow(elevation = 8.dp, shape = menuShape, clip = false)
                 .clip(menuShape)
-                .background(MenuBackground, menuShape)
-                .border(1.dp, MenuBorder, menuShape)
+                .background(colors.surface, menuShape)
+                .border(1.dp, colors.buttonSecondaryBorder, menuShape)
                 .padding(vertical = 6.dp)
                 .width(IntrinsicSize.Max)
                 .verticalScroll(rememberScrollState()),
@@ -153,26 +137,28 @@ fun ContextMenuItem(
     isChecked: Boolean? = null,
     enabled: Boolean = true
 ) {
+    val colors = LocalCrestColors.current
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
 
     val itemShape = RoundedCornerShape(4.dp)
+    val disabledFg = colors.textSecondary.copy(alpha = 0.5f)
     val rowBg = when {
         !enabled || !isPressed -> Color.Transparent
-        isDestructive -> MenuDestructiveHoverBg
-        else -> MenuHoverBg
+        isDestructive -> colors.accentRed.copy(alpha = 0.14f)
+        else -> colors.textActive.copy(alpha = 0.08f)
     }
     val textColor = when {
-        !enabled -> MenuDisabledFg
-        isDestructive -> CrestAccentRed
-        isPressed -> CrestTextActive
-        else -> CrestTextPrimary
+        !enabled -> disabledFg
+        isDestructive -> colors.accentRed
+        isPressed -> colors.textActive
+        else -> colors.textPrimary
     }
     val iconColor = when {
-        !enabled -> MenuDisabledFg
-        isDestructive -> CrestAccentRed
-        isPressed -> CrestTextActive
-        else -> CrestTextSecondary
+        !enabled -> disabledFg
+        isDestructive -> colors.accentRed
+        isPressed -> colors.textActive
+        else -> colors.textSecondary
     }
 
     Row(
@@ -200,7 +186,7 @@ fun ContextMenuItem(
                     Icon(
                         imageVector = CrestIcons.Check,
                         contentDescription = null,
-                        tint = CrestAccentPrimary,
+                        tint = colors.accentPrimary,
                         modifier = Modifier.size(14.dp)
                     )
                 }
@@ -232,7 +218,7 @@ fun ContextMenuItem(
             Spacer(modifier = Modifier.width(14.dp))
             Text(
                 text = shortcut,
-                color = if (enabled) CrestTextSecondary.copy(alpha = 0.75f) else MenuDisabledFg,
+                color = if (enabled) colors.textSecondary.copy(alpha = 0.75f) else disabledFg,
                 fontSize = 11.5.sp,
                 fontFamily = FontFamily.Monospace,
                 maxLines = 1
@@ -248,11 +234,12 @@ fun ContextMenuItem(
 fun ContextMenuSeparator(
     modifier: Modifier = Modifier
 ) {
+    val colors = LocalCrestColors.current
     Box(
         modifier = modifier
             .fillMaxWidth()
             .padding(vertical = 4.dp)
             .height(1.dp)
-            .background(MenuSeparator)
+            .background(colors.border.copy(alpha = 0.75f))
     )
 }

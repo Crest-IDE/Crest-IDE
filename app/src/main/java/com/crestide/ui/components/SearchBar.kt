@@ -26,7 +26,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalFocusManager
@@ -39,19 +38,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.crestide.icons.CrestIcons
+import com.crestide.ui.theme.LocalCrestColors
 
 /**
- * Shared VS Code Classic visual tokens for all search & filter inputs in Crest IDE.
+ * Shared layout defaults for all search & filter inputs in Crest IDE.
  */
 object SearchBarDefaults {
-    val InputBg = Color(0xFF313131)
-    val InputBorder = Color(0xFF3C3C3C)
-    val FocusBorder = Color(0xFF007ACC)
-    val TextColor = Color(0xFFFFFFFF)
-    val PlaceholderColor = Color(0xFF858585)
-    val IconInactive = Color(0xFF858585)
-    val IconActive = Color(0xFFCCCCCC)
-
     val Shape = RoundedCornerShape(2.dp)
     val Height = 34.dp
     val SearchIconSize = 16.dp
@@ -79,6 +71,7 @@ fun SearchBar(
     trailingActions: (@Composable RowScope.() -> Unit)? = null
 ) {
     var isFocused by remember { mutableStateOf(false) }
+    val colors = LocalCrestColors.current
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
 
@@ -102,8 +95,8 @@ fun SearchBar(
                 .then(inputModifier)
                 .onFocusChanged { isFocused = it.isFocused },
             singleLine = true,
-            textStyle = searchTextStyle(),
-            cursorBrush = SolidColor(SearchBarDefaults.FocusBorder),
+            textStyle = searchTextStyle(colors.textActive),
+            cursorBrush = SolidColor(colors.focusBorder),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = searchKeyboardActions(onSearch, dismissKeyboardOnSearch, focusManager, keyboardController)
         )
@@ -129,6 +122,7 @@ fun SearchBar(
     trailingActions: (@Composable RowScope.() -> Unit)? = null
 ) {
     var isFocused by remember { mutableStateOf(false) }
+    val colors = LocalCrestColors.current
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
 
@@ -151,16 +145,16 @@ fun SearchBar(
                 .then(inputModifier)
                 .onFocusChanged { isFocused = it.isFocused },
             singleLine = true,
-            textStyle = searchTextStyle(),
-            cursorBrush = SolidColor(SearchBarDefaults.FocusBorder),
+            textStyle = searchTextStyle(colors.textActive),
+            cursorBrush = SolidColor(colors.focusBorder),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = searchKeyboardActions(onSearch, dismissKeyboardOnSearch, focusManager, keyboardController)
         )
     }
 }
 
-private fun searchTextStyle() = TextStyle(
-    color = SearchBarDefaults.TextColor,
+private fun searchTextStyle(textColor: androidx.compose.ui.graphics.Color) = TextStyle(
+    color = textColor,
     fontSize = SearchBarDefaults.TextSize,
     fontFamily = FontFamily.SansSerif
 )
@@ -192,14 +186,16 @@ private fun SearchBarShell(
     trailingActions: (@Composable RowScope.() -> Unit)?,
     textField: @Composable (Modifier) -> Unit
 ) {
+    val colors = LocalCrestColors.current
+
     Row(
         modifier = modifier
             .fillMaxWidth()
             .height(SearchBarDefaults.Height)
-            .background(SearchBarDefaults.InputBg, SearchBarDefaults.Shape)
+            .background(colors.inputBg, SearchBarDefaults.Shape)
             .border(
                 width = 1.dp,
-                color = if (isFocused) SearchBarDefaults.FocusBorder else SearchBarDefaults.InputBorder,
+                color = if (isFocused) colors.focusBorder else colors.inputBorder,
                 shape = SearchBarDefaults.Shape
             )
             .padding(horizontal = 8.dp),
@@ -209,7 +205,7 @@ private fun SearchBarShell(
             Icon(
                 imageVector = leadingIcon,
                 contentDescription = null,
-                tint = if (isFocused) SearchBarDefaults.IconActive else SearchBarDefaults.IconInactive,
+                tint = if (isFocused) colors.textPrimary else colors.textSecondary,
                 modifier = Modifier.size(SearchBarDefaults.SearchIconSize)
             )
             Spacer(modifier = Modifier.width(6.dp))
@@ -222,7 +218,7 @@ private fun SearchBarShell(
             if (isEmpty) {
                 Text(
                     text = placeholder,
-                    color = SearchBarDefaults.PlaceholderColor,
+                    color = colors.textSecondary,
                     fontSize = SearchBarDefaults.TextSize,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -239,7 +235,7 @@ private fun SearchBarShell(
                 Icon(
                     imageVector = CrestIcons.Close,
                     contentDescription = "Clear search",
-                    tint = SearchBarDefaults.IconInactive,
+                    tint = colors.textSecondary,
                     modifier = Modifier.size(SearchBarDefaults.ClearIconSize)
                 )
             }

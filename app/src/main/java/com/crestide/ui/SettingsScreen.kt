@@ -28,8 +28,8 @@ import com.crestide.core.settings.SettingsManager
 import com.crestide.ui.components.ModalDialog
 import com.crestide.ui.components.settings.SettingRow
 import com.crestide.ui.components.settings.SettingsSearchBar
-import com.crestide.ui.components.settings.SettingsTokens
 import com.crestide.ui.components.settings.SettingsTopBar
+import com.crestide.ui.theme.LocalCrestColors
 import kotlin.math.abs
 
 /**
@@ -46,6 +46,7 @@ fun SettingsScreen(
     onOpenJson: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val colors = LocalCrestColors.current
     val context = LocalContext.current
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -94,7 +95,7 @@ fun SettingsScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(SettingsTokens.Bg)
+            .background(colors.background)
             .navigationBarsPadding()
             .imePadding()
             .nestedScroll(nestedScrollConnection)
@@ -139,7 +140,7 @@ fun SettingsScreen(
                         "No settings have been modified from defaults."
                     else
                         "No settings found matching '$searchQuery'.",
-                    color = SettingsTokens.Description,
+                    color = colors.textMuted,
                     fontSize = 13.sp
                 )
             }
@@ -153,12 +154,12 @@ fun SettingsScreen(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .background(SettingsTokens.Bg)
+                                .background(colors.background)
                                 .padding(start = 14.dp, end = 14.dp, top = 18.dp, bottom = 6.dp)
                         ) {
                             Text(
                                 text = category,
-                                color = SettingsTokens.HeaderForeground,
+                                color = colors.headerForeground,
                                 fontSize = 16.sp,
                                 fontWeight = FontWeight.SemiBold
                             )

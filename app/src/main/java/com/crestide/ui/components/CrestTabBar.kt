@@ -19,7 +19,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.crestide.core.model.FileTypeRegistry
 import com.crestide.icons.CrestIcons
-import com.crestide.ui.theme.*
+import com.crestide.ui.theme.LocalCrestColors
 
 data class CrestTabItem(
     val id: String,
@@ -39,18 +39,20 @@ fun CrestTabBar(
     onTabSelect: (String) -> Unit = {},
     onTabClose: (String) -> Unit = {}
 ) {
+    val colors = LocalCrestColors.current
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .height(36.dp)
-            .background(CrestSurfaceHeader)
+            .background(colors.surfaceHeader)
             .horizontalScroll(rememberScrollState()),
         verticalAlignment = Alignment.CenterVertically
     ) {
         tabs.forEach { tab ->
             val isActive = tab.id == activeTabId
-            val bgColor = if (isActive) CrestTabActiveBg else CrestTabInactiveBg
-            val textColor = if (isActive) CrestTextActive else CrestTextSecondary
+            val bgColor = if (isActive) colors.tabActiveBg else colors.tabInactiveBg
+            val textColor = if (isActive) colors.textActive else colors.textSecondary
 
             Row(
                 modifier = Modifier
@@ -72,7 +74,7 @@ fun CrestTabBar(
 
                 Text(
                     text = tab.title,
-                    color = if (tab.isOrphaned) androidx.compose.ui.graphics.Color(0xFFF14C4C) else textColor,
+                    color = if (tab.isOrphaned) colors.accentRed else textColor,
                     fontSize = 13.sp,
                     fontStyle = if (tab.isOrphaned) FontStyle.Italic else FontStyle.Normal,
                     textDecoration = if (tab.isOrphaned) TextDecoration.LineThrough else null,
@@ -91,13 +93,13 @@ fun CrestTabBar(
                             modifier = Modifier
                                 .size(8.dp)
                                 .clip(CircleShape)
-                                .background(CrestTextActive)
+                                .background(colors.textActive)
                         )
                     } else {
                         Icon(
                             imageVector = CrestIcons.Close,
                             contentDescription = "Close Tab",
-                            tint = CrestTextSecondary,
+                            tint = colors.textSecondary,
                             modifier = Modifier.size(14.dp)
                         )
                     }

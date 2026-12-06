@@ -10,7 +10,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.crestide.ui.theme.*
+import com.crestide.ui.theme.LocalCrestColors
 
 @Composable
 fun CrestStatusBar(
@@ -19,11 +19,14 @@ fun CrestStatusBar(
     language: String = "JavaScript",
     encoding: String = "UTF-8"
 ) {
+    val colors = LocalCrestColors.current
+    val statusBarFg = if (colors.isDark) colors.textActive else androidx.compose.ui.graphics.Color.White
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .height(24.dp)
-            .background(CrestAccentPrimary)
+            .background(colors.accentPrimary)
             .padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
@@ -33,7 +36,7 @@ fun CrestStatusBar(
             Icon(
                 imageVector = CrestIcons.SourceControl,
                 contentDescription = null,
-                tint = CrestTextActive,
+                tint = statusBarFg,
                 modifier = Modifier.size(13.dp)
             )
 
@@ -41,7 +44,7 @@ fun CrestStatusBar(
 
             Text(
                 text = branchName,
-                color = CrestTextActive,
+                color = statusBarFg,
                 fontSize = 11.sp
             )
 
@@ -49,7 +52,7 @@ fun CrestStatusBar(
 
             Text(
                 text = "0 ⊗ 0 ⚠️",
-                color = CrestTextActive,
+                color = statusBarFg,
                 fontSize = 11.sp
             )
         }
@@ -58,7 +61,7 @@ fun CrestStatusBar(
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 text = lineCol,
-                color = CrestTextActive,
+                color = statusBarFg,
                 fontSize = 11.sp
             )
 
@@ -66,7 +69,7 @@ fun CrestStatusBar(
 
             Text(
                 text = encoding,
-                color = CrestTextActive,
+                color = statusBarFg,
                 fontSize = 11.sp
             )
 
@@ -74,7 +77,7 @@ fun CrestStatusBar(
 
             Text(
                 text = language,
-                color = CrestTextActive,
+                color = statusBarFg,
                 fontSize = 11.sp
             )
         }

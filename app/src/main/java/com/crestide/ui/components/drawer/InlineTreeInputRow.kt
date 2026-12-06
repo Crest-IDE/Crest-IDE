@@ -14,7 +14,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
@@ -28,6 +27,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
 import com.crestide.core.model.FileTypeRegistry
 import com.crestide.icons.CrestIcons
+import com.crestide.ui.theme.LocalCrestColors
 import com.crestide.workspace.WorkspaceManager
 import java.io.File
 
@@ -78,6 +78,8 @@ fun InlineTreeInputRow(
         focusRequester.requestFocus()
     }
 
+    val colors = LocalCrestColors.current
+
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -98,7 +100,7 @@ fun InlineTreeInputRow(
                     Icon(
                         imageVector = CrestIcons.ChevronRight,
                         contentDescription = null,
-                        tint = DrawerTheme.ActivityBarInactive,
+                        tint = colors.textSecondary,
                         modifier = Modifier.size(17.dp)
                     )
                 } else {
@@ -114,12 +116,12 @@ fun InlineTreeInputRow(
 
             Spacer(modifier = Modifier.width(6.dp))
 
-            val borderColor = if (validationError != null) DrawerTheme.ErrorBorder else DrawerTheme.FocusBorder
+            val borderColor = if (validationError != null) colors.errorBorder else colors.focusBorder
             Box(
                 modifier = Modifier
                     .weight(1f)
                     .height(26.dp)
-                    .background(DrawerTheme.InputBg, RoundedCornerShape(2.dp))
+                    .background(colors.inputBg, RoundedCornerShape(2.dp))
                     .border(1.dp, borderColor, RoundedCornerShape(2.dp))
                     .padding(horizontal = 6.dp),
                 contentAlignment = Alignment.CenterStart
@@ -142,11 +144,11 @@ fun InlineTreeInputRow(
                         .focusRequester(focusRequester),
                     singleLine = true,
                     textStyle = TextStyle(
-                        color = Color.White,
+                        color = colors.textActive,
                         fontSize = 13.sp,
                         fontFamily = FontFamily.Default
                     ),
-                    cursorBrush = SolidColor(DrawerTheme.FocusBorder),
+                    cursorBrush = SolidColor(colors.focusBorder),
                     keyboardOptions = KeyboardOptions(
                         imeAction = ImeAction.Done
                     ),
@@ -183,13 +185,13 @@ fun InlineTreeInputRow(
                 Box(
                     modifier = Modifier
                         .widthIn(max = 240.dp)
-                        .background(DrawerTheme.ErrorTooltipBg, RoundedCornerShape(2.dp))
-                        .border(1.dp, DrawerTheme.ErrorBorder, RoundedCornerShape(2.dp))
+                        .background(colors.errorTooltipBg, RoundedCornerShape(2.dp))
+                        .border(1.dp, colors.errorBorder, RoundedCornerShape(2.dp))
                         .padding(horizontal = 8.dp, vertical = 4.dp)
                 ) {
                     Text(
                         text = validationError!!,
-                        color = Color(0xFFCCCCCC),
+                        color = colors.textPrimary,
                         fontSize = 11.5.sp,
                         lineHeight = 14.sp
                     )

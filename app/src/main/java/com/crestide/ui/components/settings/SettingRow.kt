@@ -24,6 +24,7 @@ import com.crestide.icons.CrestIcons
 import com.crestide.ui.components.ContextMenu
 import com.crestide.ui.components.ContextMenuItem
 import com.crestide.ui.components.ContextMenuSeparator
+import com.crestide.ui.theme.LocalCrestColors
 
 /**
  * Individual VS Code-style setting item row with modified indicator, context menu, and control.
@@ -36,13 +37,14 @@ internal fun SettingRow(
     onValueChange: (Any) -> Unit,
     onReset: () -> Unit
 ) {
+    val colors = LocalCrestColors.current
     val context = LocalContext.current
     var showActionMenu by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(SettingsTokens.Bg)
+            .background(colors.background)
     ) {
         Row(
             modifier = Modifier
@@ -53,7 +55,7 @@ internal fun SettingRow(
                 modifier = Modifier
                     .width(3.dp)
                     .height(64.dp)
-                    .background(if (isModified) SettingsTokens.ModifiedIndicator else Color.Transparent)
+                    .background(if (isModified) colors.accentPrimary else Color.Transparent)
             )
 
             Spacer(modifier = Modifier.width(11.dp))
@@ -69,7 +71,7 @@ internal fun SettingRow(
                 ) {
                     Text(
                         text = definition.title,
-                        color = SettingsTokens.HeaderForeground,
+                        color = colors.headerForeground,
                         fontSize = 13.5.sp,
                         fontWeight = FontWeight.SemiBold
                     )
@@ -78,7 +80,7 @@ internal fun SettingRow(
 
                     Text(
                         text = definition.key,
-                        color = SettingsTokens.BadgeFg,
+                        color = colors.textSecondary,
                         fontFamily = FontFamily.Monospace,
                         fontSize = 11.sp,
                         maxLines = 1,
@@ -95,7 +97,7 @@ internal fun SettingRow(
                             Icon(
                                 imageVector = if (isModified) CrestIcons.RotateCcw else CrestIcons.Ellipsis,
                                 contentDescription = if (isModified) "Reset Setting" else "More",
-                                tint = if (isModified) SettingsTokens.ModifiedIndicator else SettingsTokens.BadgeFg,
+                                tint = if (isModified) colors.accentPrimary else colors.textSecondary,
                                 modifier = Modifier.size(15.dp)
                             )
                         }
@@ -142,7 +144,7 @@ internal fun SettingRow(
 
                 Text(
                     text = definition.description,
-                    color = SettingsTokens.Description,
+                    color = colors.textMuted,
                     fontSize = 12.sp,
                     lineHeight = 16.sp
                 )
@@ -180,6 +182,6 @@ internal fun SettingRow(
             }
         }
 
-        HorizontalDivider(color = SettingsTokens.RowDivider, thickness = 1.dp)
+        HorizontalDivider(color = colors.rowDivider, thickness = 1.dp)
     }
 }
