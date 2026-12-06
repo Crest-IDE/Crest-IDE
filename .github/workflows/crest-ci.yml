@@ -13,6 +13,10 @@ on:
       - '.github/PULL_REQUEST_TEMPLATE.md'
       - 'LICENSE'
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
@@ -30,9 +34,27 @@ jobs:
         with:
           java-version: '17'
           distribution: temurin
-          cache: gradle
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Resolve Mythic-Editor Revision
+        id: mythic
+        run: |
+          set -euo pipefail
+          SHA="$(git ls-remote https://github.com/Crest-IDE/Mythic-Editor.git HEAD | awk '{print $1}')"
+          test -n "$SHA"
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Editor Core Assets
+        id: cache-editor
+        uses: actions/cache@v4
+        with:
+          path: app/src/main/assets/editor
+          key: editor-core-${{ runner.os }}-${{ hashFiles('editor-core/**') }}-${{ steps.mythic.outputs.sha }}
 
       - name: Set up Node.js
+        if: steps.cache-editor.outputs.cache-hit != 'true'
         uses: actions/setup-node@v4
         with:
           node-version: 20
@@ -40,15 +62,17 @@ jobs:
           cache-dependency-path: editor-core/package-lock.json
 
       - name: Clone Mythic Editor Engine
+        if: steps.cache-editor.outputs.cache-hit != 'true'
         run: |
-          git clone --depth 1 https://github.com/Crest-IDE/Mythic-Editor.git ../Mythic-Editor
+          git clone --depth 1 --single-branch https://github.com/Crest-IDE/Mythic-Editor.git ../Mythic-Editor
 
       - name: Build Editor Core
+        if: steps.cache-editor.outputs.cache-hit != 'true'
         working-directory: editor-core
         env:
           NODE_OPTIONS: "--max-old-space-size=4096"
         run: |
-          npm ci
+          npm ci --prefer-offline --no-audit --no-fund
           npm run build
 
       - name: Decode Release Keystore
@@ -73,7 +97,7 @@ jobs:
           test -n "$RELEASE_KEYSTORE_PASSWORD"
           test -n "$RELEASE_KEY_ALIAS"
           test -n "$RELEASE_KEY_PASSWORD"
-          ./gradlew --build-cache :app:assembleRelease
+          ./gradlew --build-cache --no-daemon :app:assembleRelease
 
       - name: Verify APK Signature
         run: |
@@ -94,6 +118,13 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+      - name: Cache Python Packages
+        if: success() && secrets.BOT_TOKEN != '' && secrets.CHAT_ID != ''
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/pip
+          key: pip-telegram-${{ runner.os }}-python-telegram-bot
+
       - name: Send APK to Telegram
         if: success()
         env:
@@ -107,7 +138,7 @@ jobs:
             echo "[-] BOT_TOKEN or CHAT_ID not set, skipping Telegram upload."
             exit 0
           fi
-          pip3 install python-telegram-bot
+          pip3 install --quiet --disable-pip-version-check python-telegram-bot
           export COMMIT_MSG="$(git log -1 --pretty=format:"%s")"
           python3 scripts/telegram_upload.py app/build/outputs/apk/release/app-release.apk
 
