@@ -156,15 +156,15 @@ fun CrestTopBar(
 
             IconButton(
                 onClick = { showMenu = true },
-                modifier = Modifier
-                    .size(32.dp)
-                    .menuTriggerHighlight(showMenu)
+                modifier = Modifier.size(32.dp)
             ) {
                 Icon(
                     imageVector = CrestIcons.KebabVertical,
                     contentDescription = "More Actions",
                     tint = if (showMenu) colors.textActive else colors.textPrimary,
-                    modifier = Modifier.size(18.dp)
+                    modifier = Modifier
+                        .menuTriggerHighlight(showMenu)
+                        .size(18.dp)
                 )
             }
 

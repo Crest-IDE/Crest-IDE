@@ -38,19 +38,24 @@ import com.crestide.icons.CrestIcons
 import com.crestide.ui.theme.LocalCrestColors
 
 /**
- * Highlights a menu-trigger button (Zed / VS Code style) while its associated menu is open.
+ * Highlights an icon tightly (Zed style: icon + compact padding) while its associated menu is open.
  */
 @Composable
 fun Modifier.menuTriggerHighlight(
     isOpen: Boolean,
-    cornerRadius: Dp = 4.dp
+    cornerRadius: Dp = 4.dp,
+    padding: Dp = 3.dp
 ): Modifier {
-    if (!isOpen) return this
     val colors = LocalCrestColors.current
     val shape = RoundedCornerShape(cornerRadius)
-    return this
-        .clip(shape)
-        .background(colors.textPrimary.copy(alpha = 0.14f), shape)
+    return if (isOpen) {
+        this
+            .clip(shape)
+            .background(colors.textPrimary.copy(alpha = 0.14f), shape)
+            .padding(padding)
+    } else {
+        this.padding(padding)
+    }
 }
 
 /**

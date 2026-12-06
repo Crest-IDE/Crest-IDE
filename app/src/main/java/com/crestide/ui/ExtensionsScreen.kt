@@ -347,15 +347,15 @@ private fun ExtensionsOverflowMenu(
     Box {
         IconButton(
             onClick = { expanded = true },
-            modifier = Modifier
-                .size(32.dp)
-                .menuTriggerHighlight(expanded)
+            modifier = Modifier.size(32.dp)
         ) {
             Icon(
                 imageVector = CrestIcons.KebabVertical,
                 contentDescription = "More Extension Actions",
                 tint = if (expanded) colors.textActive else colors.textPrimary,
-                modifier = Modifier.size(18.dp)
+                modifier = Modifier
+                    .menuTriggerHighlight(expanded)
+                    .size(18.dp)
             )
         }
 
@@ -416,11 +416,12 @@ private fun ExtensionFilterMenuButton(
     Box {
         IconButton(
             onClick = { expanded = true },
-            modifier = Modifier
-                .size(24.dp)
-                .menuTriggerHighlight(expanded)
+            modifier = Modifier.size(24.dp)
         ) {
-            Box(contentAlignment = Alignment.Center) {
+            Box(
+                modifier = Modifier.menuTriggerHighlight(expanded),
+                contentAlignment = Alignment.Center
+            ) {
                 Icon(
                     imageVector = CrestIcons.Filter,
                     contentDescription = "Filter Extensions (${selected.label})",

@@ -93,9 +93,7 @@ internal fun SettingRow(
                     Box {
                         IconButton(
                             onClick = { showActionMenu = true },
-                            modifier = Modifier
-                                .size(24.dp)
-                                .menuTriggerHighlight(showActionMenu)
+                            modifier = Modifier.size(24.dp)
                         ) {
                             Icon(
                                 imageVector = if (isModified) CrestIcons.RotateCcw else CrestIcons.Ellipsis,
@@ -105,7 +103,9 @@ internal fun SettingRow(
                                     showActionMenu -> colors.textActive
                                     else -> colors.textSecondary
                                 },
-                                modifier = Modifier.size(15.dp)
+                                modifier = Modifier
+                                    .menuTriggerHighlight(showActionMenu)
+                                    .size(15.dp)
                             )
                         }
 

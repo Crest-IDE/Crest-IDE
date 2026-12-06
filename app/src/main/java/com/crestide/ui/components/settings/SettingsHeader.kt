@@ -83,15 +83,15 @@ internal fun SettingsTopBar(
             Box {
                 IconButton(
                     onClick = { showTopMenu = true },
-                    modifier = Modifier
-                        .size(32.dp)
-                        .menuTriggerHighlight(showTopMenu)
+                    modifier = Modifier.size(32.dp)
                 ) {
                     Icon(
                         imageVector = CrestIcons.KebabVertical,
                         contentDescription = "More Actions",
                         tint = if (showTopMenu) colors.textActive else colors.textPrimary,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier
+                            .menuTriggerHighlight(showTopMenu)
+                            .size(18.dp)
                     )
                 }
 
@@ -159,9 +159,7 @@ internal fun SettingsSearchBar(
                 Box {
                     IconButton(
                         onClick = { showSearchFilterMenu = true },
-                        modifier = Modifier
-                            .size(24.dp)
-                            .menuTriggerHighlight(showSearchFilterMenu)
+                        modifier = Modifier.size(24.dp)
                     ) {
                         Icon(
                             imageVector = CrestIcons.Filter,
@@ -171,7 +169,9 @@ internal fun SettingsSearchBar(
                                 showSearchFilterMenu -> colors.textActive
                                 else -> colors.textSecondary
                             },
-                            modifier = Modifier.size(15.dp)
+                            modifier = Modifier
+                                .menuTriggerHighlight(showSearchFilterMenu)
+                                .size(15.dp)
                         )
                     }
 
