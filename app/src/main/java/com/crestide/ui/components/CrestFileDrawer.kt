@@ -55,6 +55,7 @@ fun CrestFileDrawer(
     workspaceDir: File? = null,
     fileClipboard: FileClipboardItem? = null,
     onFileSelect: (FileTreeItem) -> Unit = {},
+    onMatchSelect: (path: String, line: Int, col: Int) -> Unit = { _, _, _ -> },
     onCreateItem: (parentDir: File?, name: String, isFolder: Boolean) -> Unit = { _, _, _ -> },
     onRenameItem: (item: FileTreeItem, newName: String) -> Unit = { _, _ -> },
     onCutItem: (FileTreeItem) -> Unit = {},
@@ -134,7 +135,9 @@ fun CrestFileDrawer(
                 SideBarView.SEARCH -> {
                     SearchPane(
                         fileList = fileList,
-                        onFileSelect = onFileSelect
+                        workspaceRootPath = workspaceDir?.absolutePath,
+                        onFileSelect = onFileSelect,
+                        onMatchSelect = onMatchSelect
                     )
                 }
                 SideBarView.SOURCE_CONTROL -> {

@@ -1,37 +1,13 @@
 package com.crestide.ui.components.drawer
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.Text
-import com.crestide.icons.CrestIcons
-import com.crestide.ui.components.SearchBar
-import com.crestide.ui.components.SearchBarDefaults
 import androidx.compose.runtime.*
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.withContext
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -39,29 +15,28 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import com.crestide.core.filesystem.GlobMatcher
-import com.crestide.core.model.FileTypeRegistry
 import com.crestide.core.settings.SettingsManager
 import com.crestide.ui.components.FileTreeItem
+import com.crestide.ui.components.SearchBar
 import com.crestide.ui.theme.LocalCrestColors
+import com.crestide.workspace.TextSearchOptions
+import com.crestide.workspace.TextSearchSummary
+import com.crestide.workspace.WorkspaceTextSearch
+import kotlinx.coroutines.delay
 import kotlin.math.abs
 
 /**
- * VS Code Search Pane.
- * Supports:
- * - Substring and glob search across workspace files
- * - Toggle search details ("files to include", "files to exclude")
- * - "Use Exclude Settings and Ignore Files" toggle button (inherits files.exclude & search.exclude)
- * - Keyboard dismissal on scrolling and outer tap gestures
+ * VS Code-style Search View Pane.
+ * Coordinates search query state, debounced workspace text search execution,
+ * search controls, and grouped file/match results rendering.
  */
 @Composable
 fun SearchPane(
     fileList: List<FileTreeItem>,
-    onFileSelect: (FileTreeItem) -> Unit,
+    workspaceRootPath: String? = null,
+    @Suppress("UNUSED_PARAMETER") onFileSelect: (FileTreeItem) -> Unit = {},
+    onMatchSelect: (path: String, line: Int, col: Int) -> Unit = { _, _, _ -> },
     modifier: Modifier = Modifier
 ) {
     val colors = LocalCrestColors.current
@@ -69,8 +44,9 @@ fun SearchPane(
     val settingsManager = remember { SettingsManager(context) }
 
     var searchQuery by remember { mutableStateOf("") }
-    var isIncludeFocused by remember { mutableStateOf(false) }
-    var isExcludeFocused by remember { mutableStateOf(false) }
+    var caseSensitive by remember { mutableStateOf(false) }
+    var wholeWord by remember { mutableStateOf(false) }
+    var useRegex by remember { mutableStateOf(false) }
 
     var showDetails by remember { mutableStateOf(false) }
     var filesToInclude by remember { mutableStateOf("") }
@@ -78,19 +54,23 @@ fun SearchPane(
     var useExcludeSettings by remember { mutableStateOf(settingsManager.isSearchUseIgnoreFiles()) }
 
     var isSearching by remember { mutableStateOf(false) }
-    var filteredFiles by remember { mutableStateOf<List<FileTreeItem>>(emptyList()) }
+    var searchSummary by remember { mutableStateOf(TextSearchSummary(emptyList(), 0, false)) }
     var searchTrigger by remember { mutableLongStateOf(0L) }
+    var collapsedFiles by remember(searchSummary.fileResults) { mutableStateOf<Set<String>>(emptySet()) }
 
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
+    val dismissKeyboard: () -> Unit = {
+        focusManager.clearFocus()
+        keyboardController?.hide()
+    }
 
     val searchListState = rememberLazyListState()
     val searchNestedScrollConnection = remember {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
                 if (abs(available.y) > 1f || abs(available.x) > 1f) {
-                    focusManager.clearFocus()
-                    keyboardController?.hide()
+                    dismissKeyboard()
                 }
                 return Offset.Zero
             }
@@ -101,351 +81,187 @@ fun SearchPane(
         if (useExcludeSettings) settingsManager.getEffectiveSearchExcludes() else emptyMap()
     }
 
+    val allCollapsed = searchSummary.fileResults.isNotEmpty() &&
+        collapsedFiles.size >= searchSummary.fileResults.size
+
+    val resultRows = remember(searchSummary.fileResults, collapsedFiles) {
+        buildList {
+            for (fileResult in searchSummary.fileResults) {
+                val isExpanded = !collapsedFiles.contains(fileResult.filePath)
+                add(SearchResultRow.FileHeader(fileResult = fileResult, isExpanded = isExpanded))
+                if (isExpanded) {
+                    fileResult.matches.forEachIndexed { index, match ->
+                        add(
+                            SearchResultRow.MatchLine(
+                                filePath = fileResult.filePath,
+                                match = match,
+                                matchIndexInFile = index
+                            )
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    val toggleCollapseAll: () -> Unit = {
+        collapsedFiles = if (allCollapsed) {
+            emptySet()
+        } else {
+            searchSummary.fileResults.mapTo(HashSet()) { it.filePath }
+        }
+    }
+
+    val clearSearch: () -> Unit = {
+        searchQuery = ""
+        searchSummary = TextSearchSummary(emptyList(), 0, false)
+        isSearching = false
+        collapsedFiles = emptySet()
+    }
+
     Column(
         modifier = modifier
             .fillMaxSize()
-            .padding(14.dp)
+            .padding(horizontal = 12.dp, vertical = 10.dp)
             .nestedScroll(searchNestedScrollConnection)
             .pointerInput(Unit) {
-                detectTapGestures(onTap = {
-                    focusManager.clearFocus()
-                    keyboardController?.hide()
-                })
+                detectTapGestures(onTap = { dismissKeyboard() })
             }
     ) {
-        // -------------------------------------------------------------
-        // Header (Title + Toggle Details ellipsis)
-        // -------------------------------------------------------------
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(bottom = 10.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = "SEARCH",
-                color = colors.sideBarTitle,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 0.5.sp
-            )
+        SearchHeaderBar(
+            canRefresh = searchQuery.isNotBlank(),
+            canClear = searchQuery.isNotEmpty() || searchSummary.fileResults.isNotEmpty(),
+            hasResults = searchSummary.fileResults.isNotEmpty(),
+            allCollapsed = allCollapsed,
+            showDetails = showDetails,
+            onRefresh = { searchTrigger = System.currentTimeMillis() },
+            onClear = clearSearch,
+            onToggleCollapseAll = toggleCollapseAll,
+            onToggleDetails = { showDetails = !showDetails }
+        )
 
-            IconButton(
-                onClick = { showDetails = !showDetails },
-                modifier = Modifier.size(20.dp)
-            ) {
-                Icon(
-                    imageVector = CrestIcons.Ellipsis,
-                    contentDescription = "Toggle Search Details",
-                    tint = if (showDetails) colors.focusBorder else colors.textSecondary,
-                    modifier = Modifier.size(16.dp)
-                )
-            }
-        }
-
-        // -------------------------------------------------------------
-        // 1. Primary Query Input Box
-        // -------------------------------------------------------------
         SearchBar(
             query = searchQuery,
             onQueryChange = {
                 searchQuery = it
                 searchTrigger = 0L
             },
-            placeholder = "Search in files",
+            placeholder = "Search",
             onSearch = { searchTrigger = System.currentTimeMillis() },
-            onClear = {
-                searchQuery = ""
-                filteredFiles = emptyList()
-                isSearching = false
+            onClear = clearSearch,
+            trailingActions = {
+                SearchOptionsRow(
+                    caseSensitive = caseSensitive,
+                    wholeWord = wholeWord,
+                    useRegex = useRegex,
+                    onToggleCaseSensitive = {
+                        caseSensitive = !caseSensitive
+                        searchTrigger = System.currentTimeMillis()
+                    },
+                    onToggleWholeWord = {
+                        wholeWord = !wholeWord
+                        searchTrigger = System.currentTimeMillis()
+                    },
+                    onToggleUseRegex = {
+                        useRegex = !useRegex
+                        searchTrigger = System.currentTimeMillis()
+                    }
+                )
             }
         )
 
-        // -------------------------------------------------------------
-        // 2. Expandable Search Details (Include/Exclude globs + Toggle)
-        // -------------------------------------------------------------
-        AnimatedVisibility(
-            visible = showDetails,
-            enter = expandVertically() + fadeIn(),
-            exit = shrinkVertically() + fadeOut()
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                // Files to include
-                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text(
-                        text = "files to include",
-                        color = colors.textSecondary,
-                        fontSize = 11.sp
-                    )
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(28.dp)
-                            .background(colors.inputBg, SearchBarDefaults.Shape)
-                            .border(
-                                width = 1.dp,
-                                color = if (isIncludeFocused) colors.focusBorder else colors.inputBorder,
-                                shape = SearchBarDefaults.Shape
-                            )
-                            .padding(horizontal = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        BasicTextField(
-                            value = filesToInclude,
-                            onValueChange = { filesToInclude = it },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .onFocusChanged { isIncludeFocused = it.isFocused },
-                            singleLine = true,
-                            textStyle = TextStyle(color = colors.textActive, fontSize = 11.5.sp),
-                            cursorBrush = SolidColor(colors.focusBorder)
-                        )
-                    }
-                }
-
-                // Files to exclude + Use Exclude Settings toggle icon
-                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text(
-                        text = "files to exclude",
-                        color = colors.textSecondary,
-                        fontSize = 11.sp
-                    )
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(28.dp)
-                            .background(colors.inputBg, SearchBarDefaults.Shape)
-                            .border(
-                                width = 1.dp,
-                                color = if (isExcludeFocused) colors.focusBorder else colors.inputBorder,
-                                shape = SearchBarDefaults.Shape
-                            )
-                            .padding(start = 6.dp, end = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        BasicTextField(
-                            value = filesToExclude,
-                            onValueChange = { filesToExclude = it },
-                            modifier = Modifier
-                                .weight(1f)
-                                .onFocusChanged { isExcludeFocused = it.isFocused },
-                            singleLine = true,
-                            textStyle = TextStyle(color = colors.textActive, fontSize = 11.5.sp),
-                            cursorBrush = SolidColor(colors.focusBorder)
-                        )
-
-                        // ⚙️ "Use Exclude Settings and Ignore Files" toggle button
-                        IconButton(
-                            onClick = {
-                                useExcludeSettings = !useExcludeSettings
-                                settingsManager.set(SettingsManager.KEY_SEARCH_USE_IGNORE_FILES, useExcludeSettings)
-                            },
-                            modifier = Modifier.size(24.dp)
-                        ) {
-                            Icon(
-                                imageVector = CrestIcons.Filter,
-                                contentDescription = "Use Exclude Settings and Ignore Files",
-                                tint = if (useExcludeSettings) colors.focusBorder else colors.textSecondary,
-                                modifier = Modifier.size(15.dp)
-                            )
-                        }
-                    }
-                }
-            }
+        searchSummary.invalidRegexError?.let { errorMsg ->
+            SearchRegexErrorBanner(errorMessage = errorMsg)
         }
 
-        // -------------------------------------------------------------
-        // 3. Debounced Asynchronous Search (Off UI Thread)
-        // -------------------------------------------------------------
-        LaunchedEffect(searchQuery, filesToInclude, filesToExclude, useExcludeSettings, fileList, searchTrigger) {
-            val query = searchQuery.trim()
-            if (query.isEmpty()) {
-                filteredFiles = emptyList()
+        SearchDetailsSection(
+            visible = showDetails,
+            filesToInclude = filesToInclude,
+            onFilesToIncludeChange = {
+                filesToInclude = it
+                searchTrigger = 0L
+            },
+            filesToExclude = filesToExclude,
+            onFilesToExcludeChange = {
+                filesToExclude = it
+                searchTrigger = 0L
+            },
+            useExcludeSettings = useExcludeSettings,
+            onToggleUseExcludeSettings = {
+                useExcludeSettings = !useExcludeSettings
+                settingsManager.set(SettingsManager.KEY_SEARCH_USE_IGNORE_FILES, useExcludeSettings)
+                searchTrigger = System.currentTimeMillis()
+            }
+        )
+
+        LaunchedEffect(
+            searchQuery,
+            caseSensitive,
+            wholeWord,
+            useRegex,
+            filesToInclude,
+            filesToExclude,
+            useExcludeSettings,
+            fileList,
+            workspaceRootPath,
+            searchTrigger
+        ) {
+            if (searchQuery.isBlank()) {
+                searchSummary = TextSearchSummary(emptyList(), 0, false)
                 isSearching = false
                 return@LaunchedEffect
             }
 
             isSearching = true
-            // Debounce typing by 150ms (VS Code delayer style).
-            // If explicitly triggered via IME search button, run immediately.
             if (searchTrigger == 0L) {
                 delay(150)
             }
 
-            val activeExcludes = if (useExcludeSettings) {
-                effectiveExcludes.filter { it.value }.keys.map { GlobMatcher.globToRegex(it) }
-            } else {
-                emptyList()
-            }
-
-            val trimmedInclude = filesToInclude.trim()
-            val includeRegex = if (trimmedInclude.isNotEmpty()) GlobMatcher.globToRegex(trimmedInclude) else null
-
-            val trimmedExclude = filesToExclude.trim()
-            val excludeRegex = if (trimmedExclude.isNotEmpty()) GlobMatcher.globToRegex(trimmedExclude) else null
-
-            val results = withContext(Dispatchers.Default) {
-                val queryLower = query.lowercase()
-                val queryHasSlash = queryLower.contains('/')
-                val matches = ArrayList<FileTreeItem>()
-
-                for (item in fileList) {
-                    if (item.isDirectory) continue
-
-                    // 1. Fast substring search on filename (and path only if query contains '/')
-                    val matchesName = item.name.contains(queryLower, ignoreCase = true)
-                    val matchesPath = if (!matchesName && queryHasSlash) {
-                        item.path.contains(queryLower, ignoreCase = true)
-                    } else {
-                        false
-                    }
-                    if (!matchesName && !matchesPath) continue
-
-                    val path = item.path
-
-                    // 2. Exclude settings (files.exclude & search.exclude)
-                    if (activeExcludes.isNotEmpty()) {
-                        var excluded = false
-                        for (patternRegex in activeExcludes) {
-                            if (patternRegex.containsMatchIn(path)) {
-                                excluded = true
-                                break
-                            }
-                        }
-                        if (excluded) continue
-                    }
-
-                    // 3. User filesToExclude pattern
-                    if (excludeRegex != null && excludeRegex.containsMatchIn(path)) {
-                        continue
-                    }
-
-                    // 4. User filesToInclude pattern
-                    if (includeRegex != null && !includeRegex.containsMatchIn(path)) {
-                        continue
-                    }
-
-                    matches.add(item)
-                    if (matches.size >= 1000) break // Cap results to prevent UI memory pressure
-                }
-                matches.distinctBy { it.path }
-            }
-
-            filteredFiles = results
+            searchSummary = WorkspaceTextSearch.search(
+                query = searchQuery,
+                fileList = fileList,
+                options = TextSearchOptions(
+                    caseSensitive = caseSensitive,
+                    wholeWord = wholeWord,
+                    useRegex = useRegex
+                ),
+                activeExcludes = effectiveExcludes,
+                includeGlob = filesToInclude,
+                excludeGlob = filesToExclude,
+                workspaceRootPath = workspaceRootPath
+            )
             isSearching = false
         }
 
-        // Animated progress line (matches VS Code search progress bar)
         if (isSearching) {
             LinearProgressIndicator(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(2.dp)
-                    .padding(top = 4.dp),
+                    .padding(top = 6.dp)
+                    .height(2.dp),
                 color = colors.focusBorder,
                 trackColor = Color.Transparent
             )
         } else {
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(8.dp))
         }
 
-        Spacer(modifier = Modifier.height(8.dp))
-
-        if (searchQuery.isNotBlank()) {
-            Text(
-                text = "${filteredFiles.size} results in files",
-                color = colors.textSecondary,
-                fontSize = 11.5.sp,
-                modifier = Modifier.padding(bottom = 6.dp)
-            )
-
-            if (filteredFiles.isEmpty() && !isSearching) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .pointerInput(Unit) {
-                            detectTapGestures(onTap = {
-                                focusManager.clearFocus()
-                                keyboardController?.hide()
-                            })
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = "No files found matching '$searchQuery'.",
-                        color = colors.textSecondary,
-                        fontSize = 12.sp
-                    )
-                }
-            } else {
-                LazyColumn(
-                    state = searchListState,
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                    items(
-                        items = filteredFiles,
-                        key = { it.path },
-                        contentType = { "file_search_result" }
-                    ) { item ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    focusManager.clearFocus()
-                                    keyboardController?.hide()
-                                    onFileSelect(item)
-                                }
-                                .padding(vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            val iconData = remember(item.name) { FileTypeRegistry.getFileIcon(item.name) }
-                            Icon(
-                                imageVector = iconData.first,
-                                contentDescription = null,
-                                tint = iconData.second,
-                                modifier = Modifier.size(17.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = item.name,
-                                color = colors.textPrimary,
-                                fontSize = 13.5.sp,
-                                maxLines = 1
-                            )
-                            val parentFolder = remember(item.path) {
-                                val file = java.io.File(item.path)
-                                file.parentFile?.name ?: ""
-                            }
-                            if (parentFolder.isNotEmpty()) {
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = parentFolder,
-                                    color = colors.textSecondary,
-                                    fontSize = 11.sp,
-                                    maxLines = 1
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        } else {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .pointerInput(Unit) {
-                        detectTapGestures(onTap = {
-                            focusManager.clearFocus()
-                            keyboardController?.hide()
-                        })
-                    }
-            )
-        }
+        SearchResultsSection(
+            searchQuery = searchQuery,
+            searchSummary = searchSummary,
+            isSearching = isSearching,
+            allCollapsed = allCollapsed,
+            resultRows = resultRows,
+            listState = searchListState,
+            onToggleCollapseAll = toggleCollapseAll,
+            onToggleFileExpand = { path, isExpanded ->
+                collapsedFiles = if (isExpanded) collapsedFiles + path else collapsedFiles - path
+            },
+            onMatchClick = { path, line, col ->
+                dismissKeyboard()
+                onMatchSelect(path, line, col)
+            },
+            onEmptyAreaTap = dismissKeyboard
+        )
     }
 }

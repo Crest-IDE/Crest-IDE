@@ -374,6 +374,16 @@ class MainActivity : ComponentActivity() {
                                         }
                                     }
                                 },
+                                onMatchSelect = { path, line, col ->
+                                    scope.launch {
+                                        drawerState.close()
+                                    }
+                                    activeFocus = ActiveFocus.MONACO
+                                    viewModel.openFile(File(path), webView)
+                                    webView?.postDelayed({
+                                        MythicBridge.revealLine(webView, line, col)
+                                    }, 150)
+                                },
                                 onCreateItem = { parentDir, name, isFolder ->
                                     viewModel.createNewItemDirect(parentDir, name, isFolder, webView, this@MainActivity)
                                 },
