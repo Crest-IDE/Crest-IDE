@@ -31,7 +31,7 @@ exports.activate = async function(context, crest) {
   async function startServer() {
     status = 'starting';
     const launchScript =
-      'export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:$HOME/.local/bin:$HOME/.npm-global/bin"; ' +
+      'export PATH="/files/bin:${PREFIX:-/files}/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:$HOME/.local/bin:$HOME/.npm-global/bin:$PATH"; ' +
       'if ! command -v pyright-langserver >/dev/null 2>&1; then exit 127; fi; ' +
       'exec pyright-langserver --stdio';
 
