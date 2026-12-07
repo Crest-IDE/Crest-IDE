@@ -97,7 +97,10 @@ fun QuickPickShell(
         }
     }
 
-    LaunchedEffect(Unit) { focusRequester.requestFocus() }
+    LaunchedEffect(Unit) {
+        kotlinx.coroutines.yield()
+        focusRequester.requestFocus()
+    }
     LaunchedEffect(selectedIndex) {
         if (selectedIndex in selectableItems.indices) {
             val visualIndex = entries.indexOf(selectableItems[selectedIndex])
@@ -113,7 +116,12 @@ fun QuickPickShell(
             dismissOnClickOutside = true
         )
     ) {
-        val dialogWindow = (LocalView.current.parent as? DialogWindowProvider)?.window
+        val dialogView = LocalView.current
+        val dialogWindow = remember(dialogView) {
+            generateSequence(dialogView) { it.parent as? android.view.View }
+                .mapNotNull { (it as? DialogWindowProvider)?.window }
+                .firstOrNull()
+        }
         SideEffect { dialogWindow?.setDimAmount(0f) }
 
         DisposableEffect(dialogWindow) {
