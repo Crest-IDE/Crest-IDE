@@ -58,6 +58,7 @@ import { initExtensionHostBridge } from './extensions/ExtensionHostBridge';
   const completionProviders = new Map();
   const pendingCompletionRegistrations = [];
   const pendingCompletionRequests = new Map();
+  const diagnosticsByUri = new Map();
   let nextCompletionRequestId = 1;
   let isHighlighterAttached = false;
   let activeHighlighterGrammar = null;
@@ -166,7 +167,62 @@ import { initExtensionHostBridge } from './extensions/ExtensionHostBridge';
       );
     }
 
+    if (currentFilePath) {
+      applyDiagnosticsToEditor(currentFilePath);
+    }
+
     sendEditorReadyOnce();
+  }
+
+  function normalizeDiagUri(uri) {
+    let norm = String(uri || '').trim();
+    if (norm.startsWith('file://')) norm = norm.slice(7);
+    if (norm.startsWith('/data/user/0/')) norm = norm.replace('/data/user/0/', '/data/data/');
+    return norm;
+  }
+
+  function severityToColor(severity) {
+    switch (Number(severity)) {
+      case 8: return '#F44747'; // Error
+      case 4: return '#CCA700'; // Warning
+      case 2: return '#3794FF'; // Info
+      case 1: return '#888888'; // Hint
+      default: return '#F44747';
+    }
+  }
+
+  function applyDiagnosticsToEditor(filePath) {
+    if (!editorView || !filePath) return;
+    const normCurrent = normalizeDiagUri(filePath);
+    const markers = diagnosticsByUri.get(normCurrent) || [];
+    if (markers.length === 0) {
+      editorView.clearDecorations('crest-diagnostics', 'markers');
+      return;
+    }
+    const buf = editorView.getBuffer();
+    const lineCount = buf.getLineCount();
+    const items = [];
+    for (const m of markers) {
+      const startLine = Math.max(1, Math.min(lineCount, Number(m.startLineNumber) || 1));
+      const endLine = Math.max(startLine, Math.min(lineCount, Number(m.endLineNumber) || startLine));
+      const color = severityToColor(m.severity);
+      for (let line = startLine; line <= endLine; line++) {
+        const lineLen = buf.getLineLength(line);
+        const startCol = line === startLine ? Math.max(1, Number(m.startColumn) || 1) : 1;
+        const endCol = line === endLine
+          ? Math.max(startCol + 1, Number(m.endColumn) || (startCol + 1))
+          : Math.max(startCol + 1, lineLen + 1);
+        items.push({
+          kind: 'squiggle',
+          startLineNumber: line,
+          startColumn: startCol,
+          endColumn: endCol,
+          color
+        });
+      }
+    }
+    editorView.setDecorations('crest-diagnostics', 'markers', items);
+    console.log(`[MythicLSP] Rendered ${items.length} diagnostic squiggle(s) for ${normCurrent}`);
   }
 
   function registerCompletionProviderOnView(handle, languageIds, triggerCharacters, supportsResolve) {
@@ -380,6 +436,19 @@ import { initExtensionHostBridge } from './extensions/ExtensionHostBridge';
       editorView.clearDecorations(extensionId, key);
       return true;
     },
+    setDiagnostics: function(uri, markers) {
+      const normUri = normalizeDiagUri(uri);
+      if (!normUri) return false;
+      if (!Array.isArray(markers) || markers.length === 0) {
+        diagnosticsByUri.delete(normUri);
+      } else {
+        diagnosticsByUri.set(normUri, markers);
+      }
+      if (currentFilePath && normalizeDiagUri(currentFilePath) === normUri) {
+        applyDiagnosticsToEditor(currentFilePath);
+      }
+      return true;
+    },
     disposeExtensionDecorations: function(extensionId) {
       if (!editorView) return false;
       editorView.disposeDecorations(extensionId);
@@ -451,6 +520,7 @@ import { initExtensionHostBridge } from './extensions/ExtensionHostBridge';
           editorView.setLanguage(resolvedLang);
           ensureSyntaxHighlighter(resolvedLang);
         }
+        applyDiagnosticsToEditor(filePath);
         editorView.focus();
       }
       return true;

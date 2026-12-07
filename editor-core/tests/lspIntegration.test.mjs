@@ -81,6 +81,30 @@ const MOCK_LSP_SERVER_SCRIPT = `
         const td = msg.params?.textDocument;
         if (td?.uri) {
           openedDocs.set(td.uri, td.text || '');
+          if (td.uri.includes('diag')) {
+            send({
+              jsonrpc: '2.0',
+              method: 'textDocument/publishDiagnostics',
+              params: {
+                uri: td.uri,
+                diagnostics: [
+                  {
+                    range: { start: { line: 0, character: 4 }, end: { line: 0, character: 9 } },
+                    severity: 1,
+                    source: 'mock-lsp',
+                    code: 'E001',
+                    message: 'Mock syntax error'
+                  },
+                  {
+                    range: { start: { line: 1, character: 0 }, end: { line: 1, character: 6 } },
+                    severity: 2,
+                    source: 'mock-lsp',
+                    message: 'Mock warning'
+                  }
+                ]
+              }
+            });
+          }
         }
       } else if (msg.method === 'textDocument/completion') {
         const delayMs = msg.params?.delayMs || 0;
@@ -129,6 +153,7 @@ const MOCK_LSP_SERVER_SCRIPT = `
 function createMockHost(harness) {
   const childProcesses = new Map(); // pid -> { extensionId, child }
   const registeredProviders = new Map(); // handle -> { extensionId, languageIds, triggerCharacters }
+  const diagnosticsStore = new Map(); // owner -> Map<uri, markers>
   const responseWaiters = new Map(); // id -> { resolve, reject }
   const stderrLog = [];
   let nextPid = 1;
@@ -232,6 +257,28 @@ function createMockHost(harness) {
       return;
     }
 
+    if (msg.proxy === 'MainThreadDiagnostics' && msg.method === 'changeMany') {
+      const scopedOwner = `${msg.extensionId}:${msg.params.owner}`;
+      let ownerMap = diagnosticsStore.get(scopedOwner);
+      if (!ownerMap) {
+        ownerMap = new Map();
+        diagnosticsStore.set(scopedOwner, ownerMap);
+      }
+      for (const entry of msg.params.entries || []) {
+        if (!entry.markers || entry.markers.length === 0) ownerMap.delete(entry.uri);
+        else ownerMap.set(entry.uri, entry.markers);
+      }
+      harness.sendToWorker({ jsonrpc: '2.0', id: msg.id, result: true });
+      return;
+    }
+
+    if (msg.proxy === 'MainThreadDiagnostics' && msg.method === 'clear') {
+      const scopedOwner = `${msg.extensionId}:${msg.params.owner}`;
+      diagnosticsStore.delete(scopedOwner);
+      harness.sendToWorker({ jsonrpc: '2.0', id: msg.id, result: true });
+      return;
+    }
+
     if (msg.id && responseWaiters.has(msg.id)) {
       const { resolve, reject } = responseWaiters.get(msg.id);
       responseWaiters.delete(msg.id);
@@ -272,6 +319,7 @@ function createMockHost(harness) {
   return {
     childProcesses,
     registeredProviders,
+    diagnosticsStore,
     stderrLog,
     callWorker,
     deactivateExtension
@@ -554,4 +602,73 @@ test('Multi-extension process ownership isolation, cancellation, and deactivatio
   await new Promise((r) => setTimeout(r, 30));
   assert.equal(host.childProcesses.size, 0);
   assert.equal(host.registeredProviders.size, 0);
+});
+
+test('Diagnostics pipeline (publishDiagnostics -> DiagnosticCollection -> MainThreadDiagnostics)', async () => {
+  const harness = createWorkerHarness();
+  const host = createMockHost(harness);
+
+  const extSource = `
+    exports.activate = async function(context, crest) {
+      const { processId } = await crest.process.spawn('node', []);
+      const client = crest.lsp.createClient(processId);
+      const collection = crest.languages.createDiagnosticCollection('mock-linter');
+
+      const diagSub = client.onNotification('textDocument/publishDiagnostics', (params) => {
+        if (params && params.uri) {
+          collection.set(params.uri, crest.lsp.convertDiagnostics(params.diagnostics));
+        }
+      });
+
+      await client.sendRequest('initialize', { processId: null, capabilities: {} });
+      await client.sendNotification('initialized', {});
+
+      const openSub = crest.editor.onDidOpen(async (ev) => {
+        await client.sendNotification('textDocument/didOpen', {
+          textDocument: { uri: ev.filePath, languageId: ev.languageId, version: 1, text: 'bad code' }
+        });
+      });
+
+      context.subscriptions.push(collection, diagSub, openSub, client, {
+        dispose: () => crest.process.kill(processId)
+      });
+    };
+  `;
+
+  await host.callWorker({
+    jsonrpc: '2.0',
+    id: 'act_diag',
+    extensionId: 'crest.diag-ext',
+    proxy: 'ExtHostLifecycle',
+    method: 'activate',
+    params: { extensionPath: '/mock', main: 'index.js', source: extSource, token: 'td', hasNetwork: false }
+  });
+
+  harness.sendToWorker({
+    jsonrpc: '2.0',
+    extensionId: 'crest.diag-ext',
+    proxy: 'ExtHostEditor',
+    method: 'onDidOpen',
+    params: { filePath: 'file:///ws/diag_test.py', languageId: 'python' }
+  });
+
+  await new Promise((r) => setTimeout(r, 80));
+
+  const ownerKey = [...host.diagnosticsStore.keys()].find((k) => k.startsWith('crest.diag-ext:mock-linter#'));
+  assert.ok(ownerKey, 'DiagnosticCollection should register owner in MainThreadDiagnostics');
+  const markers = host.diagnosticsStore.get(ownerKey).get('file:///ws/diag_test.py');
+  assert.equal(markers.length, 2);
+  assert.equal(markers[0].severity, 8); // Error
+  assert.equal(markers[0].startLineNumber, 1);
+  assert.equal(markers[0].startColumn, 5);
+  assert.equal(markers[0].endColumn, 10);
+  assert.equal(markers[0].message, 'Mock syntax error');
+  assert.equal(markers[1].severity, 4); // Warning
+  assert.equal(markers[1].startLineNumber, 2);
+
+  // Deactivate extension -> collection.dispose() calls MainThreadDiagnostics.clear
+  host.deactivateExtension('crest.diag-ext');
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(host.diagnosticsStore.size, 0);
+  assert.equal(host.childProcesses.size, 0);
 });

@@ -244,6 +244,18 @@ class MythicBridge(
             }
         }
 
+        fun setDiagnostics(webView: WebView?, uri: String, markers: org.json.JSONArray) {
+            val target = webView ?: activeWebView?.get() ?: return
+            val markersJson = markers.toString()
+            target.post {
+                val jsCode = "if (window.CrestEditorAPI && window.CrestEditorAPI.setDiagnostics) { " +
+                    "window.CrestEditorAPI.setDiagnostics(" +
+                    JSONObject.quote(uri) + ", " +
+                    "JSON.parse(" + JSONObject.quote(markersJson) + ")); }"
+                target.evaluateJavascript(jsCode, null)
+            }
+        }
+
         fun resolveCompletionRequest(
             webView: WebView?,
             requestId: String,

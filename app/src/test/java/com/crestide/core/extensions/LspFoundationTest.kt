@@ -1,6 +1,10 @@
 package com.crestide.core.extensions
 
+import com.crestide.core.diagnostics.MarkerData
+import com.crestide.core.diagnostics.MarkerService
+import com.crestide.core.diagnostics.MarkerSeverity
 import com.crestide.core.extensions.host.CapabilityGranter
+import com.crestide.core.extensions.host.DiagnosticsRpcHandler
 import com.crestide.core.extensions.host.EditorLanguageFeatureTarget
 import com.crestide.core.extensions.host.ExtensionHost
 import com.crestide.core.extensions.host.ExtensionTransport
@@ -379,5 +383,91 @@ class LspFoundationTest {
         langHandler.disposeForExtension("crest.lang-ext")
         assertEquals(listOf(7), unregisteredHandles)
         assertFalse(registeredHandles.isEmpty())
+    }
+
+    @Test
+    fun `diagnostics RPC scopes owners per extension, aggregates markers, and cleans up on deactivate`() {
+        createExtension("crest.diag-a", listOf("editor:decorations"))
+        createExtension("crest.diag-b", listOf("editor:decorations"))
+        val transport = FakeTransport()
+        val registry = ExtensionRegistry(ExtensionScanner(tempFolder.root), emptyList())
+        registry.refresh()
+        val host = ExtensionHost(registry, CapabilityGranter(), transport)
+
+        val markerService = MarkerService()
+        val diagHandler = DiagnosticsRpcHandler(markerService).also { it.register(host) }
+
+        val notifiedUris = mutableListOf<Set<String>>()
+        markerService.addListener { uris -> notifiedUris.add(uris) }
+
+        assertTrue(host.activate("crest.diag-a"))
+        assertTrue(host.activate("crest.diag-b"))
+        val tokenA = transport.outgoingToExtension
+            .first { it.optString("extensionId") == "crest.diag-a" && it.optString("method") == "activate" }
+            .getJSONObject("params").getString("token")
+        val tokenB = transport.outgoingToExtension
+            .first { it.optString("extensionId") == "crest.diag-b" && it.optString("method") == "activate" }
+            .getJSONObject("params").getString("token")
+
+        val respA = host.handleIncomingRpc(
+            RpcRequest(
+                id = "diag_1",
+                extensionId = "crest.diag-a",
+                proxyId = RpcProxyId.MAIN_THREAD_DIAGNOSTICS.value,
+                method = "changeMany",
+                params = JSONObject().apply {
+                    put("owner", "linter")
+                    put("entries", JSONArray().put(JSONObject().apply {
+                        put("uri", "file:///data/user/0/com.crestide/app.py")
+                        put("markers", JSONArray().put(JSONObject().apply {
+                            put("severity", MarkerSeverity.ERROR.value)
+                            put("message", "Syntax error")
+                            put("startLineNumber", 2)
+                            put("startColumn", 1)
+                            put("endLineNumber", 2)
+                            put("endColumn", 8)
+                        }))
+                    }))
+                },
+                authToken = tokenA
+            ).toJson()
+        )
+        assertEquals(null, respA.error)
+
+        val respB = host.handleIncomingRpc(
+            RpcRequest(
+                id = "diag_2",
+                extensionId = "crest.diag-b",
+                proxyId = RpcProxyId.MAIN_THREAD_DIAGNOSTICS.value,
+                method = "changeMany",
+                params = JSONObject().apply {
+                    put("owner", "linter")
+                    put("entries", JSONArray().put(JSONObject().apply {
+                        put("uri", "/data/data/com.crestide/app.py")
+                        put("markers", JSONArray().put(JSONObject().apply {
+                            put("severity", MarkerSeverity.WARNING.value)
+                            put("message", "Unused variable")
+                            put("startLineNumber", 4)
+                            put("startColumn", 5)
+                            put("endLineNumber", 4)
+                            put("endColumn", 9)
+                        }))
+                    }))
+                },
+                authToken = tokenB
+            ).toJson()
+        )
+        assertEquals(null, respB.error)
+
+        // Normalized URI aggregates markers from both extensions independently
+        val combined = markerService.read(uri = "/data/data/com.crestide/app.py")
+        assertEquals(2, combined.size)
+        assertTrue(notifiedUris.any { "/data/data/com.crestide/app.py" in it })
+
+        // Deactivating diag-a clears only diag-a's markers; diag-b remains
+        diagHandler.disposeForExtension("crest.diag-a")
+        val remaining = markerService.read(uri = "/data/data/com.crestide/app.py")
+        assertEquals(1, remaining.size)
+        assertEquals("Unused variable", remaining[0].message)
     }
 }

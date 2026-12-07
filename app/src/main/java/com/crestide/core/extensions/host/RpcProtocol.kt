@@ -13,6 +13,7 @@ enum class RpcProxyId(val value: String) {
     MAIN_THREAD_WORKSPACE("MainThreadWorkspace"),
     MAIN_THREAD_PROCESS("MainThreadProcess"),
     MAIN_THREAD_LANGUAGE_FEATURES("MainThreadLanguageFeatures"),
+    MAIN_THREAD_DIAGNOSTICS("MainThreadDiagnostics"),
     EXT_HOST_LIFECYCLE("ExtHostLifecycle"),
     EXT_HOST_COMMANDS("ExtHostCommands"),
     EXT_HOST_EDITOR("ExtHostEditor"),

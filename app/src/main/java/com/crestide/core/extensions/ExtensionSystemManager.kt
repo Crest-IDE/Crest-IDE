@@ -4,10 +4,12 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import com.crestide.core.commands.CommandRegistry
+import com.crestide.core.diagnostics.MarkerService
 import com.crestide.core.extensions.contributions.CommandContributionApplier
 import com.crestide.core.extensions.contributions.ThemeContributionApplier
 import com.crestide.core.extensions.contributions.ThemeRegistry
 import com.crestide.core.extensions.host.CapabilityGranter
+import com.crestide.core.extensions.host.DiagnosticsRpcHandler
 import com.crestide.core.extensions.host.EditorLanguageFeatureTarget
 import com.crestide.core.extensions.host.EditorRpcHandler
 import com.crestide.core.extensions.host.ExtensionHost
@@ -47,6 +49,8 @@ class ExtensionSystemManager(
     private var pendingChangeRunnable: Runnable? = null
     @Volatile
     private var lastActiveLanguageId: String? = null
+    @Volatile
+    private var lastActiveFilePath: String? = null
 
     private val commandApplier = CommandContributionApplier(
         commandRegistry = commandRegistry,
@@ -66,6 +70,10 @@ class ExtensionSystemManager(
         RootfsManager(appContext).createProcessBuilder(command)
     }
 
+    val markerService = MarkerService()
+    private val diagnosticsRpcHandler = DiagnosticsRpcHandler(markerService)
+    private var disposeMarkerListener: (() -> Unit)? = null
+
     private lateinit var _languageFeaturesHandler: LanguageFeaturesRpcHandler
     val languageFeaturesHandler: LanguageFeaturesRpcHandler
         get() = _languageFeaturesHandler
@@ -77,6 +85,7 @@ class ExtensionSystemManager(
         onDeactivated = { extId ->
             AppLogger.d(TAG, "Cleaning up editor decorations, processes, and providers for deactivated extension '$extId'")
             processRpcHandler.disposeForExtension(extId)
+            diagnosticsRpcHandler.disposeForExtension(extId)
             _languageFeaturesHandler.disposeForExtension(extId)
             mainHandler.post {
                 val wv = MythicBridge.getActiveWebView() ?: return@post
@@ -121,6 +130,16 @@ class ExtensionSystemManager(
         EditorRpcHandler.register(this, mainHandler)
         WorkspaceRpcHandler.register(this) { WorkspaceManager.getWorkspaceDir(appContext) }
         processRpcHandler.register(this)
+        diagnosticsRpcHandler.register(this)
+        disposeMarkerListener = markerService.addListener { changedUris ->
+            val activePath = lastActiveFilePath ?: return@addListener
+            if (activePath in changedUris) {
+                val markersJson = markerService.readJsonForUri(activePath)
+                mainHandler.post {
+                    MythicBridge.setDiagnostics(MythicBridge.getActiveWebView(), activePath, markersJson)
+                }
+            }
+        }
         _languageFeaturesHandler = LanguageFeaturesRpcHandler(
             host = this,
             editorTarget = object : EditorLanguageFeatureTarget {
@@ -165,7 +184,14 @@ class ExtensionSystemManager(
 
     fun notifyDocumentOpened(filePath: String, languageId: String) {
         lastActiveLanguageId = languageId.takeIf { it.isNotEmpty() }
+        lastActiveFilePath = MarkerService.normalizeUri(filePath).takeIf { it.isNotEmpty() }
         AppLogger.d(TAG, "Document opened path='$filePath' language='$languageId'")
+        lastActiveFilePath?.let { normPath ->
+            val markersJson = markerService.readJsonForUri(normPath)
+            mainHandler.post {
+                MythicBridge.setDiagnostics(MythicBridge.getActiveWebView(), normPath, markersJson)
+            }
+        }
         if (languageId.isNotEmpty()) {
             host.onActivationEvent("onLanguage:$languageId")
         }
@@ -297,6 +323,8 @@ class ExtensionSystemManager(
         AppLogger.i(TAG, "Disposing extension system")
         pendingChangeRunnable?.let { mainHandler.removeCallbacks(it) }
         pendingChangeRunnable = null
+        disposeMarkerListener?.invoke()
+        disposeMarkerListener = null
         processRpcHandler.disposeAll()
         _languageFeaturesHandler.disposeAll()
         transport.dispose()

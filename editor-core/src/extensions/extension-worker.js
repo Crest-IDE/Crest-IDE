@@ -17,9 +17,50 @@ const processExitListeners = new Map();
 const ownedProcesses = new Map(); // processId -> extensionId
 const completionProviders = new Map(); // handle -> { extensionId, provider }
 const activeProviderRequests = new Map(); // rpcRequestId -> { extensionId, cancel }
+const ownedDiagnosticCollections = new Map(); // collectionId -> { extensionId, dispose }
 let nextRpcId = 1;
 let nextListenerId = 1;
 let nextProviderHandle = 1;
+let nextDiagnosticCollectionId = 1;
+
+const DiagnosticSeverity = Object.freeze({
+  Hint: 1,
+  Info: 2,
+  Warning: 4,
+  Error: 8
+});
+
+function fromLspSeverity(lspSeverity) {
+  switch (Number(lspSeverity)) {
+    case 1: return DiagnosticSeverity.Error;
+    case 2: return DiagnosticSeverity.Warning;
+    case 3: return DiagnosticSeverity.Info;
+    case 4: return DiagnosticSeverity.Hint;
+    default: return DiagnosticSeverity.Error;
+  }
+}
+
+function convertLspDiagnostics(lspDiagnostics) {
+  if (!Array.isArray(lspDiagnostics)) return [];
+  return lspDiagnostics.map((d) => {
+    const start = d?.range?.start || {};
+    const end = d?.range?.end || {};
+    const startLine = Math.max(1, (Number(start.line) || 0) + 1);
+    const startCol = Math.max(1, (Number(start.character) || 0) + 1);
+    const endLine = Math.max(startLine, (Number(end.line) || 0) + 1);
+    const endCol = Math.max(1, (Number(end.character) || 0) + 1);
+    return {
+      severity: fromLspSeverity(d?.severity),
+      message: String(d?.message || ''),
+      startLineNumber: startLine,
+      startColumn: startCol,
+      endLineNumber: endLine,
+      endColumn: endCol,
+      source: d?.source ? String(d.source) : '',
+      code: d?.code !== undefined && d?.code !== null ? String(d.code) : ''
+    };
+  });
+}
 
 const utf8Encoder = new TextEncoder();
 const utf8Decoder = new TextDecoder('utf-8');
@@ -461,8 +502,112 @@ function createCrestApi(extensionId, token) {
         });
       }
     }),
+    DiagnosticSeverity,
     process: processApi,
     languages: Object.freeze({
+      createDiagnosticCollection(name = 'default') {
+        const collectionId = nextDiagnosticCollectionId++;
+        const owner = `${String(name || 'default')}#${collectionId}`;
+        const data = new Map();
+        let disposed = false;
+
+        function normalizeMarker(m) {
+          const startLine = Math.max(1, Number(m?.startLineNumber) || 1);
+          const startCol = Math.max(1, Number(m?.startColumn) || 1);
+          const endLine = Math.max(startLine, Number(m?.endLineNumber) || startLine);
+          const endCol = Math.max(1, Number(m?.endColumn) || (startCol + 1));
+          return {
+            severity: Number(m?.severity) || DiagnosticSeverity.Error,
+            message: String(m?.message || ''),
+            startLineNumber: startLine,
+            startColumn: startCol,
+            endLineNumber: endLine,
+            endColumn: endCol,
+            source: m?.source ? String(m.source) : '',
+            code: m?.code !== undefined && m?.code !== null ? String(m.code) : ''
+          };
+        }
+
+        function syncEntries(uris) {
+          if (disposed || uris.length === 0) return;
+          const entries = uris.map((u) => ({
+            uri: u,
+            markers: data.get(u) || []
+          }));
+          sendRpcRequest(extensionId, token, 'MainThreadDiagnostics', 'changeMany', {
+            owner,
+            entries
+          }).catch((err) => workerLog('error', `Diagnostics.changeMany failed: ${err?.message || err}`));
+        }
+
+        const collection = Object.freeze({
+          name: String(name || 'default'),
+          set(first, diagnostics) {
+            if (disposed) throw new Error('DiagnosticCollection is disposed');
+            if (!first) {
+              this.clear();
+              return;
+            }
+            const touched = [];
+            if (typeof first === 'string') {
+              if (!diagnostics) {
+                this.delete(first);
+                return;
+              }
+              const list = Array.isArray(diagnostics) ? diagnostics.map(normalizeMarker) : [];
+              if (list.length === 0) data.delete(first);
+              else data.set(first, list);
+              touched.push(first);
+            } else if (Array.isArray(first)) {
+              for (const tuple of first) {
+                if (!Array.isArray(tuple) || typeof tuple[0] !== 'string') continue;
+                const [u, items] = tuple;
+                const list = Array.isArray(items) ? items.map(normalizeMarker) : [];
+                if (list.length === 0) data.delete(u);
+                else data.set(u, list);
+                if (!touched.includes(u)) touched.push(u);
+              }
+            }
+            syncEntries(touched);
+          },
+          delete(uri) {
+            if (disposed) return;
+            if (data.delete(String(uri))) {
+              syncEntries([String(uri)]);
+            }
+          },
+          clear() {
+            if (disposed) return;
+            data.clear();
+            sendRpcRequest(extensionId, token, 'MainThreadDiagnostics', 'clear', {
+              owner
+            }).catch((err) => workerLog('error', `Diagnostics.clear failed: ${err?.message || err}`));
+          },
+          get(uri) {
+            return data.get(String(uri));
+          },
+          has(uri) {
+            return data.has(String(uri));
+          },
+          forEach(cb) {
+            for (const [u, items] of data.entries()) {
+              cb(u, items, collection);
+            }
+          },
+          dispose() {
+            if (disposed) return;
+            collection.clear();
+            disposed = true;
+            ownedDiagnosticCollections.delete(collectionId);
+          }
+        });
+
+        ownedDiagnosticCollections.set(collectionId, {
+          extensionId,
+          dispose: () => collection.dispose()
+        });
+        return collection;
+      },
       registerCompletionProvider(languageIds, provider, options = {}) {
         if (!provider || typeof provider.provideCompletionItems !== 'function') {
           throw new TypeError('Completion provider must implement provideCompletionItems');
@@ -500,6 +645,7 @@ function createCrestApi(extensionId, token) {
     lsp: Object.freeze({
       encodeMessage: encodeLspMessage,
       createStreamParser: createLspStreamParser,
+      convertDiagnostics: convertLspDiagnostics,
       createClient(processId) {
         return createLspClient(processApi, processId);
       }
@@ -622,6 +768,12 @@ async function handleIncomingMessage(msg) {
         }
       } catch (err) {
         workerLog('error', `Subscription dispose error (${msg.extensionId}): ${err?.message || err}`);
+      }
+    }
+    for (const [colId, col] of ownedDiagnosticCollections.entries()) {
+      if (col.extensionId === msg.extensionId) {
+        ownedDiagnosticCollections.delete(colId);
+        col.dispose();
       }
     }
     if (typeof entry.exported?.deactivate === 'function') {
