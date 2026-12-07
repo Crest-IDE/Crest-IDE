@@ -13,11 +13,11 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpOffset
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.crestide.icons.CrestIcons
@@ -25,6 +25,7 @@ import com.crestide.ui.components.FileClipboardItem
 import com.crestide.ui.components.FileTreeItem
 import com.crestide.ui.theme.LocalCrestColors
 import java.io.File
+import kotlin.math.roundToInt
 
 /**
  * VS Code Primary Explorer Pane.
@@ -55,11 +56,10 @@ fun ExplorerPane(
     var contextMenuItem by remember { mutableStateOf<FileTreeItem?>(null) }
     var contextMenuFromButton by remember { mutableStateOf(false) }
     var showEmptyAreaMenu by remember { mutableStateOf(false) }
-    var emptyAreaHeightPx by remember { mutableIntStateOf(0) }
     var inlineOpState by remember { mutableStateOf<InlineOpState?>(null) }
     val density = LocalDensity.current
     var touchOffset by remember { mutableStateOf(DpOffset.Zero) }
-    var emptyAreaOffset by remember { mutableStateOf(DpOffset.Zero) }
+    var emptyPressPos by remember { mutableStateOf(IntOffset.Zero) }
 
     fun startInlineCreation(isFolder: Boolean, parentPath: String? = null) {
         if (parentPath != null) {
@@ -271,7 +271,6 @@ fun ExplorerPane(
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 400.dp)
-                            .onSizeChanged { emptyAreaHeightPx = it.height }
                             .pointerInput(inlineOpState) {
                                 detectTapGestures(
                                     onTap = {
@@ -279,9 +278,9 @@ fun ExplorerPane(
                                     },
                                     onLongPress = { offset ->
                                         if (inlineOpState != null) inlineOpState = null
-                                        emptyAreaOffset = DpOffset(
-                                            x = with(density) { offset.x.toDp() },
-                                            y = with(density) { (offset.y - emptyAreaHeightPx).toDp() }
+                                        emptyPressPos = IntOffset(
+                                            x = offset.x.roundToInt(),
+                                            y = offset.y.roundToInt()
                                         )
                                         showEmptyAreaMenu = true
                                     }
@@ -289,16 +288,24 @@ fun ExplorerPane(
                             }
                     ) {
                         if (showEmptyAreaMenu) {
-                            ExplorerEmptyAreaMenu(
-                                offset = emptyAreaOffset,
-                                workspaceDir = workspaceDir,
-                                canPaste = fileClipboard != null,
-                                onDismiss = { showEmptyAreaMenu = false },
-                                onNewFile = { startInlineCreation(isFolder = false, parentPath = null) },
-                                onNewFolder = { startInlineCreation(isFolder = true, parentPath = null) },
-                                onPaste = { onPasteItem(workspaceDir) },
-                                onTerminalClick = onTerminalClick
-                            )
+                            // Zero-size anchor at the exact press point so the popup opens
+                            // right above/below the finger instead of jumping to the top of the box.
+                            Box(
+                                modifier = Modifier
+                                    .offset { emptyPressPos }
+                                    .size(0.dp)
+                            ) {
+                                ExplorerEmptyAreaMenu(
+                                    offset = DpOffset.Zero,
+                                    workspaceDir = workspaceDir,
+                                    canPaste = fileClipboard != null,
+                                    onDismiss = { showEmptyAreaMenu = false },
+                                    onNewFile = { startInlineCreation(isFolder = false, parentPath = null) },
+                                    onNewFolder = { startInlineCreation(isFolder = true, parentPath = null) },
+                                    onPaste = { onPasteItem(workspaceDir) },
+                                    onTerminalClick = onTerminalClick
+                                )
+                            }
                         }
                     }
                 }
