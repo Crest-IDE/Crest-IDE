@@ -30,9 +30,14 @@ exports.activate = async function(context, crest) {
 
   async function startServer() {
     status = 'starting';
+    const launchScript =
+      'export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:$HOME/.local/bin:$HOME/.npm-global/bin"; ' +
+      'if ! command -v pyright-langserver >/dev/null 2>&1; then exit 127; fi; ' +
+      'exec pyright-langserver --stdio';
+
     let spawnRes;
     try {
-      spawnRes = await crest.process.spawn('pyright-langserver', ['--stdio']);
+      spawnRes = await crest.process.spawn('/bin/sh', ['-c', launchScript]);
     } catch (err) {
       status = 'not-installed';
       crest.window.showMessage(
@@ -74,31 +79,38 @@ exports.activate = async function(context, crest) {
     const rootPath = await crest.workspace.getRootPath().catch(() => '');
     const rootUri = rootPath ? toUri(rootPath) : null;
 
-    await client.sendRequest('initialize', {
-      processId: null,
-      rootUri,
-      workspaceFolders: rootUri ? [{ uri: rootUri, name: 'workspace' }] : null,
-      capabilities: {
-        textDocument: {
-          synchronization: {
-            didSave: true,
-            willSave: false,
-            dynamicRegistration: false
-          },
-          completion: {
-            completionItem: {
-              snippetSupport: false,
-              documentationFormat: ['plaintext', 'markdown']
+    try {
+      await client.sendRequest('initialize', {
+        processId: null,
+        rootUri,
+        workspaceFolders: rootUri ? [{ uri: rootUri, name: 'workspace' }] : null,
+        capabilities: {
+          textDocument: {
+            synchronization: {
+              didSave: true,
+              willSave: false,
+              dynamicRegistration: false
+            },
+            completion: {
+              completionItem: {
+                snippetSupport: false,
+                documentationFormat: ['plaintext', 'markdown']
+              }
+            },
+            publishDiagnostics: {
+              relatedInformation: false
             }
-          },
-          publishDiagnostics: {
-            relatedInformation: false
           }
         }
-      }
-    });
-    await client.sendNotification('initialized', {});
-    status = 'ready';
+      });
+      await client.sendNotification('initialized', {});
+      status = 'ready';
+    } catch (err) {
+      status = 'not-installed';
+      console.warn('[pyright] initialize failed:', err?.message || err);
+      stopServer();
+      return false;
+    }
 
     const active = await crest.editor.getActiveDocument().catch(() => null);
     if (active && active.filePath) {
