@@ -17,8 +17,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.*
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.input.TextFieldValue
@@ -55,10 +59,44 @@ fun QuickPickShell(
     }
     val listState = rememberLazyListState()
     val keyboardController = LocalSoftwareKeyboardController.current
-
-    LaunchedEffect(listState.isScrollInProgress) {
-        if (listState.isScrollInProgress) keyboardController?.hide()
+    val nestedScrollConnection = remember(keyboardController) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (source == NestedScrollSource.Drag) {
+                    keyboardController?.hide()
+                }
+                return Offset.Zero
+            }
+        }
     }
+
+    val currentHandleNavKey by rememberUpdatedState<(Int) -> Boolean> { keyCode ->
+        when (keyCode) {
+            android.view.KeyEvent.KEYCODE_DPAD_DOWN -> {
+                if (selectableItems.isNotEmpty()) {
+                    selectedIndex = (selectedIndex + 1).coerceAtMost(selectableItems.lastIndex)
+                }
+                true
+            }
+            android.view.KeyEvent.KEYCODE_DPAD_UP -> {
+                if (selectableItems.isNotEmpty()) {
+                    selectedIndex = (selectedIndex - 1).coerceAtLeast(0)
+                }
+                true
+            }
+            android.view.KeyEvent.KEYCODE_ENTER,
+            android.view.KeyEvent.KEYCODE_NUMPAD_ENTER -> {
+                selectableItems.getOrNull(selectedIndex)?.onExecute?.invoke()
+                true
+            }
+            android.view.KeyEvent.KEYCODE_ESCAPE -> {
+                onDismiss()
+                true
+            }
+            else -> false
+        }
+    }
+
     LaunchedEffect(Unit) { focusRequester.requestFocus() }
     LaunchedEffect(selectedIndex) {
         if (selectedIndex in selectableItems.indices) {
@@ -77,6 +115,26 @@ fun QuickPickShell(
     ) {
         val dialogWindow = (LocalView.current.parent as? DialogWindowProvider)?.window
         SideEffect { dialogWindow?.setDimAmount(0f) }
+
+        DisposableEffect(dialogWindow) {
+            val window = dialogWindow ?: return@DisposableEffect onDispose {}
+            val originalCallback = window.callback
+            window.callback = object : android.view.Window.Callback by originalCallback {
+                override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+                    if (event.action == android.view.KeyEvent.ACTION_DOWN &&
+                        currentHandleNavKey(event.keyCode)
+                    ) {
+                        return true
+                    }
+                    return originalCallback.dispatchKeyEvent(event)
+                }
+            }
+            onDispose {
+                if (window.callback !== originalCallback) {
+                    window.callback = originalCallback
+                }
+            }
+        }
 
         Box(
             modifier = Modifier
@@ -118,29 +176,7 @@ fun QuickPickShell(
                         .focusRequester(focusRequester)
                         .onPreviewKeyEvent { event ->
                             if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                            when (event.key) {
-                                Key.DirectionDown -> {
-                                    if (selectableItems.isNotEmpty()) {
-                                        selectedIndex = (selectedIndex + 1).coerceAtMost(selectableItems.lastIndex)
-                                    }
-                                    true
-                                }
-                                Key.DirectionUp -> {
-                                    if (selectableItems.isNotEmpty()) {
-                                        selectedIndex = (selectedIndex - 1).coerceAtLeast(0)
-                                    }
-                                    true
-                                }
-                                Key.Enter -> {
-                                    selectableItems.getOrNull(selectedIndex)?.onExecute?.invoke()
-                                    true
-                                }
-                                Key.Escape -> {
-                                    onDismiss()
-                                    true
-                                }
-                                else -> false
-                            }
+                            currentHandleNavKey(event.nativeKeyEvent.keyCode)
                         },
                     leadingIcon = null,
                     showClearButton = false,
@@ -169,6 +205,7 @@ fun QuickPickShell(
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(max = 280.dp)
+                            .nestedScroll(nestedScrollConnection)
                             .padding(vertical = 4.dp, horizontal = 4.dp)
                     ) {
                         itemsIndexed(
