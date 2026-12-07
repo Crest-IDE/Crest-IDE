@@ -290,10 +290,10 @@ import { initExtensionHostBridge } from './extensions/ExtensionHostBridge';
       };
     }
 
-    const disposable = editorView.registerCompletionProvider(
-      provider,
-      Array.isArray(languageIds) && languageIds.length > 0 ? languageIds : '*'
-    );
+    const selector = !Array.isArray(languageIds) || languageIds.length === 0 || languageIds.includes('*')
+      ? '*'
+      : languageIds;
+    const disposable = editorView.registerCompletionProvider(provider, selector);
     completionProviders.set(handle, disposable);
   }
 

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import { StringDecoder } from 'node:string_decoder';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -10,6 +11,7 @@ const workerPath = path.resolve(__dirname, '../src/extensions/extension-worker.j
 
 function createWorkerHarness() {
   const workerSource = fs.readFileSync(workerPath, 'utf8');
+  const outListeners = [];
   const selfObj = {
     onmessage: null,
     postMessage(raw) {
@@ -18,7 +20,6 @@ function createWorkerHarness() {
       }
     }
   };
-  const outListeners = [];
   const fn = new Function('self', workerSource);
   fn(selfObj);
 
@@ -32,87 +33,132 @@ function createWorkerHarness() {
   };
 }
 
-test('extension-worker LSP integration with mock Content-Length stdio server', async () => {
-  const harness = createWorkerHarness();
-  const childProcesses = new Map();
-  let nextPid = 1;
+/**
+ * Full-featured mock Content-Length JSON-RPC 2.0 LSP server script (Node).
+ * Implements: initialize, initialized, textDocument/didOpen, textDocument/completion,
+ * $/cancelRequest, shutdown, exit.
+ */
+const MOCK_LSP_SERVER_SCRIPT = `
+  let buf = Buffer.alloc(0);
+  const lifecycleLog = [];
+  const openedDocs = new Map();
+  let shutdownRequested = false;
 
-  const mockServerScript = `
-    const net = require('net');
-    let buf = Buffer.alloc(0);
-    function send(obj) {
-      const body = Buffer.from(JSON.stringify(obj), 'utf8');
-      const header = Buffer.from('Content-Length: ' + body.length + '\\r\\n\\r\\n', 'ascii');
-      process.stdout.write(Buffer.concat([header, body]));
-    }
-    process.stdin.on('data', (chunk) => {
-      buf = Buffer.concat([buf, chunk]);
-      while (true) {
-        const idx = buf.indexOf('\\r\\n\\r\\n');
-        if (idx === -1) break;
-        const header = buf.subarray(0, idx).toString('ascii');
-        const m = /Content-Length:\\s*(\\d+)/i.exec(header);
-        const len = m ? Number(m[1]) : 0;
-        if (buf.length < idx + 4 + len) break;
-        const body = buf.subarray(idx + 4, idx + 4 + len).toString('utf8');
-        buf = buf.subarray(idx + 4 + len);
-        const msg = JSON.parse(body);
-        if (msg.method === 'initialize') {
-          send({ jsonrpc: '2.0', id: msg.id, result: { capabilities: { completionProvider: { triggerCharacters: ['.'] } } } });
-        } else if (msg.method === 'textDocument/completion') {
-          if (msg.params && msg.params.delayMs) {
-            setTimeout(() => {
-              send({ jsonrpc: '2.0', id: msg.id, result: { items: [{ label: 'delayedItem', kind: 6 }] } });
-            }, msg.params.delayMs);
-          } else {
-            // Split response across two writes to test partial Content-Length chunk parsing
-            const payload = JSON.stringify({
-              jsonrpc: '2.0',
-              id: msg.id,
-              result: { isIncomplete: false, items: [{ label: 'mockLspItem_✓', kind: 2, detail: 'mock' }] }
-            });
-            const b = Buffer.from(payload, 'utf8');
-            const frame = Buffer.concat([Buffer.from('Content-Length: ' + b.length + '\\r\\n\\r\\n', 'ascii'), b]);
-            process.stdout.write(frame.subarray(0, 18));
-            setTimeout(() => process.stdout.write(frame.subarray(18)), 10);
-          }
-        } else if (msg.method === '$/cancelRequest') {
-          process.stderr.write('cancelled:' + msg.params.id + '\\n');
-        }
+  function send(obj) {
+    const body = Buffer.from(JSON.stringify(obj), 'utf8');
+    const header = Buffer.from('Content-Length: ' + body.length + '\\r\\n\\r\\n', 'ascii');
+    process.stdout.write(Buffer.concat([header, body]));
+  }
+
+  process.stdin.on('data', (chunk) => {
+    buf = Buffer.concat([buf, chunk]);
+    while (true) {
+      const idx = buf.indexOf('\\r\\n\\r\\n');
+      if (idx === -1) break;
+      const header = buf.subarray(0, idx).toString('ascii');
+      const m = /Content-Length:\\s*(\\d+)/i.exec(header);
+      const len = m ? Number(m[1]) : 0;
+      if (buf.length < idx + 4 + len) break;
+      const body = buf.subarray(idx + 4, idx + 4 + len).toString('utf8');
+      buf = buf.subarray(idx + 4 + len);
+      const msg = JSON.parse(body);
+
+      if (msg.method) {
+        lifecycleLog.push(msg.method);
       }
-    });
-  `;
 
-  let registeredProviderHandle = null;
-  let completionResponse = null;
-  let cancelledInServer = false;
-  let activeResolve = null;
-  let completionResolve = null;
+      if (msg.method === 'initialize') {
+        send({
+          jsonrpc: '2.0',
+          id: msg.id,
+          result: {
+            capabilities: { completionProvider: { triggerCharacters: ['.'] } }
+          }
+        });
+      } else if (msg.method === 'initialized') {
+        // notification, no response
+      } else if (msg.method === 'textDocument/didOpen') {
+        const td = msg.params?.textDocument;
+        if (td?.uri) {
+          openedDocs.set(td.uri, td.text || '');
+        }
+      } else if (msg.method === 'textDocument/completion') {
+        const delayMs = msg.params?.delayMs || 0;
+        const tag = msg.params?.tag || 'default';
+        const uri = msg.params?.textDocument?.uri || '';
+        const docText = openedDocs.get(uri) || '';
+        const respond = () => {
+          const payload = JSON.stringify({
+            jsonrpc: '2.0',
+            id: msg.id,
+            result: {
+              isIncomplete: false,
+              items: [
+                { label: 'item_' + tag + '_✓_🚀_नमस्ते', kind: 2, detail: docText, lifecycle: lifecycleLog.slice() }
+              ]
+            }
+          });
+          const b = Buffer.from(payload, 'utf8');
+          const frame = Buffer.concat([Buffer.from('Content-Length: ' + b.length + '\\r\\n\\r\\n', 'ascii'), b]);
+          if (msg.params?.splitChunks) {
+            // Split right inside multi-byte UTF-8 and header to stress-test parser
+            process.stdout.write(frame.subarray(0, 10));
+            setTimeout(() => process.stdout.write(frame.subarray(10, 45)), 5);
+            setTimeout(() => process.stdout.write(frame.subarray(45)), 10);
+          } else {
+            process.stdout.write(frame);
+          }
+        };
+        if (delayMs > 0) {
+          setTimeout(respond, delayMs);
+        } else {
+          respond();
+        }
+      } else if (msg.method === '$/cancelRequest') {
+        process.stderr.write('cancelled:' + msg.params.id + '\\n');
+      } else if (msg.method === 'shutdown') {
+        shutdownRequested = true;
+        send({ jsonrpc: '2.0', id: msg.id, result: null });
+      } else if (msg.method === 'exit') {
+        process.exit(shutdownRequested ? 0 : 1);
+      }
+    }
+  });
+`;
 
-  const activatedPromise = new Promise((res) => { activeResolve = res; });
-  const completionPromise = new Promise((res) => { completionResolve = res; });
+function createMockHost(harness) {
+  const childProcesses = new Map(); // pid -> { extensionId, child }
+  const registeredProviders = new Map(); // handle -> { extensionId, languageIds, triggerCharacters }
+  const responseWaiters = new Map(); // id -> { resolve, reject }
+  const stderrLog = [];
+  let nextPid = 1;
 
   harness.onWorkerMessage((raw) => {
     const msg = JSON.parse(raw);
     if (msg.__workerLog) return;
 
-    // Extension -> Host RPC requests
     if (msg.proxy === 'MainThreadProcess' && msg.method === 'spawn') {
       const pid = `p_${nextPid++}`;
-      const child = spawn(process.execPath, ['-e', mockServerScript], { stdio: ['pipe', 'pipe', 'pipe'] });
-      childProcesses.set(pid, child);
+      const child = spawn(process.execPath, ['-e', MOCK_LSP_SERVER_SCRIPT], { stdio: ['pipe', 'pipe', 'pipe'] });
+      childProcesses.set(pid, { extensionId: msg.extensionId, child });
+      const stdoutDecoder = new StringDecoder('utf8');
+      const stderrDecoder = new StringDecoder('utf8');
+
       child.stdout.on('data', (d) => {
+        const text = stdoutDecoder.write(d);
+        if (!text) return;
         harness.sendToWorker({
           jsonrpc: '2.0',
           extensionId: msg.extensionId,
           proxy: 'ExtHostProcess',
           method: 'onStdout',
-          params: { processId: pid, data: d.toString('utf8') }
+          params: { processId: pid, data: text }
         });
       });
       child.stderr.on('data', (d) => {
-        const text = d.toString('utf8');
-        if (text.includes('cancelled:')) cancelledInServer = true;
+        const text = stderrDecoder.write(d);
+        if (!text) return;
+        stderrLog.push({ extensionId: msg.extensionId, pid, text });
         harness.sendToWorker({
           jsonrpc: '2.0',
           extensionId: msg.extensionId,
@@ -122,6 +168,16 @@ test('extension-worker LSP integration with mock Content-Length stdio server', a
         });
       });
       child.on('exit', (code) => {
+        const remOut = stdoutDecoder.end();
+        if (remOut) {
+          harness.sendToWorker({
+            jsonrpc: '2.0',
+            extensionId: msg.extensionId,
+            proxy: 'ExtHostProcess',
+            method: 'onStdout',
+            params: { processId: pid, data: remOut }
+          });
+        }
         childProcesses.delete(pid);
         harness.sendToWorker({
           jsonrpc: '2.0',
@@ -136,33 +192,207 @@ test('extension-worker LSP integration with mock Content-Length stdio server', a
     }
 
     if (msg.proxy === 'MainThreadProcess' && msg.method === 'writeStdin') {
-      const child = childProcesses.get(msg.params.processId);
-      child.stdin.write(msg.params.data, 'utf8');
+      const entry = childProcesses.get(msg.params.processId);
+      if (!entry || entry.extensionId !== msg.extensionId) {
+        harness.sendToWorker({ jsonrpc: '2.0', id: msg.id, error: { message: 'Unknown process' } });
+        return;
+      }
+      entry.child.stdin.write(msg.params.data, 'utf8');
       harness.sendToWorker({ jsonrpc: '2.0', id: msg.id, result: true });
       return;
     }
 
     if (msg.proxy === 'MainThreadProcess' && msg.method === 'kill') {
-      const child = childProcesses.get(msg.params.processId);
-      if (child) child.kill();
+      const entry = childProcesses.get(msg.params.processId);
+      if (!entry || entry.extensionId !== msg.extensionId) {
+        harness.sendToWorker({ jsonrpc: '2.0', id: msg.id, error: { message: 'Unknown process' } });
+        return;
+      }
+      entry.child.kill();
       harness.sendToWorker({ jsonrpc: '2.0', id: msg.id, result: true });
       return;
     }
 
     if (msg.proxy === 'MainThreadLanguageFeatures' && msg.method === 'registerCompletionsProvider') {
-      registeredProviderHandle = msg.params.handle;
+      registeredProviders.set(msg.params.handle, {
+        extensionId: msg.extensionId,
+        languageIds: msg.params.languageIds,
+        triggerCharacters: msg.params.triggerCharacters
+      });
       harness.sendToWorker({ jsonrpc: '2.0', id: msg.id, result: true });
       return;
     }
 
-    // Worker responses to Host lifecycle / feature requests
-    if (msg.id === 'act_1') {
-      activeResolve();
-    } else if (msg.id === 'comp_req_1') {
-      completionResponse = msg.result;
-      completionResolve();
+    if (msg.proxy === 'MainThreadLanguageFeatures' && msg.method === 'unregister') {
+      const existing = registeredProviders.get(msg.params.handle);
+      if (existing && existing.extensionId === msg.extensionId) {
+        registeredProviders.delete(msg.params.handle);
+      }
+      harness.sendToWorker({ jsonrpc: '2.0', id: msg.id, result: true });
+      return;
+    }
+
+    if (msg.id && responseWaiters.has(msg.id)) {
+      const { resolve, reject } = responseWaiters.get(msg.id);
+      responseWaiters.delete(msg.id);
+      if (msg.error) reject(new Error(msg.error.message));
+      else resolve(msg.result);
     }
   });
+
+  function callWorker(obj) {
+    return new Promise((resolve, reject) => {
+      responseWaiters.set(obj.id, { resolve, reject });
+      harness.sendToWorker(obj);
+    });
+  }
+
+  function deactivateExtension(extensionId) {
+    // Mirror ExtensionSystemManager.onDeactivated process & provider cleanup
+    for (const [pid, entry] of childProcesses.entries()) {
+      if (entry.extensionId === extensionId) {
+        entry.child.kill();
+        childProcesses.delete(pid);
+      }
+    }
+    for (const [handle, reg] of registeredProviders.entries()) {
+      if (reg.extensionId === extensionId) {
+        registeredProviders.delete(handle);
+      }
+    }
+    harness.sendToWorker({
+      jsonrpc: '2.0',
+      id: `deact_${extensionId}`,
+      extensionId,
+      proxy: 'ExtHostLifecycle',
+      method: 'deactivate'
+    });
+  }
+
+  return {
+    childProcesses,
+    registeredProviders,
+    stderrLog,
+    callWorker,
+    deactivateExtension
+  };
+}
+
+test('Full LSP lifecycle (initialize, initialized, didOpen, completion, shutdown, exit) with split UTF-8 chunks', async () => {
+  const harness = createWorkerHarness();
+  const host = createMockHost(harness);
+
+  const extSource = `
+    exports.activate = async function(context, crest) {
+      const { processId } = await crest.process.spawn('node', []);
+      const client = crest.lsp.createClient(processId);
+      let exitInfo = null;
+      const exitSub = crest.process.onExit((ev) => {
+        if (ev.processId === processId) exitInfo = ev;
+      });
+
+      await client.sendRequest('initialize', { processId: null, capabilities: {} });
+      await client.sendNotification('initialized', {});
+
+      const openSub = crest.editor.onDidOpen(async (ev) => {
+        await client.sendNotification('textDocument/didOpen', {
+          textDocument: { uri: ev.filePath, languageId: ev.languageId, version: 1, text: 'def greet(): pass' }
+        });
+      });
+
+      const compSub = crest.languages.registerCompletionProvider(['plaintext'], {
+        triggerCharacters: ['.'],
+        async provideCompletionItems(doc, token) {
+          const lspRes = await client.sendRequest('textDocument/completion', {
+            textDocument: { uri: doc.uri },
+            position: { line: doc.position.lineNumber - 1, character: doc.position.column - 1 },
+            tag: doc.context?.tag || 'default',
+            delayMs: doc.context?.delayMs || 0,
+            splitChunks: Boolean(doc.context?.splitChunks)
+          }, token);
+          return {
+            suggestions: (lspRes.items || []).map(it => ({
+              label: it.label,
+              kind: it.kind,
+              detail: it.detail,
+              lifecycle: it.lifecycle
+            }))
+          };
+        }
+      });
+
+      const cmdSub = crest.commands.registerCommand('mock.shutdownLsp', async () => {
+        await client.sendRequest('shutdown', null);
+        await client.sendNotification('exit');
+      });
+
+      context.subscriptions.push(cmdSub, compSub, openSub, exitSub, client);
+    };
+  `;
+
+  await host.callWorker({
+    jsonrpc: '2.0',
+    id: 'act_lifecycle',
+    extensionId: 'crest.lifecycle',
+    proxy: 'ExtHostLifecycle',
+    method: 'activate',
+    params: { extensionPath: '/mock', main: 'index.js', source: extSource, token: 't1', hasNetwork: false }
+  });
+
+  const handle = [...host.registeredProviders.entries()].find(([, v]) => v.extensionId === 'crest.lifecycle')?.[0];
+  assert.ok(handle >= 1);
+
+  // Send didOpen
+  harness.sendToWorker({
+    jsonrpc: '2.0',
+    extensionId: 'crest.lifecycle',
+    proxy: 'ExtHostEditor',
+    method: 'onDidOpen',
+    params: { filePath: '/ws/main.py', languageId: 'python' }
+  });
+  await new Promise((r) => setTimeout(r, 30));
+
+  // Completion with split UTF-8 chunks
+  const compRes = await host.callWorker({
+    jsonrpc: '2.0',
+    id: 'comp_utf8',
+    extensionId: 'crest.lifecycle',
+    proxy: 'ExtHostLanguageFeatures',
+    method: 'provideCompletionItems',
+    params: {
+      handle,
+      uri: '/ws/main.py',
+      position: { lineNumber: 1, column: 5 },
+      context: { tag: 'utf8', splitChunks: true }
+    }
+  });
+  assert.equal(compRes.suggestions[0].label, 'item_utf8_✓_🚀_नमस्ते');
+  assert.equal(compRes.suggestions[0].detail, 'def greet(): pass');
+  assert.deepEqual(compRes.suggestions[0].lifecycle, [
+    'initialize',
+    'initialized',
+    'textDocument/didOpen',
+    'textDocument/completion'
+  ]);
+
+  // Shutdown + Exit
+  harness.sendToWorker({
+    jsonrpc: '2.0',
+    extensionId: 'crest.lifecycle',
+    proxy: 'ExtHostCommands',
+    method: 'execute',
+    params: { commandId: 'mock.shutdownLsp' }
+  });
+  await new Promise((r) => setTimeout(r, 80));
+  assert.equal(host.childProcesses.size, 0);
+
+  host.deactivateExtension('crest.lifecycle');
+  assert.equal(host.registeredProviders.size, 0);
+});
+
+test('Multiple simultaneous JSON-RPC requests resolve out-of-order without cross-talk', async () => {
+  const harness = createWorkerHarness();
+  const host = createMockHost(harness);
 
   const extSource = `
     exports.activate = async function(context, crest) {
@@ -170,97 +400,158 @@ test('extension-worker LSP integration with mock Content-Length stdio server', a
       const client = crest.lsp.createClient(processId);
       await client.sendRequest('initialize', { processId: null, capabilities: {} });
       await client.sendNotification('initialized', {});
-
-      const disposable = crest.languages.registerCompletionProvider(['plaintext'], {
-        triggerCharacters: ['.'],
+      const sub = crest.languages.registerCompletionProvider('*', {
         async provideCompletionItems(doc, token) {
-          const lspRes = await client.sendRequest('textDocument/completion', {
+          const res = await client.sendRequest('textDocument/completion', {
             textDocument: { uri: doc.uri },
-            position: { line: doc.position.lineNumber - 1, character: doc.position.column - 1 },
-            delayMs: doc.uri.includes('slow') ? 300 : 0
+            position: { line: 0, character: 0 },
+            tag: doc.context.tag,
+            delayMs: doc.context.delayMs
           }, token);
-          return {
-            suggestions: (lspRes.items || []).map(it => ({
-              label: it.label,
-              kind: it.kind,
-              detail: it.detail
-            }))
-          };
+          return { suggestions: res.items };
         }
       });
-
-      context.subscriptions.push(disposable, client, { dispose: () => crest.process.kill(processId) });
+      context.subscriptions.push(sub, client, { dispose: () => crest.process.kill(processId) });
     };
   `;
 
-  harness.sendToWorker({
+  await host.callWorker({
     jsonrpc: '2.0',
-    id: 'act_1',
-    extensionId: 'crest.mock-lsp',
+    id: 'act_concurrent',
+    extensionId: 'crest.concurrent',
     proxy: 'ExtHostLifecycle',
     method: 'activate',
-    params: {
-      extensionPath: '/mock',
-      main: 'index.js',
-      source: extSource,
-      token: 'tok_1',
-      hasNetwork: false
-    }
+    params: { extensionPath: '/mock', main: 'index.js', source: extSource, token: 't2', hasNetwork: false }
   });
 
-  await activatedPromise;
-  assert.ok(registeredProviderHandle >= 1);
+  const handle = [...host.registeredProviders.entries()].find(([, v]) => v.extensionId === 'crest.concurrent')?.[0];
 
-  // Trigger completion request
-  harness.sendToWorker({
+  const delays = [80, 10, 60, 5, 40];
+  const results = await Promise.all(
+    delays.map((delayMs, idx) =>
+      host.callWorker({
+        jsonrpc: '2.0',
+        id: `conc_${idx}`,
+        extensionId: 'crest.concurrent',
+        proxy: 'ExtHostLanguageFeatures',
+        method: 'provideCompletionItems',
+        params: {
+          handle,
+          uri: `/ws/file_${idx}.txt`,
+          position: { lineNumber: 1, column: 1 },
+          context: { tag: `req${idx}`, delayMs }
+        }
+      })
+    )
+  );
+
+  results.forEach((res, idx) => {
+    assert.equal(res.suggestions[0].label, `item_req${idx}_✓_🚀_नमस्ते`);
+  });
+
+  host.deactivateExtension('crest.concurrent');
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(host.childProcesses.size, 0);
+});
+
+test('Multi-extension process ownership isolation, cancellation, and deactivation cleanup', async () => {
+  const harness = createWorkerHarness();
+  const host = createMockHost(harness);
+
+  const makeSource = (tag) => `
+    exports.activate = async function(context, crest) {
+      const { processId } = await crest.process.spawn('node', []);
+      const client = crest.lsp.createClient(processId);
+      await client.sendRequest('initialize', { processId: null, capabilities: {} });
+      await client.sendNotification('initialized', {});
+      const sub = crest.languages.registerCompletionProvider(['plaintext'], {
+        async provideCompletionItems(doc, token) {
+          const res = await client.sendRequest('textDocument/completion', {
+            textDocument: { uri: doc.uri },
+            position: { line: 0, character: 0 },
+            tag: '${tag}',
+            delayMs: doc.context?.delayMs || 0
+          }, token);
+          return { suggestions: res.items };
+        }
+      });
+      context.subscriptions.push(sub, client, { dispose: () => crest.process.kill(processId) });
+    };
+  `;
+
+  await host.callWorker({
     jsonrpc: '2.0',
-    id: 'comp_req_1',
-    extensionId: 'crest.mock-lsp',
+    id: 'act_alpha',
+    extensionId: 'ext.alpha',
+    proxy: 'ExtHostLifecycle',
+    method: 'activate',
+    params: { extensionPath: '/mock', main: 'index.js', source: makeSource('alpha'), token: 'ta', hasNetwork: false }
+  });
+  await host.callWorker({
+    jsonrpc: '2.0',
+    id: 'act_beta',
+    extensionId: 'ext.beta',
+    proxy: 'ExtHostLifecycle',
+    method: 'activate',
+    params: { extensionPath: '/mock', main: 'index.js', source: makeSource('beta'), token: 'tb', hasNetwork: false }
+  });
+
+  assert.equal(host.childProcesses.size, 2);
+  const alphaHandle = [...host.registeredProviders.entries()].find(([, v]) => v.extensionId === 'ext.alpha')?.[0];
+  const betaHandle = [...host.registeredProviders.entries()].find(([, v]) => v.extensionId === 'ext.beta')?.[0];
+
+  // Cancel slow request on alpha
+  const slowPromise = host.callWorker({
+    jsonrpc: '2.0',
+    id: 'alpha_slow',
+    extensionId: 'ext.alpha',
     proxy: 'ExtHostLanguageFeatures',
     method: 'provideCompletionItems',
     params: {
-      handle: registeredProviderHandle,
-      uri: '/workspace/app.txt',
-      position: { lineNumber: 1, column: 3 }
+      handle: alphaHandle,
+      uri: '/ws/a.txt',
+      position: { lineNumber: 1, column: 1 },
+      context: { delayMs: 300 }
     }
-  });
+  }).catch((err) => err);
 
-  await completionPromise;
-  assert.equal(completionResponse.suggestions.length, 1);
-  assert.equal(completionResponse.suggestions[0].label, 'mockLspItem_✓');
-
-  // Trigger slow completion and cancel it
-  harness.sendToWorker({
-    jsonrpc: '2.0',
-    id: 'comp_req_slow',
-    extensionId: 'crest.mock-lsp',
-    proxy: 'ExtHostLanguageFeatures',
-    method: 'provideCompletionItems',
-    params: {
-      handle: registeredProviderHandle,
-      uri: '/workspace/slow.txt',
-      position: { lineNumber: 1, column: 1 }
-    }
-  });
   await new Promise((r) => setTimeout(r, 20));
   harness.sendToWorker({
     jsonrpc: '2.0',
-    extensionId: 'crest.mock-lsp',
+    extensionId: 'ext.alpha',
     proxy: 'ExtHostLanguageFeatures',
     method: 'cancelRequest',
-    params: { requestId: 'comp_req_slow' }
+    params: { requestId: 'alpha_slow' }
   });
-  await new Promise((r) => setTimeout(r, 50));
-  assert.equal(cancelledInServer, true);
 
-  // Deactivate extension and ensure child process exits
-  harness.sendToWorker({
+  const cancelErr = await slowPromise;
+  assert.match(cancelErr.message, /Cancelled/);
+  await new Promise((r) => setTimeout(r, 30));
+  assert.ok(host.stderrLog.some((e) => e.extensionId === 'ext.alpha' && e.text.includes('cancelled:')));
+
+  // Deactivate alpha -> only alpha's process & provider are cleaned up; beta remains operational
+  host.deactivateExtension('ext.alpha');
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(host.childProcesses.size, 1);
+  assert.equal(host.registeredProviders.has(alphaHandle), false);
+  assert.equal(host.registeredProviders.has(betaHandle), true);
+
+  const betaRes = await host.callWorker({
     jsonrpc: '2.0',
-    id: 'deact_1',
-    extensionId: 'crest.mock-lsp',
-    proxy: 'ExtHostLifecycle',
-    method: 'deactivate'
+    id: 'beta_ok',
+    extensionId: 'ext.beta',
+    proxy: 'ExtHostLanguageFeatures',
+    method: 'provideCompletionItems',
+    params: {
+      handle: betaHandle,
+      uri: '/ws/b.txt',
+      position: { lineNumber: 1, column: 1 }
+    }
   });
-  await new Promise((r) => setTimeout(r, 50));
-  assert.equal(childProcesses.size, 0);
+  assert.equal(betaRes.suggestions[0].label, 'item_beta_✓_🚀_नमस्ते');
+
+  host.deactivateExtension('ext.beta');
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(host.childProcesses.size, 0);
+  assert.equal(host.registeredProviders.size, 0);
 });

@@ -613,7 +613,12 @@ async function handleIncomingMessage(msg) {
     for (let i = subs.length - 1; i >= 0; i--) {
       try {
         if (subs[i] && typeof subs[i].dispose === 'function') {
-          subs[i].dispose();
+          const maybePromise = subs[i].dispose();
+          if (maybePromise && typeof maybePromise.catch === 'function') {
+            maybePromise.catch((err) => {
+              workerLog('warn', `Async subscription dispose (${msg.extensionId}): ${err?.message || err}`);
+            });
+          }
         }
       } catch (err) {
         workerLog('error', `Subscription dispose error (${msg.extensionId}): ${err?.message || err}`);

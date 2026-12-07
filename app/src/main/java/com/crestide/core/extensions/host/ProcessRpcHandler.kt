@@ -131,7 +131,11 @@ class ProcessRpcHandler(
         ) { extId, params, resolve, reject ->
             val processId = params.optString("processId", "")
             val managed = processes[processId]
-            if (managed == null || managed.extensionId != extId) {
+            if (managed == null) {
+                resolve(false)
+                return@registerAsyncHandler
+            }
+            if (managed.extensionId != extId) {
                 reject("Unknown process '$processId'")
                 return@registerAsyncHandler
             }
