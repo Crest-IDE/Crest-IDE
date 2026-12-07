@@ -274,7 +274,11 @@ class MainActivity : ComponentActivity() {
                         onReadyCallback = {
                             extensionSystem.transport.markReady()
                             MythicBridge.applySettings(webView, settingsManager.getSettingsJsonObject())
-                            MythicBridge.applyThemeCssVars(webView, activeTheme.mythicCssVarsJson())
+                            val currentThemeId = settingsManager.getOrDefault(SettingsManager.KEY_EDITOR_THEME, "vs-dark")
+                            MythicBridge.applyThemeCssVars(
+                                webView,
+                                extensionSystem.themeRegistry.resolve(currentThemeId).mythicCssVarsJson()
+                            )
                             val activePath = viewModel.activeTabId.value
                             if (activePath.isNotEmpty()) {
                                 viewModel.openFile(File(activePath), webView)
@@ -682,6 +686,7 @@ class MainActivity : ComponentActivity() {
                 ) {
                     SettingsScreen(
                         settingsManager = settingsManager,
+                        availableThemes = availableThemes,
                         onOpenJson = {
                             viewModel.setShowSettings(false)
                             viewModel.openFile(settingsManager.getSettingsFile(), webView)

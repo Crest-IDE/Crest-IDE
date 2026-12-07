@@ -97,6 +97,7 @@ internal fun BooleanSettingControl(
 internal fun EnumSelectBox(
     currentValue: String,
     options: List<String>,
+    optionLabels: Map<String, String> = emptyMap(),
     onOptionSelected: (String) -> Unit
 ) {
     val colors = LocalCrestColors.current
@@ -127,7 +128,7 @@ internal fun EnumSelectBox(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Text(
-                text = currentValue,
+                text = optionLabels[currentValue] ?: currentValue,
                 color = colors.textPrimary,
                 fontSize = 13.sp,
                 maxLines = 1,
@@ -149,7 +150,7 @@ internal fun EnumSelectBox(
         ) {
             options.forEach { opt ->
                 ContextMenuItem(
-                    text = opt,
+                    text = optionLabels[opt] ?: opt,
                     isChecked = opt == currentValue,
                     onClick = {
                         onOptionSelected(opt)

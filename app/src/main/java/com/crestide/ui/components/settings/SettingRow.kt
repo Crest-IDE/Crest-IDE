@@ -18,8 +18,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.crestide.core.platform.ClipboardHelper
+import com.crestide.core.extensions.contributions.RegisteredTheme
 import com.crestide.core.settings.SettingDefinition
 import com.crestide.core.settings.SettingType
+import com.crestide.core.settings.SettingsManager
 import com.crestide.icons.CrestIcons
 import com.crestide.ui.components.ContextMenu
 import com.crestide.ui.components.ContextMenuItem
@@ -35,6 +37,7 @@ internal fun SettingRow(
     definition: SettingDefinition,
     currentValue: Any,
     isModified: Boolean,
+    availableThemes: List<RegisteredTheme> = emptyList(),
     onValueChange: (Any) -> Unit,
     onReset: () -> Unit
 ) {
@@ -163,11 +166,24 @@ internal fun SettingRow(
                         isChecked = currentValue as? Boolean ?: false,
                         onCheckedChange = onValueChange
                     )
-                    SettingType.ENUM -> EnumSelectBox(
-                        currentValue = currentValue.toString(),
-                        options = definition.options,
-                        onOptionSelected = onValueChange
-                    )
+                    SettingType.ENUM -> {
+                        val isThemeSetting = definition.key == SettingsManager.KEY_EDITOR_THEME &&
+                            availableThemes.isNotEmpty()
+                        EnumSelectBox(
+                            currentValue = currentValue.toString(),
+                            options = if (isThemeSetting) {
+                                availableThemes.map { it.id }
+                            } else {
+                                definition.options
+                            },
+                            optionLabels = if (isThemeSetting) {
+                                availableThemes.associate { it.id to it.label }
+                            } else {
+                                emptyMap()
+                            },
+                            onOptionSelected = onValueChange
+                        )
+                    }
                     SettingType.INT -> NumberStepper(
                         definition = definition,
                         currentNum = (currentValue as? Number)?.toInt() ?: (definition.defaultValue as Int),

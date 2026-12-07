@@ -24,6 +24,7 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.crestide.core.extensions.contributions.RegisteredTheme
 import com.crestide.core.settings.SettingsManager
 import com.crestide.ui.components.ModalDialog
 import com.crestide.ui.components.settings.SettingRow
@@ -42,6 +43,7 @@ import kotlin.math.abs
 @Composable
 fun SettingsScreen(
     settingsManager: SettingsManager,
+    availableThemes: List<RegisteredTheme> = emptyList(),
     onClose: () -> Unit,
     onOpenJson: () -> Unit = {},
     modifier: Modifier = Modifier
@@ -171,6 +173,7 @@ fun SettingsScreen(
                             definition = def,
                             currentValue = currentValue,
                             isModified = isModified,
+                            availableThemes = availableThemes,
                             onValueChange = { newVal -> settingsManager.set(def.key, newVal) },
                             onReset = { settingsManager.reset(def.key) }
                         )
