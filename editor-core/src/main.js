@@ -220,6 +220,7 @@ import { initExtensionHostBridge } from './extensions/ExtensionHostBridge';
           }
 
           try {
+            console.log(`[MythicLSP] provideCompletionItems req=${requestId} handle=${handle} pos=${position.lineNumber}:${position.column} trigger=${context?.triggerCharacter || context?.triggerKind}`);
             window.CrestAndroidBridge.requestCompletion(
               requestId,
               handle,

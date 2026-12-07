@@ -34,12 +34,17 @@ exports.activate = async function(context, crest) {
   await client.sendNotification('initialized', {});
   status = 'ready';
 
+  const openedUris = new Set();
+
   async function sendDidOpen(filePath, languageId, text) {
     if (!filePath) return;
+    const uri = filePath.startsWith('file://') ? filePath : `file://${filePath}`;
+    if (openedUris.has(uri)) return;
+    openedUris.add(uri);
     openedCount++;
     await client.sendNotification('textDocument/didOpen', {
       textDocument: {
-        uri: filePath.startsWith('file://') ? filePath : `file://${filePath}`,
+        uri,
         languageId: languageId || 'plaintext',
         version: 1,
         text: text || ''
