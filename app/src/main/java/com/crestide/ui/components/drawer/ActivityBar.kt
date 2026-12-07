@@ -122,7 +122,7 @@ fun ActivityBar(
 
         // Terminal Launcher
         ActivityBarItem(
-            icon = CrestIcons.Terminal,
+            icon = CrestIcons.TerminalAlt,
             contentDescription = "Terminal",
             isSelected = false,
             onClick = onTerminalClick
