@@ -109,7 +109,7 @@ class MainActivity : ComponentActivity() {
                     context = context.applicationContext,
                     commandRegistry = commandRegistry,
                     onShowMessage = { msg -> viewModel.showToastMessage(msg) }
-                ).also { it.initialize(seedDemoIfEmpty = true) }
+                ).also { it.initialize() }
             }
             val settingsMap by settingsManager.settingsState.collectAsState()
             val availableThemes by extensionSystem.themeRegistry.themes.collectAsState()

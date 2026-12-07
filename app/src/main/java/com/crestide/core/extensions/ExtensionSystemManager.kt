@@ -219,13 +219,8 @@ class ExtensionSystemManager(
         )
     }
 
-    fun initialize(seedDemoIfEmpty: Boolean = true) {
+    fun initialize() {
         AppLogger.i(TAG, "Initializing extension system (root=${extensionsDir.absolutePath})")
-        if (seedDemoIfEmpty) {
-            seedDemoExtensionIfEmpty()
-            seedBundledExtensionIfMissing("crest.mock-lsp-test")
-            seedBundledExtensionIfMissing("crest.python-pyright")
-        }
         val disabledIds = stateStore.loadDisabledIds()
         registry.refresh(disabledIds)
         val loaded = registry.extensions.value
@@ -351,69 +346,6 @@ class ExtensionSystemManager(
         processRpcHandler.disposeAll()
         _languageFeaturesHandler.disposeAll()
         transport.dispose()
-    }
-
-    private fun seedDemoExtensionIfEmpty() {
-        val demoDir = File(extensionsDir, "crest.hello-demo")
-        if (extensionsDir.exists() && (extensionsDir.listFiles()?.isNotEmpty() == true)) {
-            return
-        }
-        demoDir.mkdirs()
-        File(demoDir, "extension.json").writeText(
-            """
-            {
-              "schemaVersion": 1,
-              "id": "crest.hello-demo",
-              "name": "Crest Hello Demo",
-              "version": "0.1.0",
-              "description": "Sample extension verifying the Mythic WebWorker RPC pipeline.",
-              "main": "main.js",
-              "activationEvents": ["onCommand:demo.sayHello"],
-              "capabilities": ["commands"],
-              "contributes": {
-                "commands": [
-                  {
-                    "command": "demo.sayHello",
-                    "title": "Demo: Say Hello from Extension",
-                    "category": "Extensions"
-                  }
-                ]
-              }
-            }
-            """.trimIndent()
-        )
-        File(demoDir, "main.js").writeText(
-            """
-            exports.activate = function(context, crest) {
-              crest.commands.registerCommand('demo.sayHello', function() {
-                crest.window.showMessage('Hello from Crest Extension Worker!');
-              });
-            };
-            """.trimIndent()
-        )
-    }
-
-    private fun seedBundledExtensionIfMissing(extensionId: String) {
-        val targetDir = File(extensionsDir, extensionId)
-        if (targetDir.exists()) return
-        runCatching {
-            val assetDir = "extensions/$extensionId"
-            val files = appContext.assets.list(assetDir) ?: return
-            if (files.isEmpty()) return
-            targetDir.mkdirs()
-            files.forEach { fileName ->
-                val outFile = File(targetDir, fileName)
-                appContext.assets.open("$assetDir/$fileName").use { input ->
-                    outFile.outputStream().use { output -> input.copyTo(output) }
-                }
-                if (fileName.endsWith(".sh")) {
-                    outFile.setExecutable(true, false)
-                }
-            }
-            AppLogger.i(TAG, "Seeded bundled extension '$extensionId' at ${targetDir.absolutePath}")
-        }.onFailure { err ->
-            AppLogger.w(TAG, "Failed to seed bundled extension '$extensionId': ${err.message}")
-        }
     }
 
     private companion object {
