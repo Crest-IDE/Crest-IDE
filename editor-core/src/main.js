@@ -295,6 +295,7 @@ import { initExtensionHostBridge } from './extensions/ExtensionHostBridge';
       : languageIds;
     const disposable = editorView.registerCompletionProvider(provider, selector);
     completionProviders.set(handle, disposable);
+    console.log(`[MythicLSP] Registered completion provider handle=${handle} selector=${JSON.stringify(selector)}`);
   }
 
   // CrestEditorAPI exposed to Android Kotlin Shell
@@ -413,6 +414,8 @@ import { initExtensionHostBridge } from './extensions/ExtensionHostBridge';
       }
       try {
         const parsed = typeof resultJson === 'string' ? JSON.parse(resultJson) : resultJson;
+        const count = Array.isArray(parsed?.suggestions) ? parsed.suggestions.length : (Array.isArray(parsed) ? parsed.length : 0);
+        console.log(`[MythicLSP] Completion result req=${requestId} items=${count}`);
         pending.resolve(parsed);
       } catch (err) {
         console.error('[MythicBridge] Invalid completion JSON:', err);

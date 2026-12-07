@@ -57,6 +57,7 @@ class MythicBridge(
 
     @JavascriptInterface
     fun requestCompletion(requestId: String, handle: Int, paramsJson: String) {
+        Log.d(TAG, "MythicBridge.requestCompletion req=$requestId handle=$handle")
         val handler = languageFeaturesHandler
         if (handler == null) {
             resolveCompletionRequest(webView, requestId, null, "Language features handler is not attached")
@@ -114,6 +115,7 @@ class MythicBridge(
 
     @JavascriptInterface
     fun cancelCompletionRequest(requestId: String) {
+        Log.d(TAG, "MythicBridge.cancelCompletionRequest req=$requestId")
         languageFeaturesHandler?.cancelRequest(requestId)
     }
 

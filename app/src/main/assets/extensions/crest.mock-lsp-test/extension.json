@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "id": "crest.mock-lsp-test",
+  "name": "Crest Mock LSP Test",
+  "version": "0.1.0",
+  "description": "Minimal universal LSP end-to-end verification extension using a POSIX sh mock server in Void Rootfs.",
+  "main": "main.js",
+  "activationEvents": ["*"],
+  "capabilities": ["terminal:exec", "editor:read", "commands"],
+  "contributes": {
+    "commands": [
+      {
+        "command": "mockLsp.status",
+        "title": "Mock LSP: Show Status",
+        "category": "LSP Test"
+      }
+    ]
+  }
+}

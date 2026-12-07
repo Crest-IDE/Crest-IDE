@@ -115,10 +115,12 @@ class ProcessRpcHandler(
                 return@registerAsyncHandler
             }
             runCatching {
+                val bytes = data.toByteArray(Charsets.UTF_8)
                 synchronized(managed.stdinLock) {
-                    managed.outputStream.write(data.toByteArray(Charsets.UTF_8))
+                    managed.outputStream.write(bytes)
                     managed.outputStream.flush()
                 }
+                AppLogger.d(TAG, "writeStdin id=${processId.take(8)} bytes=${bytes.size}")
                 true
             }.onSuccess { resolve(it) }
                 .onFailure { err -> reject(err.message ?: "Failed to write stdin") }

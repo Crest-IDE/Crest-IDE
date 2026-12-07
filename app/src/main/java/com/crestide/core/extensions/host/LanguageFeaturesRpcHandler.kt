@@ -114,6 +114,7 @@ class LanguageFeaturesRpcHandler(
                 put("context", context)
             }
         }
+        AppLogger.d(TAG, "provideCompletionItems req=$editorRequestId handle=$handle pos=$lineNumber:$column")
         val rpcId = host.sendRequestToExtension(
             extensionId = reg.extensionId,
             proxyId = RpcProxyId.EXT_HOST_LANGUAGE_FEATURES,
@@ -121,10 +122,12 @@ class LanguageFeaturesRpcHandler(
             params = params,
             onSuccess = { result ->
                 inFlightByEditorReqId.remove(editorRequestId)
+                AppLogger.d(TAG, "provideCompletionItems resolved req=$editorRequestId")
                 onResult(result)
             },
             onError = { err ->
                 inFlightByEditorReqId.remove(editorRequestId)
+                AppLogger.d(TAG, "provideCompletionItems failed req=$editorRequestId err=$err")
                 onError(err)
             }
         )
@@ -170,6 +173,7 @@ class LanguageFeaturesRpcHandler(
 
     fun cancelRequest(editorRequestId: String) {
         val inFlight = inFlightByEditorReqId.remove(editorRequestId) ?: return
+        AppLogger.d(TAG, "cancelRequest req=$editorRequestId rpcId=${inFlight.rpcRequestId}")
         host.cancelOutgoingRequest(inFlight.rpcRequestId)
         host.sendEventToExtension(
             extensionId = inFlight.extensionId,
