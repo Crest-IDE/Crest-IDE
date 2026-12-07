@@ -19,10 +19,12 @@ import com.crestide.core.extensions.host.RpcProxyId
 import com.crestide.core.extensions.host.RpcRequest
 import com.crestide.core.extensions.host.WebViewExtensionTransport
 import com.crestide.core.extensions.host.WorkspaceRpcHandler
+import com.crestide.core.extensions.loader.CpmExtensionInstaller
 import com.crestide.core.extensions.loader.ExtensionRegistry
 import com.crestide.core.extensions.loader.ExtensionScanner
 import com.crestide.core.extensions.loader.ExtensionStateStore
 import com.crestide.core.extensions.model.ExtensionCapability
+import com.crestide.core.extensions.model.ExtensionManifest
 import com.crestide.core.extensions.model.ExtensionState
 import com.crestide.core.logger.AppLogger
 import com.crestide.editor.MythicBridge
@@ -30,6 +32,7 @@ import com.crestide.runtime.RootfsManager
 import com.crestide.workspace.WorkspaceManager
 import org.json.JSONObject
 import java.io.File
+import java.io.InputStream
 import java.util.UUID
 
 /**
@@ -291,6 +294,25 @@ class ExtensionSystemManager(
         }
         val loaded = registry.extensions.value
         AppLogger.i(TAG, "Reload complete: ${loaded.size} extension(s): ${loaded.joinToString { "${it.id}(${it.state})" }}")
+    }
+
+    /**
+     * Installs a `.cpm` (or `.zip`) extension package from [inputStream] into [extensionsDir],
+     * then reloads the extension system on the main thread so it becomes active immediately.
+     */
+    fun installCpmPackage(inputStream: InputStream): Result<ExtensionManifest> {
+        val result = CpmExtensionInstaller.installFromStream(inputStream, extensionsDir)
+        result.onSuccess { manifest ->
+            AppLogger.i(TAG, "Installed .cpm extension '${manifest.id}' v${manifest.version}")
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                reload()
+            } else {
+                mainHandler.post { reload() }
+            }
+        }.onFailure { err ->
+            AppLogger.e(TAG, "Failed to install .cpm extension: ${err.message}")
+        }
+        return result
     }
 
     /**

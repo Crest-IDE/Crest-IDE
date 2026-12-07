@@ -699,7 +699,10 @@ async function handleIncomingMessage(msg) {
       );
       factory(module, module.exports, api);
       const exported = module.exports;
-      const context = { subscriptions: [] };
+      const context = {
+        subscriptions: [],
+        extensionPath: params.extensionPath || ''
+      };
       if (typeof exported.activate === 'function') {
         await exported.activate(context, api);
       }

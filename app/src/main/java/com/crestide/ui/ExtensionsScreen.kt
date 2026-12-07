@@ -1,6 +1,8 @@
 package com.crestide.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -36,6 +38,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -46,6 +49,7 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
@@ -62,6 +66,9 @@ import com.crestide.ui.components.ModalDialog
 import com.crestide.ui.components.SearchBar
 import com.crestide.ui.components.extensions.ExtensionCard
 import com.crestide.ui.theme.LocalCrestColors
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.abs
 
 private enum class ExtensionFilter(val label: String) {
@@ -93,7 +100,32 @@ fun ExtensionsScreen(
     var searchQuery by remember { mutableStateOf("") }
     var selectedFilter by remember { mutableStateOf(ExtensionFilter.ALL) }
     var selectedCategory by remember { mutableStateOf(ExtensionCategory.ALL) }
-    var showLocalInstallDialog by remember { mutableStateOf(false) }
+    var installStatusDialog by remember { mutableStateOf<Pair<String, String>?>(null) }
+
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val cpmPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    context.contentResolver.openInputStream(uri)?.use { stream ->
+                        extensionSystem.installCpmPackage(stream).getOrThrow()
+                    } ?: error("Unable to open selected package")
+                }
+            }
+            installStatusDialog = result.fold(
+                onSuccess = { manifest ->
+                    "Extension Installed" to "Installed ${manifest.name} (${manifest.id}) v${manifest.version}."
+                },
+                onFailure = { err ->
+                    "Install Failed" to (err.message ?: "Could not install .cpm package.")
+                }
+            )
+        }
+    }
 
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -210,7 +242,7 @@ fun ExtensionsScreen(
                     hasDisabledExtensions = extensions.any { !it.isEnabled },
                     onEnableAll = { extensionSystem.setAllExtensionsEnabled(true) },
                     onDisableAll = { extensionSystem.setAllExtensionsEnabled(false) },
-                    onInstallFromLocal = { showLocalInstallDialog = true }
+                    onInstallFromLocal = { cpmPickerLauncher.launch(arrayOf("*/*")) }
                 )
             }
         }
@@ -321,14 +353,14 @@ fun ExtensionsScreen(
             }
     }
 
-    if (showLocalInstallDialog) {
+    installStatusDialog?.let { (title, message) ->
         ModalDialog(
-            title = "Install from Local",
-            message = "Local package installation (.zip / .vsix) is coming soon. For now, place unpacked extension folders inside ${extensionSystem.extensionsDir.name}/ and tap Refresh.",
+            title = title,
+            message = message,
             confirmButtonText = "OK",
             dismissButtonText = null,
-            onConfirm = { showLocalInstallDialog = false },
-            onDismissRequest = { showLocalInstallDialog = false }
+            onConfirm = { installStatusDialog = null },
+            onDismissRequest = { installStatusDialog = null }
         )
     }
 }

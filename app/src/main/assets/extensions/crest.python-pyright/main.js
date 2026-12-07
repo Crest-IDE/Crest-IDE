@@ -30,14 +30,18 @@ exports.activate = async function(context, crest) {
 
   async function startServer() {
     status = 'starting';
+    const bundledServer = context.extensionPath
+      ? `${context.extensionPath.replace(/\/+$/, '')}/server/server.js`
+      : '';
     const launchScript =
       'export PATH="/files/bin:${PREFIX:-/files}/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:$HOME/.local/bin:$HOME/.npm-global/bin:$PATH"; ' +
+      'if [ -n "$1" ] && [ -f "$1" ] && command -v node >/dev/null 2>&1; then exec node "$1" --stdio; fi; ' +
       'if ! command -v pyright-langserver >/dev/null 2>&1; then exit 127; fi; ' +
       'exec pyright-langserver --stdio';
 
     let spawnRes;
     try {
-      spawnRes = await crest.process.spawn('/bin/sh', ['-c', launchScript]);
+      spawnRes = await crest.process.spawn('/bin/sh', ['-c', launchScript, 'sh', bundledServer]);
     } catch (err) {
       status = 'not-installed';
       crest.window.showMessage(
