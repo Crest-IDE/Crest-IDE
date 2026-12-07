@@ -11,9 +11,13 @@ enum class RpcProxyId(val value: String) {
     MAIN_THREAD_WINDOW("MainThreadWindow"),
     MAIN_THREAD_EDITOR("MainThreadEditor"),
     MAIN_THREAD_WORKSPACE("MainThreadWorkspace"),
+    MAIN_THREAD_PROCESS("MainThreadProcess"),
+    MAIN_THREAD_LANGUAGE_FEATURES("MainThreadLanguageFeatures"),
     EXT_HOST_LIFECYCLE("ExtHostLifecycle"),
     EXT_HOST_COMMANDS("ExtHostCommands"),
-    EXT_HOST_EDITOR("ExtHostEditor")
+    EXT_HOST_EDITOR("ExtHostEditor"),
+    EXT_HOST_PROCESS("ExtHostProcess"),
+    EXT_HOST_LANGUAGE_FEATURES("ExtHostLanguageFeatures")
 }
 
 data class RpcRequest(

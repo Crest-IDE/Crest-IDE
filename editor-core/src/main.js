@@ -55,6 +55,10 @@ import { initExtensionHostBridge } from './extensions/ExtensionHostBridge';
   let isEditorReadySent = false;
   let highlighter = null;
   const fileBuffers = new Map();
+  const completionProviders = new Map();
+  const pendingCompletionRegistrations = [];
+  const pendingCompletionRequests = new Map();
+  let nextCompletionRequestId = 1;
   let isHighlighterAttached = false;
   let activeHighlighterGrammar = null;
   let syntaxLoadSeq = 0;
@@ -152,7 +156,145 @@ import { initExtensionHostBridge } from './extensions/ExtensionHostBridge';
       console.warn('[Crest-IDE] Background Tree-sitter init note:', err);
     });
 
+    while (pendingCompletionRegistrations.length > 0) {
+      const reg = pendingCompletionRegistrations.shift();
+      registerCompletionProviderOnView(
+        reg.handle,
+        reg.languageIds,
+        reg.triggerCharacters,
+        reg.supportsResolve
+      );
+    }
+
     sendEditorReadyOnce();
+  }
+
+  function registerCompletionProviderOnView(handle, languageIds, triggerCharacters, supportsResolve) {
+    if (!editorView) {
+      pendingCompletionRegistrations.push({ handle, languageIds, triggerCharacters, supportsResolve });
+      return;
+    }
+    const existing = completionProviders.get(handle);
+    if (existing) {
+      existing.dispose();
+      completionProviders.delete(handle);
+    }
+
+    const provider = {
+      id: `crest-ext-${handle}`,
+      triggerCharacters: Array.isArray(triggerCharacters) ? triggerCharacters : [],
+      provideCompletionItems: (buffer, position, context, token) => {
+        if (!window.CrestAndroidBridge || typeof window.CrestAndroidBridge.requestCompletion !== 'function') {
+          return null;
+        }
+        const requestId = `comp_${nextCompletionRequestId++}`;
+        return new Promise((resolve) => {
+          let settled = false;
+          let cancelSub = null;
+          const finish = (value) => {
+            if (settled) return;
+            settled = true;
+            pendingCompletionRequests.delete(requestId);
+            if (cancelSub && typeof cancelSub.dispose === 'function') {
+              cancelSub.dispose();
+            }
+            resolve(value);
+          };
+
+          pendingCompletionRequests.set(requestId, {
+            resolve: (result) => finish(result),
+            reject: () => finish(null)
+          });
+
+          if (token && token.isCancellationRequested) {
+            finish(null);
+            return;
+          }
+          if (token && typeof token.onCancellationRequested === 'function') {
+            cancelSub = token.onCancellationRequested(() => {
+              if (typeof window.CrestAndroidBridge.cancelCompletionRequest === 'function') {
+                window.CrestAndroidBridge.cancelCompletionRequest(requestId);
+              }
+              finish(null);
+            });
+          }
+
+          try {
+            window.CrestAndroidBridge.requestCompletion(
+              requestId,
+              handle,
+              JSON.stringify({
+                uri: currentFilePath || '',
+                position: {
+                  lineNumber: position.lineNumber,
+                  column: position.column
+                },
+                context: context ? {
+                  triggerKind: context.triggerKind,
+                  triggerCharacter: context.triggerCharacter
+                } : undefined
+              })
+            );
+          } catch (err) {
+            console.error('[MythicBridge] requestCompletion error:', err);
+            finish(null);
+          }
+        });
+      }
+    };
+
+    if (supportsResolve) {
+      provider.resolveCompletionItem = (item, token) => {
+        if (!window.CrestAndroidBridge || typeof window.CrestAndroidBridge.resolveCompletionItem !== 'function') {
+          return item;
+        }
+        const requestId = `comp_res_${nextCompletionRequestId++}`;
+        return new Promise((resolve) => {
+          let settled = false;
+          let cancelSub = null;
+          const finish = (value) => {
+            if (settled) return;
+            settled = true;
+            pendingCompletionRequests.delete(requestId);
+            if (cancelSub && typeof cancelSub.dispose === 'function') {
+              cancelSub.dispose();
+            }
+            resolve(value || item);
+          };
+
+          pendingCompletionRequests.set(requestId, {
+            resolve: (result) => finish(result),
+            reject: () => finish(item)
+          });
+
+          if (token && token.isCancellationRequested) {
+            finish(item);
+            return;
+          }
+          if (token && typeof token.onCancellationRequested === 'function') {
+            cancelSub = token.onCancellationRequested(() => {
+              if (typeof window.CrestAndroidBridge.cancelCompletionRequest === 'function') {
+                window.CrestAndroidBridge.cancelCompletionRequest(requestId);
+              }
+              finish(item);
+            });
+          }
+
+          try {
+            window.CrestAndroidBridge.resolveCompletionItem(requestId, handle, JSON.stringify(item));
+          } catch (err) {
+            console.error('[MythicBridge] resolveCompletionItem error:', err);
+            finish(item);
+          }
+        });
+      };
+    }
+
+    const disposable = editorView.registerCompletionProvider(
+      provider,
+      Array.isArray(languageIds) && languageIds.length > 0 ? languageIds : '*'
+    );
+    completionProviders.set(handle, disposable);
   }
 
   // CrestEditorAPI exposed to Android Kotlin Shell
@@ -239,6 +381,43 @@ import { initExtensionHostBridge } from './extensions/ExtensionHostBridge';
     disposeExtensionDecorations: function(extensionId) {
       if (!editorView) return false;
       editorView.disposeDecorations(extensionId);
+      return true;
+    },
+    registerCompletionProvider: function(handle, languageIds, triggerCharacters, supportsResolve) {
+      registerCompletionProviderOnView(handle, languageIds, triggerCharacters, Boolean(supportsResolve));
+      return true;
+    },
+    unregisterCompletionProvider: function(handle) {
+      const pendingIdx = pendingCompletionRegistrations.findIndex((r) => r.handle === handle);
+      if (pendingIdx !== -1) {
+        pendingCompletionRegistrations.splice(pendingIdx, 1);
+      }
+      const existing = completionProviders.get(handle);
+      if (existing) {
+        existing.dispose();
+        completionProviders.delete(handle);
+      }
+      return true;
+    },
+    onCompletionResult: function(requestId, resultJson, errorMessage) {
+      const pending = pendingCompletionRequests.get(requestId);
+      if (!pending) return false;
+      pendingCompletionRequests.delete(requestId);
+      if (errorMessage) {
+        pending.reject(new Error(errorMessage));
+        return true;
+      }
+      if (!resultJson) {
+        pending.resolve(null);
+        return true;
+      }
+      try {
+        const parsed = typeof resultJson === 'string' ? JSON.parse(resultJson) : resultJson;
+        pending.resolve(parsed);
+      } catch (err) {
+        console.error('[MythicBridge] Invalid completion JSON:', err);
+        pending.resolve(null);
+      }
       return true;
     },
     openFile: function(filePath, content, languageId, isModified) {

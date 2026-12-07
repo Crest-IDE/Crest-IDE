@@ -21,6 +21,13 @@ class ExtensionHost(
     private val asyncHandlers = mutableMapOf<Pair<String, String>, AsyncRpcHandler>()
     private val authTokens = mutableMapOf<String, String>()
     private val pendingActivations = mutableMapOf<String, String>()
+    private val pendingOutgoingRequests = java.util.concurrent.ConcurrentHashMap<String, OutgoingCallback>()
+
+    private data class OutgoingCallback(
+        val extensionId: String,
+        val onSuccess: (Any?) -> Unit,
+        val onError: (String) -> Unit
+    )
 
     fun interface RpcHandler {
         fun handle(extensionId: String, params: JSONObject): Any?
@@ -107,6 +114,77 @@ class ExtensionHost(
     }
 
     /**
+     * Sends a one-way event notification to a single active extension.
+     */
+    fun sendEventToExtension(
+        extensionId: String,
+        proxyId: RpcProxyId,
+        method: String,
+        params: JSONObject = JSONObject()
+    ) {
+        val activeTransport = transport ?: return
+        val isActive = synchronized(this) { extensionId in activeExtensionIds }
+        if (!isActive) return
+        val req = RpcRequest(
+            id = UUID.randomUUID().toString(),
+            extensionId = extensionId,
+            proxyId = proxyId.value,
+            method = method,
+            params = params
+        )
+        runCatching { activeTransport.sendToExtension(req.toJson()) }
+            .onFailure { err ->
+                AppLogger.w(TAG, "Event ${proxyId.value}.$method failed for '$extensionId': ${err.message}")
+            }
+    }
+
+    /**
+     * Sends an RPC request to a single active extension and invokes [onSuccess] or [onError]
+     * when the extension responds. Returns the generated request ID, or null if not active.
+     */
+    fun sendRequestToExtension(
+        extensionId: String,
+        proxyId: RpcProxyId,
+        method: String,
+        params: JSONObject = JSONObject(),
+        onSuccess: (Any?) -> Unit,
+        onError: (String) -> Unit
+    ): String? {
+        val activeTransport = transport ?: run {
+            onError("Extension transport is not attached")
+            return null
+        }
+        val isActive = synchronized(this) { extensionId in activeExtensionIds }
+        if (!isActive) {
+            onError("Extension '$extensionId' is not active")
+            return null
+        }
+        val requestId = UUID.randomUUID().toString()
+        pendingOutgoingRequests[requestId] = OutgoingCallback(extensionId, onSuccess, onError)
+        val req = RpcRequest(
+            id = requestId,
+            extensionId = extensionId,
+            proxyId = proxyId.value,
+            method = method,
+            params = params
+        )
+        runCatching { activeTransport.sendToExtension(req.toJson()) }
+            .onFailure { err ->
+                pendingOutgoingRequests.remove(requestId)
+                onError(err.message ?: "Failed to send RPC request")
+            }
+        return requestId
+    }
+
+    /**
+     * Cancels a pending outgoing request locally without waiting for the extension to reply.
+     */
+    fun cancelOutgoingRequest(requestId: String) {
+        val pending = pendingOutgoingRequests.remove(requestId) ?: return
+        pending.onError("Cancelled")
+    }
+
+    /**
      * Lazily activates all enabled extensions matching [event] (e.g. `onLanguage:python`,
      * `onCommand:myExt.run`, or `*`).
      */
@@ -189,6 +267,14 @@ class ExtensionHost(
         AppLogger.i(TAG, "Deactivating extension '$extensionId'")
         authTokens.remove(extensionId)
         pendingActivations.entries.removeAll { it.value == extensionId }
+        val iterator = pendingOutgoingRequests.entries.iterator()
+        while (iterator.hasNext()) {
+            val entry = iterator.next()
+            if (entry.value.extensionId == extensionId) {
+                iterator.remove()
+                runCatching { entry.value.onError("Extension '$extensionId' deactivated") }
+            }
+        }
         val activeTransport = transport
         if (activeTransport != null) {
             val req = RpcRequest(
@@ -254,6 +340,16 @@ class ExtensionHost(
         if (obj.has("method") || obj.has("proxy")) return false
         val id = obj.optString("id")
         if (id.isEmpty()) return false
+        val outgoing = pendingOutgoingRequests.remove(id)
+        if (outgoing != null) {
+            val errorObj = obj.optJSONObject("error")
+            if (errorObj != null) {
+                outgoing.onError(errorObj.optString("message", "Extension RPC error"))
+            } else {
+                outgoing.onSuccess(obj.opt("result"))
+            }
+            return true
+        }
         val extId = pendingActivations.remove(id) ?: return true
         val errorObj = obj.optJSONObject("error")
         if (errorObj != null) {

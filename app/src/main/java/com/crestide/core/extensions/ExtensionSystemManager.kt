@@ -8,8 +8,11 @@ import com.crestide.core.extensions.contributions.CommandContributionApplier
 import com.crestide.core.extensions.contributions.ThemeContributionApplier
 import com.crestide.core.extensions.contributions.ThemeRegistry
 import com.crestide.core.extensions.host.CapabilityGranter
+import com.crestide.core.extensions.host.EditorLanguageFeatureTarget
 import com.crestide.core.extensions.host.EditorRpcHandler
 import com.crestide.core.extensions.host.ExtensionHost
+import com.crestide.core.extensions.host.LanguageFeaturesRpcHandler
+import com.crestide.core.extensions.host.ProcessRpcHandler
 import com.crestide.core.extensions.host.RpcProxyId
 import com.crestide.core.extensions.host.RpcRequest
 import com.crestide.core.extensions.host.WebViewExtensionTransport
@@ -21,6 +24,7 @@ import com.crestide.core.extensions.model.ExtensionCapability
 import com.crestide.core.extensions.model.ExtensionState
 import com.crestide.core.logger.AppLogger
 import com.crestide.editor.MythicBridge
+import com.crestide.runtime.RootfsManager
 import com.crestide.workspace.WorkspaceManager
 import org.json.JSONObject
 import java.io.File
@@ -58,12 +62,22 @@ class ExtensionSystemManager(
         appliers = listOf(commandApplier, ThemeContributionApplier(themeRegistry))
     )
 
+    val processRpcHandler = ProcessRpcHandler { command, _, _ ->
+        RootfsManager(appContext).createProcessBuilder(command)
+    }
+
+    private lateinit var _languageFeaturesHandler: LanguageFeaturesRpcHandler
+    val languageFeaturesHandler: LanguageFeaturesRpcHandler
+        get() = _languageFeaturesHandler
+
     val host = ExtensionHost(
         registry = registry,
         capabilityGranter = CapabilityGranter(),
         transport = transport,
         onDeactivated = { extId ->
-            AppLogger.d(TAG, "Cleaning up editor decorations for deactivated extension '$extId'")
+            AppLogger.d(TAG, "Cleaning up editor decorations, processes, and providers for deactivated extension '$extId'")
+            processRpcHandler.disposeForExtension(extId)
+            _languageFeaturesHandler.disposeForExtension(extId)
             mainHandler.post {
                 val wv = MythicBridge.getActiveWebView() ?: return@post
                 val js = "if (window.CrestEditorAPI && window.CrestEditorAPI.disposeExtensionDecorations) { " +
@@ -106,6 +120,30 @@ class ExtensionSystemManager(
 
         EditorRpcHandler.register(this, mainHandler)
         WorkspaceRpcHandler.register(this) { WorkspaceManager.getWorkspaceDir(appContext) }
+        processRpcHandler.register(this)
+        _languageFeaturesHandler = LanguageFeaturesRpcHandler(
+            host = this,
+            editorTarget = object : EditorLanguageFeatureTarget {
+                override fun registerCompletionProvider(
+                    handle: Int,
+                    languageIds: List<String>,
+                    triggerCharacters: List<String>,
+                    supportsResolve: Boolean
+                ) {
+                    MythicBridge.registerCompletionProvider(
+                        MythicBridge.getActiveWebView(),
+                        handle,
+                        languageIds,
+                        triggerCharacters,
+                        supportsResolve
+                    )
+                }
+
+                override fun unregisterCompletionProvider(handle: Int) {
+                    MythicBridge.unregisterCompletionProvider(MythicBridge.getActiveWebView(), handle)
+                }
+            }
+        ).also { it.register() }
     }
 
     fun notifyDocumentChanged(filePath: String, versionId: Int) {
@@ -214,6 +252,8 @@ class ExtensionSystemManager(
     fun reload() {
         AppLogger.i(TAG, "Reloading extension system...")
         host.deactivateAll()
+        processRpcHandler.disposeAll()
+        _languageFeaturesHandler.disposeAll()
         transport.resetWorker()
         val disabledIds = stateStore.loadDisabledIds()
         registry.refresh(disabledIds)
@@ -256,6 +296,8 @@ class ExtensionSystemManager(
         AppLogger.i(TAG, "Disposing extension system")
         pendingChangeRunnable?.let { mainHandler.removeCallbacks(it) }
         pendingChangeRunnable = null
+        processRpcHandler.disposeAll()
+        _languageFeaturesHandler.disposeAll()
         transport.dispose()
     }
 

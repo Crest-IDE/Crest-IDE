@@ -302,7 +302,10 @@ class MainActivity : ComponentActivity() {
                                 viewModel.saveContent(context, activePath, content)
                             }
                         }
-                    ).also { it.setExtensionTransport(extensionSystem.transport) }
+                    ).also {
+                        it.setExtensionTransport(extensionSystem.transport)
+                        it.setLanguageFeaturesHandler(extensionSystem.languageFeaturesHandler)
+                    }
                 }
 
                 LaunchedEffect(activeTabId) {

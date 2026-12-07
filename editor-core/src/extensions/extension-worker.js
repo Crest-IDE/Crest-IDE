@@ -11,8 +11,236 @@ const pendingRequests = new Map();
 const openListeners = new Map();
 const changeListeners = new Map();
 const saveListeners = new Map();
+const processStdoutListeners = new Map();
+const processStderrListeners = new Map();
+const processExitListeners = new Map();
+const ownedProcesses = new Map(); // processId -> extensionId
+const completionProviders = new Map(); // handle -> { extensionId, provider }
+const activeProviderRequests = new Map(); // rpcRequestId -> { extensionId, cancel }
 let nextRpcId = 1;
 let nextListenerId = 1;
+let nextProviderHandle = 1;
+
+const utf8Encoder = new TextEncoder();
+const utf8Decoder = new TextDecoder('utf-8');
+
+function encodeLspMessage(payload) {
+  const json = typeof payload === 'string' ? payload : JSON.stringify(payload);
+  const bodyBytes = utf8Encoder.encode(json);
+  return `Content-Length: ${bodyBytes.byteLength}\r\n\r\n${json}`;
+}
+
+function createLspStreamParser(onMessage, onError) {
+  let buffer = new Uint8Array(0);
+  const headerDelimiter = new Uint8Array([13, 10, 13, 10]); // \r\n\r\n
+
+  function findHeaderEnd(bytes) {
+    for (let i = 0; i <= bytes.length - 4; i++) {
+      if (
+        bytes[i] === headerDelimiter[0] &&
+        bytes[i + 1] === headerDelimiter[1] &&
+        bytes[i + 2] === headerDelimiter[2] &&
+        bytes[i + 3] === headerDelimiter[3]
+      ) {
+        return i;
+      }
+    }
+    return -1;
+  }
+
+  return {
+    push(chunkStr) {
+      const chunk = utf8Encoder.encode(String(chunkStr));
+      const combined = new Uint8Array(buffer.length + chunk.length);
+      combined.set(buffer, 0);
+      combined.set(chunk, buffer.length);
+      buffer = combined;
+
+      while (true) {
+        const headerEnd = findHeaderEnd(buffer);
+        if (headerEnd === -1) break;
+
+        const headerText = utf8Decoder.decode(buffer.subarray(0, headerEnd));
+        const match = /Content-Length:\s*(\d+)/i.exec(headerText);
+        if (!match) {
+          buffer = buffer.subarray(headerEnd + 4);
+          if (onError) onError(new Error(`Missing Content-Length header: ${headerText}`));
+          continue;
+        }
+        const contentLength = Number(match[1]);
+        const bodyStart = headerEnd + 4;
+        if (buffer.length < bodyStart + contentLength) {
+          break;
+        }
+        const bodyBytes = buffer.subarray(bodyStart, bodyStart + contentLength);
+        buffer = buffer.subarray(bodyStart + contentLength);
+        try {
+          const msg = JSON.parse(utf8Decoder.decode(bodyBytes));
+          onMessage(msg);
+        } catch (err) {
+          if (onError) onError(err);
+        }
+      }
+    },
+    reset() {
+      buffer = new Uint8Array(0);
+    }
+  };
+}
+
+function createLspClient(processApi, processId) {
+  let nextLspId = 1;
+  let disposed = false;
+  const pending = new Map();
+  const notificationHandlers = new Map();
+
+  const parser = createLspStreamParser(
+    (msg) => {
+      if (msg.id !== undefined && msg.id !== null && !msg.method) {
+        const entry = pending.get(msg.id);
+        if (!entry) return;
+        pending.delete(msg.id);
+        if (msg.error) {
+          entry.reject(new Error(msg.error.message || 'LSP error'));
+        } else {
+          entry.resolve(msg.result);
+        }
+        return;
+      }
+      if (msg.method) {
+        const handlers = notificationHandlers.get(msg.method);
+        if (handlers) {
+          for (const handler of handlers) {
+            try {
+              handler(msg.params);
+            } catch (err) {
+              workerLog('error', `LSP notification handler error (${msg.method}): ${err?.message || err}`);
+            }
+          }
+        }
+      }
+    },
+    (err) => workerLog('warn', `LSP parse error: ${err?.message || err}`)
+  );
+
+  const stdoutSub = processApi.onStdout((ev) => {
+    if (ev && ev.processId === processId && typeof ev.data === 'string') {
+      parser.push(ev.data);
+    }
+  });
+
+  const exitSub = processApi.onExit((ev) => {
+    if (ev && ev.processId === processId) {
+      for (const entry of pending.values()) {
+        entry.reject(new Error(`LSP process exited (${ev.exitCode})`));
+      }
+      pending.clear();
+    }
+  });
+
+  return Object.freeze({
+    sendRequest(method, params, token) {
+      if (disposed) return Promise.reject(new Error('LSP client disposed'));
+      const id = nextLspId++;
+      return new Promise((resolve, reject) => {
+        if (token && token.isCancellationRequested) {
+          reject(new Error('Cancelled'));
+          return;
+        }
+        let cancelSub = null;
+        pending.set(id, {
+          resolve: (res) => {
+            if (cancelSub) cancelSub.dispose();
+            resolve(res);
+          },
+          reject: (err) => {
+            if (cancelSub) cancelSub.dispose();
+            reject(err);
+          }
+        });
+        if (token && typeof token.onCancellationRequested === 'function') {
+          cancelSub = token.onCancellationRequested(() => {
+            if (pending.has(id)) {
+              pending.delete(id);
+              processApi.writeStdin(
+                processId,
+                encodeLspMessage({ jsonrpc: '2.0', method: '$/cancelRequest', params: { id } })
+              ).catch(() => {});
+              reject(new Error('Cancelled'));
+            }
+          });
+        }
+        const frame = encodeLspMessage({ jsonrpc: '2.0', id, method, params });
+        processApi.writeStdin(processId, frame).catch((err) => {
+          if (pending.delete(id)) {
+            if (cancelSub) cancelSub.dispose();
+            reject(err);
+          }
+        });
+      });
+    },
+    sendNotification(method, params) {
+      if (disposed) return Promise.resolve();
+      const frame = encodeLspMessage({ jsonrpc: '2.0', method, params });
+      return processApi.writeStdin(processId, frame);
+    },
+    onNotification(method, handler) {
+      let set = notificationHandlers.get(method);
+      if (!set) {
+        set = new Set();
+        notificationHandlers.set(method, set);
+      }
+      set.add(handler);
+      return {
+        dispose() {
+          set.delete(handler);
+        }
+      };
+    },
+    dispose() {
+      disposed = true;
+      stdoutSub.dispose();
+      exitSub.dispose();
+      parser.reset();
+      for (const entry of pending.values()) {
+        entry.reject(new Error('LSP client disposed'));
+      }
+      pending.clear();
+      notificationHandlers.clear();
+    }
+  });
+}
+
+function createWorkerCancellationTokenSource() {
+  let cancelled = false;
+  const listeners = new Set();
+  const token = Object.freeze({
+    get isCancellationRequested() {
+      return cancelled;
+    },
+    onCancellationRequested(listener) {
+      if (cancelled) {
+        listener();
+        return { dispose() {} };
+      }
+      listeners.add(listener);
+      return { dispose: () => listeners.delete(listener) };
+    }
+  });
+  return {
+    token,
+    cancel() {
+      if (cancelled) return;
+      cancelled = true;
+      for (const listener of Array.from(listeners)) {
+        try {
+          listener();
+        } catch (_) {}
+      }
+      listeners.clear();
+    }
+  };
+}
 
 function workerLog(level, message) {
   self.postMessage(
@@ -55,6 +283,51 @@ function sendLifecycleResponse(id, result, errorMessage) {
 }
 
 function createCrestApi(extensionId, token) {
+  const processApi = Object.freeze({
+    async spawn(command, args = [], options = {}) {
+      const res = await sendRpcRequest(extensionId, token, 'MainThreadProcess', 'spawn', {
+        command: String(command),
+        args: Array.isArray(args) ? args.map(String) : [],
+        cwd: options.cwd ? String(options.cwd) : '',
+        env: options.env && typeof options.env === 'object' ? options.env : {}
+      });
+      if (res && res.processId) {
+        ownedProcesses.set(res.processId, extensionId);
+      }
+      return res;
+    },
+    writeStdin(processId, data) {
+      return sendRpcRequest(extensionId, token, 'MainThreadProcess', 'writeStdin', {
+        processId: String(processId),
+        data: String(data)
+      });
+    },
+    kill(processId) {
+      ownedProcesses.delete(String(processId));
+      return sendRpcRequest(extensionId, token, 'MainThreadProcess', 'kill', {
+        processId: String(processId)
+      });
+    },
+    onStdout(listener) {
+      if (typeof listener !== 'function') throw new TypeError('onStdout listener must be a function');
+      const id = nextListenerId++;
+      processStdoutListeners.set(id, { extensionId, listener });
+      return { dispose: () => processStdoutListeners.delete(id) };
+    },
+    onStderr(listener) {
+      if (typeof listener !== 'function') throw new TypeError('onStderr listener must be a function');
+      const id = nextListenerId++;
+      processStderrListeners.set(id, { extensionId, listener });
+      return { dispose: () => processStderrListeners.delete(id) };
+    },
+    onExit(listener) {
+      if (typeof listener !== 'function') throw new TypeError('onExit listener must be a function');
+      const id = nextListenerId++;
+      processExitListeners.set(id, { extensionId, listener });
+      return { dispose: () => processExitListeners.delete(id) };
+    }
+  });
+
   return Object.freeze({
     commands: Object.freeze({
       registerCommand(commandId, callback) {
@@ -187,6 +460,49 @@ function createCrestApi(extensionId, token) {
           maxResults: Number(maxResults) || 200
         });
       }
+    }),
+    process: processApi,
+    languages: Object.freeze({
+      registerCompletionProvider(languageIds, provider, options = {}) {
+        if (!provider || typeof provider.provideCompletionItems !== 'function') {
+          throw new TypeError('Completion provider must implement provideCompletionItems');
+        }
+        const handle = nextProviderHandle++;
+        const normalizedLangs = Array.isArray(languageIds)
+          ? languageIds
+          : [String(languageIds || '*')];
+        const triggerCharacters = Array.isArray(options.triggerCharacters)
+          ? options.triggerCharacters
+          : Array.isArray(provider.triggerCharacters)
+            ? provider.triggerCharacters
+            : [];
+        const supportsResolve = typeof provider.resolveCompletionItem === 'function';
+
+        completionProviders.set(handle, { extensionId, provider });
+        sendRpcRequest(extensionId, token, 'MainThreadLanguageFeatures', 'registerCompletionsProvider', {
+          handle,
+          languageIds: normalizedLangs,
+          triggerCharacters,
+          supportsResolve
+        }).catch((err) => workerLog('error', `registerCompletionProvider failed: ${err?.message || err}`));
+
+        return {
+          dispose() {
+            if (completionProviders.delete(handle)) {
+              sendRpcRequest(extensionId, token, 'MainThreadLanguageFeatures', 'unregister', {
+                handle
+              }).catch(() => {});
+            }
+          }
+        };
+      }
+    }),
+    lsp: Object.freeze({
+      encodeMessage: encodeLspMessage,
+      createStreamParser: createLspStreamParser,
+      createClient(processId) {
+        return createLspClient(processApi, processId);
+      }
     })
   });
 }
@@ -271,6 +587,27 @@ async function handleIncomingMessage(msg) {
     for (const [id, listenerEntry] of saveListeners.entries()) {
       if (listenerEntry.extensionId === msg.extensionId) saveListeners.delete(id);
     }
+    for (const [id, listenerEntry] of processStdoutListeners.entries()) {
+      if (listenerEntry.extensionId === msg.extensionId) processStdoutListeners.delete(id);
+    }
+    for (const [id, listenerEntry] of processStderrListeners.entries()) {
+      if (listenerEntry.extensionId === msg.extensionId) processStderrListeners.delete(id);
+    }
+    for (const [id, listenerEntry] of processExitListeners.entries()) {
+      if (listenerEntry.extensionId === msg.extensionId) processExitListeners.delete(id);
+    }
+    for (const [procId, ownerId] of ownedProcesses.entries()) {
+      if (ownerId === msg.extensionId) ownedProcesses.delete(procId);
+    }
+    for (const [handle, reg] of completionProviders.entries()) {
+      if (reg.extensionId === msg.extensionId) completionProviders.delete(handle);
+    }
+    for (const [reqId, activeReq] of activeProviderRequests.entries()) {
+      if (activeReq.extensionId === msg.extensionId) {
+        activeProviderRequests.delete(reqId);
+        activeReq.cancel();
+      }
+    }
     // Dispose context.subscriptions in reverse order (VS Code DisposableStore pattern).
     const subs = Array.isArray(entry.context?.subscriptions) ? entry.context.subscriptions : [];
     for (let i = subs.length - 1; i >= 0; i--) {
@@ -344,6 +681,89 @@ async function handleIncomingMessage(msg) {
     } else {
       workerLog('warn', `No callback registered for command: ${commandId}`);
     }
+    return;
+  }
+
+  if (msg.proxy === 'ExtHostProcess') {
+    const map = msg.method === 'onStdout'
+      ? processStdoutListeners
+      : msg.method === 'onStderr'
+        ? processStderrListeners
+        : msg.method === 'onExit'
+          ? processExitListeners
+          : null;
+    if (msg.method === 'onExit' && msg.params?.processId) {
+      ownedProcesses.delete(msg.params.processId);
+    }
+    if (map) {
+      for (const entry of map.values()) {
+        if (entry.extensionId === msg.extensionId) {
+          try {
+            await entry.listener(msg.params || {});
+          } catch (err) {
+            workerLog('error', `ExtHostProcess.${msg.method} error: ${err?.message || err}`);
+          }
+        }
+      }
+    }
+    return;
+  }
+
+  if (msg.proxy === 'ExtHostLanguageFeatures' && msg.method === 'cancelRequest') {
+    const targetReqId = msg.params?.requestId;
+    const activeReq = targetReqId ? activeProviderRequests.get(targetReqId) : null;
+    if (activeReq) {
+      activeProviderRequests.delete(targetReqId);
+      activeReq.cancel();
+    }
+    return;
+  }
+
+  if (msg.proxy === 'ExtHostLanguageFeatures' && msg.method === 'provideCompletionItems') {
+    const { handle, uri, position, context } = msg.params || {};
+    const entry = completionProviders.get(handle);
+    if (!entry) {
+      sendLifecycleResponse(msg.id, null, `Unknown completion provider handle=${handle}`);
+      return;
+    }
+    const cts = createWorkerCancellationTokenSource();
+    if (msg.id) {
+      activeProviderRequests.set(msg.id, { extensionId: msg.extensionId, cancel: cts.cancel });
+    }
+    try {
+      const result = await entry.provider.provideCompletionItems(
+        { uri, position, context },
+        cts.token
+      );
+      sendLifecycleResponse(msg.id, result ?? null);
+    } catch (err) {
+      sendLifecycleResponse(msg.id, null, err?.message || String(err));
+    } finally {
+      if (msg.id) activeProviderRequests.delete(msg.id);
+    }
+    return;
+  }
+
+  if (msg.proxy === 'ExtHostLanguageFeatures' && msg.method === 'resolveCompletionItem') {
+    const { handle, item } = msg.params || {};
+    const entry = completionProviders.get(handle);
+    if (!entry || typeof entry.provider.resolveCompletionItem !== 'function') {
+      sendLifecycleResponse(msg.id, item ?? null);
+      return;
+    }
+    const cts = createWorkerCancellationTokenSource();
+    if (msg.id) {
+      activeProviderRequests.set(msg.id, { extensionId: msg.extensionId, cancel: cts.cancel });
+    }
+    try {
+      const resolved = await entry.provider.resolveCompletionItem(item, cts.token);
+      sendLifecycleResponse(msg.id, resolved ?? item ?? null);
+    } catch (err) {
+      sendLifecycleResponse(msg.id, null, err?.message || String(err));
+    } finally {
+      if (msg.id) activeProviderRequests.delete(msg.id);
+    }
+    return;
   }
 }
 
@@ -376,6 +796,15 @@ self.onmessage = (event) => {
     } else {
       resolve(parsed.result);
     }
+    return;
+  }
+
+  // Process I/O and language feature requests must not queue behind each other
+  // (otherwise an in-flight completion awaiting stdout would deadlock).
+  if (parsed.proxy === 'ExtHostProcess' || parsed.proxy === 'ExtHostLanguageFeatures') {
+    handleIncomingMessage(parsed).catch((err) =>
+      workerLog('error', `Async dispatch error (${parsed.proxy}.${parsed.method}): ${err?.message || err}`)
+    );
     return;
   }
 

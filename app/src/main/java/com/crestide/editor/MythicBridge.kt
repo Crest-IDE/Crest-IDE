@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.Log
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
+import com.crestide.core.extensions.host.LanguageFeaturesRpcHandler
 import com.crestide.core.extensions.host.WebViewExtensionTransport
 import com.crestide.core.platform.ClipboardHelper
 import com.crestide.core.platform.KeyboardHelper
@@ -26,10 +27,18 @@ class MythicBridge(
     private val TAG = "MythicBridge"
     private var webView: WebView? = null
     private var extensionTransport: WebViewExtensionTransport? = null
+    private var languageFeaturesHandler: LanguageFeaturesRpcHandler? = null
 
     fun setExtensionTransport(transport: WebViewExtensionTransport?) {
         this.extensionTransport = transport
         transport?.attachWebView(webView)
+    }
+
+    fun setLanguageFeaturesHandler(handler: LanguageFeaturesRpcHandler?) {
+        this.languageFeaturesHandler = handler
+        if (isEditorReady) {
+            webView?.post { handler?.reapplyAllToEditor() }
+        }
     }
 
     fun setWebView(wv: WebView?) {
@@ -44,6 +53,68 @@ class MythicBridge(
     @JavascriptInterface
     fun onExtensionRpc(messageJson: String) {
         extensionTransport?.onMessageFromWebView(messageJson)
+    }
+
+    @JavascriptInterface
+    fun requestCompletion(requestId: String, handle: Int, paramsJson: String) {
+        val handler = languageFeaturesHandler
+        if (handler == null) {
+            resolveCompletionRequest(webView, requestId, null, "Language features handler is not attached")
+            return
+        }
+        val params = runCatching { JSONObject(paramsJson) }.getOrElse {
+            resolveCompletionRequest(webView, requestId, null, "Invalid completion request params")
+            return
+        }
+        val uri = params.optString("uri", "")
+        val pos = params.optJSONObject("position") ?: JSONObject()
+        val lineNumber = pos.optInt("lineNumber", 1)
+        val column = pos.optInt("column", 1)
+        val context = params.optJSONObject("context")
+
+        handler.provideCompletionItems(
+            editorRequestId = requestId,
+            handle = handle,
+            uri = uri,
+            lineNumber = lineNumber,
+            column = column,
+            context = context,
+            onResult = { result ->
+                resolveCompletionRequest(webView, requestId, result?.toString(), null)
+            },
+            onError = { err ->
+                resolveCompletionRequest(webView, requestId, null, err)
+            }
+        )
+    }
+
+    @JavascriptInterface
+    fun resolveCompletionItem(requestId: String, handle: Int, itemJson: String) {
+        val handler = languageFeaturesHandler
+        if (handler == null) {
+            resolveCompletionRequest(webView, requestId, null, "Language features handler is not attached")
+            return
+        }
+        val item = runCatching { JSONObject(itemJson) }.getOrElse {
+            resolveCompletionRequest(webView, requestId, null, "Invalid completion item JSON")
+            return
+        }
+        handler.resolveCompletionItem(
+            editorRequestId = requestId,
+            handle = handle,
+            item = item,
+            onResult = { result ->
+                resolveCompletionRequest(webView, requestId, result?.toString(), null)
+            },
+            onError = { err ->
+                resolveCompletionRequest(webView, requestId, null, err)
+            }
+        )
+    }
+
+    @JavascriptInterface
+    fun cancelCompletionRequest(requestId: String) {
+        languageFeaturesHandler?.cancelRequest(requestId)
     }
 
     @JavascriptInterface
@@ -94,6 +165,7 @@ class MythicBridge(
                 pendingOpenFile = null
                 openFile(webView, pending.path, pending.content, pending.languageId, pending.isModified)
             }
+            languageFeaturesHandler?.reapplyAllToEditor()
             onReadyCallback?.invoke()
         }
     }
@@ -139,6 +211,55 @@ class MythicBridge(
         )
 
         fun getActiveWebView(): WebView? = activeWebView?.get()
+
+        fun registerCompletionProvider(
+            webView: WebView?,
+            handle: Int,
+            languageIds: List<String>,
+            triggerCharacters: List<String>,
+            supportsResolve: Boolean
+        ) {
+            val target = webView ?: activeWebView?.get() ?: return
+            val langsJson = org.json.JSONArray(languageIds).toString()
+            val triggersJson = org.json.JSONArray(triggerCharacters).toString()
+            target.post {
+                val jsCode = "if (window.CrestEditorAPI && window.CrestEditorAPI.registerCompletionProvider) { " +
+                    "window.CrestEditorAPI.registerCompletionProvider(" +
+                    handle + ", " +
+                    "JSON.parse(" + JSONObject.quote(langsJson) + "), " +
+                    "JSON.parse(" + JSONObject.quote(triggersJson) + "), " +
+                    supportsResolve + "); }"
+                target.evaluateJavascript(jsCode, null)
+            }
+        }
+
+        fun unregisterCompletionProvider(webView: WebView?, handle: Int) {
+            val target = webView ?: activeWebView?.get() ?: return
+            target.post {
+                val jsCode = "if (window.CrestEditorAPI && window.CrestEditorAPI.unregisterCompletionProvider) { " +
+                    "window.CrestEditorAPI.unregisterCompletionProvider($handle); }"
+                target.evaluateJavascript(jsCode, null)
+            }
+        }
+
+        fun resolveCompletionRequest(
+            webView: WebView?,
+            requestId: String,
+            resultJson: String?,
+            errorMessage: String?
+        ) {
+            val target = webView ?: activeWebView?.get() ?: return
+            val resultArg = if (resultJson != null) JSONObject.quote(resultJson) else "null"
+            val errorArg = if (errorMessage != null) JSONObject.quote(errorMessage) else "null"
+            target.post {
+                val jsCode = "if (window.CrestEditorAPI && window.CrestEditorAPI.onCompletionResult) { " +
+                    "window.CrestEditorAPI.onCompletionResult(" +
+                    JSONObject.quote(requestId) + ", " +
+                    resultArg + ", " +
+                    errorArg + "); }"
+                target.evaluateJavascript(jsCode, null)
+            }
+        }
 
         fun openFile(webView: WebView?, path: String, content: String?, languageId: String, isModified: Boolean = false) {
             val target = webView ?: activeWebView?.get()
