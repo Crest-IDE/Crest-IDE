@@ -220,7 +220,8 @@ class ExtensionSystemManager(
         AppLogger.i(TAG, "Initializing extension system (root=${extensionsDir.absolutePath})")
         if (seedDemoIfEmpty) {
             seedDemoExtensionIfEmpty()
-            seedBundledMockLspTestExtensionIfMissing()
+            seedBundledExtensionIfMissing("crest.mock-lsp-test")
+            seedBundledExtensionIfMissing("crest.python-pyright")
         }
         val disabledIds = stateStore.loadDisabledIds()
         registry.refresh(disabledIds)
@@ -370,11 +371,11 @@ class ExtensionSystemManager(
         )
     }
 
-    private fun seedBundledMockLspTestExtensionIfMissing() {
-        val targetDir = File(extensionsDir, "crest.mock-lsp-test")
+    private fun seedBundledExtensionIfMissing(extensionId: String) {
+        val targetDir = File(extensionsDir, extensionId)
         if (targetDir.exists()) return
         runCatching {
-            val assetDir = "extensions/crest.mock-lsp-test"
+            val assetDir = "extensions/$extensionId"
             val files = appContext.assets.list(assetDir) ?: return
             if (files.isEmpty()) return
             targetDir.mkdirs()
@@ -387,9 +388,9 @@ class ExtensionSystemManager(
                     outFile.setExecutable(true, false)
                 }
             }
-            AppLogger.i(TAG, "Seeded bundled mock LSP test extension at ${targetDir.absolutePath}")
+            AppLogger.i(TAG, "Seeded bundled extension '$extensionId' at ${targetDir.absolutePath}")
         }.onFailure { err ->
-            AppLogger.w(TAG, "Failed to seed bundled mock LSP test extension: ${err.message}")
+            AppLogger.w(TAG, "Failed to seed bundled extension '$extensionId': ${err.message}")
         }
     }
 
