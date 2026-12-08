@@ -56,6 +56,7 @@ import { initExtensionHostBridge } from './extensions/ExtensionHostBridge';
   let highlighter = null;
   const fileBuffers = new Map();
   const completionProviders = new Map();
+  const languageFeatureProviders = new Map(); // handle -> { kind, languageIds }
   const pendingCompletionRegistrations = [];
   const pendingCompletionRequests = new Map();
   const diagnosticsByUri = new Map();
@@ -355,6 +356,37 @@ import { initExtensionHostBridge } from './extensions/ExtensionHostBridge';
     console.log(`[MythicLSP] Registered completion provider handle=${handle} selector=${JSON.stringify(selector)}`);
   }
 
+  function invokeLanguageFeature(kind, bridgeMethod, payload) {
+    if (!window.CrestAndroidBridge || typeof window.CrestAndroidBridge[bridgeMethod] !== 'function') {
+      return Promise.resolve(null);
+    }
+    const lang = currentLanguageId || 'plaintext';
+    let targetHandle = null;
+    for (const [handle, reg] of languageFeatureProviders.entries()) {
+      if (reg.kind === kind && (reg.languageIds.includes('*') || reg.languageIds.includes(lang))) {
+        targetHandle = handle;
+        break;
+      }
+    }
+    if (targetHandle === null) {
+      return Promise.resolve(null);
+    }
+    const requestId = `lang_${nextCompletionRequestId++}`;
+    return new Promise((resolve) => {
+      pendingCompletionRequests.set(requestId, {
+        resolve: (res) => resolve(res),
+        reject: () => resolve(null)
+      });
+      try {
+        window.CrestAndroidBridge[bridgeMethod](requestId, targetHandle, JSON.stringify(payload));
+      } catch (err) {
+        pendingCompletionRequests.delete(requestId);
+        console.error(`[MythicBridge] ${bridgeMethod} error:`, err);
+        resolve(null);
+      }
+    });
+  }
+
   // CrestEditorAPI exposed to Android Kotlin Shell
   window.CrestEditorAPI = {
     isReady: function() {
@@ -469,6 +501,53 @@ import { initExtensionHostBridge } from './extensions/ExtensionHostBridge';
         completionProviders.delete(handle);
       }
       return true;
+    },
+    registerHoverProvider: function(handle, languageIds) {
+      languageFeatureProviders.set(handle, {
+        kind: 'hover',
+        languageIds: Array.isArray(languageIds) && languageIds.length ? languageIds : ['*']
+      });
+      return true;
+    },
+    registerDefinitionProvider: function(handle, languageIds) {
+      languageFeatureProviders.set(handle, {
+        kind: 'definition',
+        languageIds: Array.isArray(languageIds) && languageIds.length ? languageIds : ['*']
+      });
+      return true;
+    },
+    registerDocumentFormattingProvider: function(handle, languageIds) {
+      languageFeatureProviders.set(handle, {
+        kind: 'formatting',
+        languageIds: Array.isArray(languageIds) && languageIds.length ? languageIds : ['*']
+      });
+      return true;
+    },
+    unregisterLanguageProvider: function(handle) {
+      languageFeatureProviders.delete(handle);
+      return true;
+    },
+    provideHover: function(lineNumber, column) {
+      return invokeLanguageFeature('hover', 'requestHover', {
+        uri: currentFilePath || '',
+        position: { lineNumber: Number(lineNumber) || 1, column: Number(column) || 1 }
+      });
+    },
+    provideDefinition: function(lineNumber, column) {
+      return invokeLanguageFeature('definition', 'requestDefinition', {
+        uri: currentFilePath || '',
+        position: { lineNumber: Number(lineNumber) || 1, column: Number(column) || 1 }
+      });
+    },
+    formatActiveDocument: async function(tabSize = 4, insertSpaces = true) {
+      const edits = await invokeLanguageFeature('formatting', 'requestDocumentFormatting', {
+        uri: currentFilePath || '',
+        options: { tabSize, insertSpaces }
+      });
+      if (Array.isArray(edits) && edits.length > 0 && window.CrestEditorAPI.applyEdits) {
+        window.CrestEditorAPI.applyEdits(edits);
+      }
+      return edits || [];
     },
     onCompletionResult: function(requestId, resultJson, errorMessage) {
       const pending = pendingCompletionRequests.get(requestId);

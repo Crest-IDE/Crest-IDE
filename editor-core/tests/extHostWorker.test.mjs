@@ -6,6 +6,8 @@ import { RpcProtocol, createProxyIdentifier, MAIN_THREAD_PROXIES, EXT_HOST_PROXI
 import { ExtHostCommands } from '../src/extensions/worker/extHostCommands.js';
 import { ExtHostDocuments } from '../src/extensions/worker/extHostDocuments.js';
 import { ExtHostEditor } from '../src/extensions/worker/extHostEditor.js';
+import { ExtHostDiagnostics } from '../src/extensions/worker/extHostDiagnostics.js';
+import { ExtHostLanguageFeatures } from '../src/extensions/worker/extHostLanguageFeatures.js';
 import { loadExtensionModule } from '../src/extensions/worker/extHostLifecycle.js';
 
 test('DisposableStore disposes in reverse order and auto-disposes late additions', () => {
@@ -198,4 +200,66 @@ test('ExtHostDocuments mirrors document content for 0ms editor.getText() and get
   assert.equal(await api.getText(), 'def hello():\n    return 99\n');
   assert.deepEqual(await api.getLine(2), { lineNumber: 2, text: '    return 99' });
   assert.equal(rpcCalls, 0);
+});
+
+test('ExtHostLanguageFeatures supports Hover, Definition, and DocumentFormatting adapters (1:1 VS Code pattern)', async () => {
+  const sent = [];
+  const rpc = new RpcProtocol((raw) => sent.push(JSON.parse(raw)));
+  const documents = new ExtHostDocuments();
+  const diagnostics = new ExtHostDiagnostics(rpc);
+  const features = new ExtHostLanguageFeatures(rpc, diagnostics, documents);
+  rpc.set(EXT_HOST_PROXIES.LanguageFeatures, features);
+
+  documents.onDidOpen({
+    filePath: '/ws/app.py',
+    languageId: 'python',
+    versionId: 1,
+    text: 'x=1\n'
+  });
+
+  const api = features.createApi('ext.lang', 'tok');
+
+  const hoverDisp = api.registerHoverProvider(['python'], {
+    provideHover(ctx) {
+      assert.equal(ctx.document.getText(), 'x=1\n');
+      return { contents: ['int x'] };
+    }
+  });
+  const defDisp = api.registerDefinitionProvider('python', {
+    provideDefinition() {
+      return { uri: '/ws/app.py', range: { startLineNumber: 1, startColumn: 1, endLineNumber: 1, endColumn: 2 } };
+    }
+  });
+  const fmtDisp = api.registerDocumentFormattingEditProvider('python', {
+    provideDocumentFormattingEdits(ctx, options) {
+      assert.equal(ctx.document.getText(), 'x=1\n');
+      assert.equal(options.tabSize, 4);
+      return [{ range: { startLineNumber: 1, startColumn: 1, endLineNumber: 1, endColumn: 4 }, newText: 'x = 1' }];
+    }
+  });
+
+  // Verify MainThread registration RPCs were sent
+  assert.equal(sent[0].method, 'registerHoverProvider');
+  assert.equal(sent[1].method, 'registerDefinitionProvider');
+  assert.equal(sent[2].method, 'registerDocumentFormattingProvider');
+
+  const hoverHandle = sent[0].params.handle;
+  const defHandle = sent[1].params.handle;
+  const fmtHandle = sent[2].params.handle;
+
+  await features.provideHover({ id: 'h1', extensionId: 'ext.lang', params: { handle: hoverHandle, uri: '/ws/app.py', position: { lineNumber: 1, column: 1 } } });
+  await features.provideDefinition({ id: 'd1', extensionId: 'ext.lang', params: { handle: defHandle, uri: '/ws/app.py', position: { lineNumber: 1, column: 1 } } });
+  await features.provideDocumentFormattingEdits({ id: 'f1', extensionId: 'ext.lang', params: { handle: fmtHandle, uri: '/ws/app.py', options: { tabSize: 4, insertSpaces: true } } });
+
+  const hoverResp = sent.find((m) => m.id === 'h1');
+  const defResp = sent.find((m) => m.id === 'd1');
+  const fmtResp = sent.find((m) => m.id === 'f1');
+
+  assert.deepEqual(hoverResp.result, { contents: [{ value: 'int x' }], range: null });
+  assert.equal(defResp.result[0].targetUri, '/ws/app.py');
+  assert.deepEqual(fmtResp.result, [{ range: { startLineNumber: 1, startColumn: 1, endLineNumber: 1, endColumn: 4 }, newText: 'x = 1' }]);
+
+  hoverDisp.dispose();
+  defDisp.dispose();
+  fmtDisp.dispose();
 });

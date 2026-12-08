@@ -120,6 +120,78 @@ class MythicBridge(
     }
 
     @JavascriptInterface
+    fun requestHover(requestId: String, handle: Int, paramsJson: String) {
+        dispatchPositionFeature(requestId, paramsJson) { uri, line, col, onResult, onError ->
+            languageFeaturesHandler?.provideHover(requestId, handle, uri, line, col, onResult, onError)
+        }
+    }
+
+    @JavascriptInterface
+    fun requestDefinition(requestId: String, handle: Int, paramsJson: String) {
+        dispatchPositionFeature(requestId, paramsJson) { uri, line, col, onResult, onError ->
+            languageFeaturesHandler?.provideDefinition(requestId, handle, uri, line, col, onResult, onError)
+        }
+    }
+
+    @JavascriptInterface
+    fun requestDocumentFormatting(requestId: String, handle: Int, paramsJson: String) {
+        val handler = languageFeaturesHandler
+        if (handler == null) {
+            resolveCompletionRequest(webView, requestId, null, "Language features handler is not attached")
+            return
+        }
+        val params = runCatching { JSONObject(paramsJson) }.getOrElse {
+            resolveCompletionRequest(webView, requestId, null, "Invalid formatting request params")
+            return
+        }
+        val uri = params.optString("uri", "")
+        val opts = params.optJSONObject("options") ?: JSONObject()
+        val tabSize = opts.optInt("tabSize", 4)
+        val insertSpaces = opts.optBoolean("insertSpaces", true)
+        handler.provideDocumentFormattingEdits(
+            editorRequestId = requestId,
+            handle = handle,
+            uri = uri,
+            tabSize = tabSize,
+            insertSpaces = insertSpaces,
+            onResult = { result -> resolveCompletionRequest(webView, requestId, result?.toString(), null) },
+            onError = { err -> resolveCompletionRequest(webView, requestId, null, err) }
+        )
+    }
+
+    private fun dispatchPositionFeature(
+        requestId: String,
+        paramsJson: String,
+        invoke: (
+            uri: String,
+            lineNumber: Int,
+            column: Int,
+            onResult: (Any?) -> Unit,
+            onError: (String) -> Unit
+        ) -> Unit
+    ) {
+        if (languageFeaturesHandler == null) {
+            resolveCompletionRequest(webView, requestId, null, "Language features handler is not attached")
+            return
+        }
+        val params = runCatching { JSONObject(paramsJson) }.getOrElse {
+            resolveCompletionRequest(webView, requestId, null, "Invalid language feature request params")
+            return
+        }
+        val uri = params.optString("uri", "")
+        val pos = params.optJSONObject("position") ?: JSONObject()
+        val lineNumber = pos.optInt("lineNumber", 1)
+        val column = pos.optInt("column", 1)
+        invoke(
+            uri,
+            lineNumber,
+            column,
+            { result -> resolveCompletionRequest(webView, requestId, result?.toString(), null) },
+            { err -> resolveCompletionRequest(webView, requestId, null, err) }
+        )
+    }
+
+    @JavascriptInterface
     fun showKeyboard() {
         webView?.post {
             webView?.let { wv ->
@@ -240,6 +312,30 @@ class MythicBridge(
             target.post {
                 val jsCode = "if (window.CrestEditorAPI && window.CrestEditorAPI.unregisterCompletionProvider) { " +
                     "window.CrestEditorAPI.unregisterCompletionProvider($handle); }"
+                target.evaluateJavascript(jsCode, null)
+            }
+        }
+
+        fun registerLanguageProvider(
+            webView: WebView?,
+            apiMethod: String,
+            handle: Int,
+            languageIds: List<String>
+        ) {
+            val target = webView ?: activeWebView?.get() ?: return
+            val langsJson = org.json.JSONArray(languageIds).toString()
+            target.post {
+                val jsCode = "if (window.CrestEditorAPI && window.CrestEditorAPI.$apiMethod) { " +
+                    "window.CrestEditorAPI.$apiMethod($handle, JSON.parse(" + JSONObject.quote(langsJson) + ")); }"
+                target.evaluateJavascript(jsCode, null)
+            }
+        }
+
+        fun unregisterLanguageProvider(webView: WebView?, handle: Int) {
+            val target = webView ?: activeWebView?.get() ?: return
+            target.post {
+                val jsCode = "if (window.CrestEditorAPI && window.CrestEditorAPI.unregisterLanguageProvider) { " +
+                    "window.CrestEditorAPI.unregisterLanguageProvider($handle); }"
                 target.evaluateJavascript(jsCode, null)
             }
         }

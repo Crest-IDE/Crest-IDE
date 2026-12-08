@@ -7,7 +7,7 @@ import org.json.JSONObject
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * Editor-side target for registering/unregistering completion providers
+ * Editor-side target for registering/unregistering language feature providers
  * without coupling [LanguageFeaturesRpcHandler] directly to Android WebView.
  */
 interface EditorLanguageFeatureTarget {
@@ -19,22 +19,41 @@ interface EditorLanguageFeatureTarget {
     )
 
     fun unregisterCompletionProvider(handle: Int)
+
+    fun registerHoverProvider(handle: Int, languageIds: List<String>) {}
+
+    fun registerDefinitionProvider(handle: Int, languageIds: List<String>) {}
+
+    fun registerDocumentFormattingProvider(handle: Int, languageIds: List<String>) {}
+
+    fun unregisterProvider(handle: Int) {
+        unregisterCompletionProvider(handle)
+    }
 }
 
 /**
  * Bridges `MainThreadLanguageFeatures` <-> `ExtHostLanguageFeatures` RPCs
- * for generic completion provider registration, invocation, resolution, and cancellation.
+ * for completion, hover, go-to-definition, and document formatting providers
+ * with cancellation and lifecycle cleanup (modeled after VS Code's `MainThreadLanguageFeatures`).
  */
 class LanguageFeaturesRpcHandler(
     private val host: ExtensionHost,
     private val editorTarget: EditorLanguageFeatureTarget
 ) {
+    enum class ProviderKind {
+        COMPLETION,
+        HOVER,
+        DEFINITION,
+        FORMATTING
+    }
+
     data class CompletionProviderRegistration(
         val handle: Int,
         val extensionId: String,
         val languageIds: List<String>,
-        val triggerCharacters: List<String>,
-        val supportsResolve: Boolean
+        val triggerCharacters: List<String> = emptyList(),
+        val supportsResolve: Boolean = false,
+        val kind: ProviderKind = ProviderKind.COMPLETION
     )
 
     private data class InFlightRequest(
@@ -51,10 +70,7 @@ class LanguageFeaturesRpcHandler(
             method = "registerCompletionsProvider",
             requiredCapability = ExtensionCapability.EDITOR_READ
         ) { extId, params ->
-            val handle = params.optInt("handle", -1)
-            if (handle < 0) {
-                throw IllegalArgumentException("Missing or invalid provider 'handle'")
-            }
+            val handle = requireValidHandle(params)
             val languageIds = parseLanguageIds(params.opt("languageIds"))
             val triggerCharacters = parseStringArray(params.optJSONArray("triggerCharacters"))
             val supportsResolve = params.optBoolean("supportsResolve", false)
@@ -64,12 +80,25 @@ class LanguageFeaturesRpcHandler(
                 extensionId = extId,
                 languageIds = languageIds,
                 triggerCharacters = triggerCharacters,
-                supportsResolve = supportsResolve
+                supportsResolve = supportsResolve,
+                kind = ProviderKind.COMPLETION
             )
             registrations[handle] = reg
             editorTarget.registerCompletionProvider(handle, languageIds, triggerCharacters, supportsResolve)
             AppLogger.d(TAG, "Registered completion provider handle=$handle ext='$extId' langs=$languageIds")
             true
+        }
+
+        registerSimpleProviderHandler("registerHoverProvider", ProviderKind.HOVER) { reg ->
+            editorTarget.registerHoverProvider(reg.handle, reg.languageIds)
+        }
+
+        registerSimpleProviderHandler("registerDefinitionProvider", ProviderKind.DEFINITION) { reg ->
+            editorTarget.registerDefinitionProvider(reg.handle, reg.languageIds)
+        }
+
+        registerSimpleProviderHandler("registerDocumentFormattingProvider", ProviderKind.FORMATTING) { reg ->
+            editorTarget.registerDocumentFormattingProvider(reg.handle, reg.languageIds)
         }
 
         host.registerHandler(
@@ -81,12 +110,42 @@ class LanguageFeaturesRpcHandler(
             val existing = registrations[handle]
             if (existing != null && existing.extensionId == extId) {
                 registrations.remove(handle)
-                editorTarget.unregisterCompletionProvider(handle)
-                AppLogger.d(TAG, "Unregistered completion provider handle=$handle ext='$extId'")
+                notifyUnregister(existing)
+                AppLogger.d(TAG, "Unregistered ${existing.kind} provider handle=$handle ext='$extId'")
             }
             true
         }
     }
+
+    private fun registerSimpleProviderHandler(
+        method: String,
+        kind: ProviderKind,
+        onRegistered: (CompletionProviderRegistration) -> Unit
+    ) {
+        host.registerHandler(
+            proxyId = RpcProxyId.MAIN_THREAD_LANGUAGE_FEATURES,
+            method = method,
+            requiredCapability = ExtensionCapability.EDITOR_READ
+        ) { extId, params ->
+            val handle = requireValidHandle(params)
+            val languageIds = parseLanguageIds(params.opt("languageIds"))
+            val reg = CompletionProviderRegistration(
+                handle = handle,
+                extensionId = extId,
+                languageIds = languageIds,
+                kind = kind
+            )
+            registrations[handle] = reg
+            onRegistered(reg)
+            AppLogger.d(TAG, "Registered $kind provider handle=$handle ext='$extId' langs=$languageIds")
+            true
+        }
+    }
+
+    fun getProviders(kind: ProviderKind, languageId: String): List<CompletionProviderRegistration> =
+        registrations.values.filter { reg ->
+            reg.kind == kind && ("*" in reg.languageIds || languageId in reg.languageIds)
+        }
 
     fun provideCompletionItems(
         editorRequestId: String,
@@ -98,42 +157,18 @@ class LanguageFeaturesRpcHandler(
         onResult: (Any?) -> Unit,
         onError: (String) -> Unit
     ) {
-        val reg = registrations[handle]
-        if (reg == null) {
-            onError("Unknown completion provider handle=$handle")
-            return
+        val params = positionParams(handle, uri, lineNumber, column).apply {
+            if (context != null) put("context", context)
         }
-        val params = JSONObject().apply {
-            put("handle", handle)
-            put("uri", uri)
-            put("position", JSONObject().apply {
-                put("lineNumber", lineNumber)
-                put("column", column)
-            })
-            if (context != null) {
-                put("context", context)
-            }
-        }
-        AppLogger.d(TAG, "provideCompletionItems req=$editorRequestId handle=$handle pos=$lineNumber:$column")
-        val rpcId = host.sendRequestToExtension(
-            extensionId = reg.extensionId,
-            proxyId = RpcProxyId.EXT_HOST_LANGUAGE_FEATURES,
+        dispatchProviderRequest(
+            editorRequestId = editorRequestId,
+            handle = handle,
+            expectedKind = ProviderKind.COMPLETION,
             method = "provideCompletionItems",
             params = params,
-            onSuccess = { result ->
-                inFlightByEditorReqId.remove(editorRequestId)
-                AppLogger.d(TAG, "provideCompletionItems resolved req=$editorRequestId")
-                onResult(result)
-            },
-            onError = { err ->
-                inFlightByEditorReqId.remove(editorRequestId)
-                AppLogger.d(TAG, "provideCompletionItems failed req=$editorRequestId err=$err")
-                onError(err)
-            }
+            onResult = onResult,
+            onError = onError
         )
-        if (rpcId != null) {
-            inFlightByEditorReqId[editorRequestId] = InFlightRequest(reg.extensionId, rpcId)
-        }
     }
 
     fun resolveCompletionItem(
@@ -143,19 +178,108 @@ class LanguageFeaturesRpcHandler(
         onResult: (Any?) -> Unit,
         onError: (String) -> Unit
     ) {
-        val reg = registrations[handle]
-        if (reg == null) {
-            onError("Unknown completion provider handle=$handle")
-            return
-        }
         val params = JSONObject().apply {
             put("handle", handle)
             put("item", item)
         }
+        dispatchProviderRequest(
+            editorRequestId = editorRequestId,
+            handle = handle,
+            expectedKind = ProviderKind.COMPLETION,
+            method = "resolveCompletionItem",
+            params = params,
+            onResult = onResult,
+            onError = onError
+        )
+    }
+
+    fun provideHover(
+        editorRequestId: String,
+        handle: Int,
+        uri: String,
+        lineNumber: Int,
+        column: Int,
+        onResult: (Any?) -> Unit,
+        onError: (String) -> Unit
+    ) {
+        dispatchProviderRequest(
+            editorRequestId = editorRequestId,
+            handle = handle,
+            expectedKind = ProviderKind.HOVER,
+            method = "provideHover",
+            params = positionParams(handle, uri, lineNumber, column),
+            onResult = onResult,
+            onError = onError
+        )
+    }
+
+    fun provideDefinition(
+        editorRequestId: String,
+        handle: Int,
+        uri: String,
+        lineNumber: Int,
+        column: Int,
+        onResult: (Any?) -> Unit,
+        onError: (String) -> Unit
+    ) {
+        dispatchProviderRequest(
+            editorRequestId = editorRequestId,
+            handle = handle,
+            expectedKind = ProviderKind.DEFINITION,
+            method = "provideDefinition",
+            params = positionParams(handle, uri, lineNumber, column),
+            onResult = onResult,
+            onError = onError
+        )
+    }
+
+    fun provideDocumentFormattingEdits(
+        editorRequestId: String,
+        handle: Int,
+        uri: String,
+        tabSize: Int = 4,
+        insertSpaces: Boolean = true,
+        onResult: (Any?) -> Unit,
+        onError: (String) -> Unit
+    ) {
+        val params = JSONObject().apply {
+            put("handle", handle)
+            put("uri", uri)
+            put("options", JSONObject().apply {
+                put("tabSize", tabSize)
+                put("insertSpaces", insertSpaces)
+            })
+        }
+        dispatchProviderRequest(
+            editorRequestId = editorRequestId,
+            handle = handle,
+            expectedKind = ProviderKind.FORMATTING,
+            method = "provideDocumentFormattingEdits",
+            params = params,
+            onResult = onResult,
+            onError = onError
+        )
+    }
+
+    private fun dispatchProviderRequest(
+        editorRequestId: String,
+        handle: Int,
+        expectedKind: ProviderKind,
+        method: String,
+        params: JSONObject,
+        onResult: (Any?) -> Unit,
+        onError: (String) -> Unit
+    ) {
+        val reg = registrations[handle]
+        if (reg == null || reg.kind != expectedKind) {
+            onError("Unknown $expectedKind provider handle=$handle")
+            return
+        }
+        AppLogger.d(TAG, "$method req=$editorRequestId handle=$handle")
         val rpcId = host.sendRequestToExtension(
             extensionId = reg.extensionId,
             proxyId = RpcProxyId.EXT_HOST_LANGUAGE_FEATURES,
-            method = "resolveCompletionItem",
+            method = method,
             params = params,
             onSuccess = { result ->
                 inFlightByEditorReqId.remove(editorRequestId)
@@ -185,22 +309,25 @@ class LanguageFeaturesRpcHandler(
 
     fun reapplyAllToEditor() {
         registrations.values.forEach { reg ->
-            editorTarget.registerCompletionProvider(
-                handle = reg.handle,
-                languageIds = reg.languageIds,
-                triggerCharacters = reg.triggerCharacters,
-                supportsResolve = reg.supportsResolve
-            )
+            when (reg.kind) {
+                ProviderKind.COMPLETION -> editorTarget.registerCompletionProvider(
+                    handle = reg.handle,
+                    languageIds = reg.languageIds,
+                    triggerCharacters = reg.triggerCharacters,
+                    supportsResolve = reg.supportsResolve
+                )
+                ProviderKind.HOVER -> editorTarget.registerHoverProvider(reg.handle, reg.languageIds)
+                ProviderKind.DEFINITION -> editorTarget.registerDefinitionProvider(reg.handle, reg.languageIds)
+                ProviderKind.FORMATTING -> editorTarget.registerDocumentFormattingProvider(reg.handle, reg.languageIds)
+            }
         }
     }
 
     fun disposeForExtension(extensionId: String) {
-        val handles = registrations.values
-            .filter { it.extensionId == extensionId }
-            .map { it.handle }
-        handles.forEach { handle ->
-            registrations.remove(handle)
-            editorTarget.unregisterCompletionProvider(handle)
+        val toRemove = registrations.values.filter { it.extensionId == extensionId }
+        toRemove.forEach { reg ->
+            registrations.remove(reg.handle)
+            notifyUnregister(reg)
         }
         val reqIterator = inFlightByEditorReqId.entries.iterator()
         while (reqIterator.hasNext()) {
@@ -211,10 +338,34 @@ class LanguageFeaturesRpcHandler(
     }
 
     fun disposeAll() {
-        val handles = registrations.keys.toList()
+        val all = registrations.values.toList()
         registrations.clear()
-        handles.forEach { editorTarget.unregisterCompletionProvider(it) }
+        all.forEach { notifyUnregister(it) }
         inFlightByEditorReqId.clear()
+    }
+
+    private fun notifyUnregister(reg: CompletionProviderRegistration) {
+        if (reg.kind == ProviderKind.COMPLETION) {
+            editorTarget.unregisterCompletionProvider(reg.handle)
+        } else {
+            editorTarget.unregisterProvider(reg.handle)
+        }
+    }
+
+    private fun positionParams(handle: Int, uri: String, lineNumber: Int, column: Int): JSONObject =
+        JSONObject().apply {
+            put("handle", handle)
+            put("uri", uri)
+            put("position", JSONObject().apply {
+                put("lineNumber", lineNumber)
+                put("column", column)
+            })
+        }
+
+    private fun requireValidHandle(params: JSONObject): Int {
+        val handle = params.optInt("handle", -1)
+        if (handle < 0) throw IllegalArgumentException("Missing or invalid provider 'handle'")
+        return handle
     }
 
     private fun parseLanguageIds(raw: Any?): List<String> = when (raw) {

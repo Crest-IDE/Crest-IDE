@@ -164,6 +164,37 @@ class ExtensionSystemManager(
                 override fun unregisterCompletionProvider(handle: Int) {
                     MythicBridge.unregisterCompletionProvider(MythicBridge.getActiveWebView(), handle)
                 }
+
+                override fun registerHoverProvider(handle: Int, languageIds: List<String>) {
+                    MythicBridge.registerLanguageProvider(
+                        MythicBridge.getActiveWebView(),
+                        "registerHoverProvider",
+                        handle,
+                        languageIds
+                    )
+                }
+
+                override fun registerDefinitionProvider(handle: Int, languageIds: List<String>) {
+                    MythicBridge.registerLanguageProvider(
+                        MythicBridge.getActiveWebView(),
+                        "registerDefinitionProvider",
+                        handle,
+                        languageIds
+                    )
+                }
+
+                override fun registerDocumentFormattingProvider(handle: Int, languageIds: List<String>) {
+                    MythicBridge.registerLanguageProvider(
+                        MythicBridge.getActiveWebView(),
+                        "registerDocumentFormattingProvider",
+                        handle,
+                        languageIds
+                    )
+                }
+
+                override fun unregisterProvider(handle: Int) {
+                    MythicBridge.unregisterLanguageProvider(MythicBridge.getActiveWebView(), handle)
+                }
             }
         ).also { it.register() }
     }

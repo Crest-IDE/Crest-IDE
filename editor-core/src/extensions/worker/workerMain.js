@@ -19,7 +19,7 @@ export function createExtensionWorkerHost(transport = null) {
   const workspace = new ExtHostWorkspace(rpc);
   const processService = new ExtHostProcess(rpc);
   const diagnostics = new ExtHostDiagnostics(rpc);
-  const languageFeatures = new ExtHostLanguageFeatures(rpc, diagnostics);
+  const languageFeatures = new ExtHostLanguageFeatures(rpc, diagnostics, documents);
   const lsp = new ExtHostLsp(rpc);
 
   function createCrestApi(extensionId, token) {
