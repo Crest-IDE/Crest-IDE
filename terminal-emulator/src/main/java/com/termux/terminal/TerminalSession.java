@@ -32,6 +32,7 @@ public final class TerminalSession extends TerminalOutput {
 
     private static final int MSG_NEW_INPUT = 1;
     private static final int MSG_PROCESS_EXITED = 4;
+    private static final long MIN_INPUT_INTERVAL_MS = 16L;
 
     public final String mHandle = UUID.randomUUID().toString();
 
@@ -69,6 +70,11 @@ public final class TerminalSession extends TerminalOutput {
     public String mSessionName;
 
     final Handler mMainThreadHandler = new MainThreadHandler();
+
+    private final Object mInputScheduleLock = new Object();
+    private boolean mIsHandlingInput = false;
+    private boolean mHasPendingNewInput = false;
+    private long mLastInputHandledMs = 0L;
 
     private final String mShellPath;
     private final String mCwd;
@@ -139,7 +145,7 @@ public final class TerminalSession extends TerminalOutput {
                         int read = termIn.read(buffer);
                         if (read == -1) return;
                         if (!mProcessToTerminalIOQueue.write(buffer, 0, read)) return;
-                        mMainThreadHandler.sendEmptyMessage(MSG_NEW_INPUT);
+                        scheduleNewInput();
                     }
                 } catch (Exception e) {
                     // Ignore, just shutting down.
@@ -348,6 +354,25 @@ public final class TerminalSession extends TerminalOutput {
         return result;
     }
 
+    private void scheduleNewInput() {
+        synchronized (mInputScheduleLock) {
+            if (mIsHandlingInput) {
+                mHasPendingNewInput = true;
+                return;
+            }
+            if (mMainThreadHandler.hasMessages(MSG_NEW_INPUT)) {
+                return;
+            }
+            long nowMs = System.nanoTime() / 1_000_000L;
+            long elapsedMs = nowMs - mLastInputHandledMs;
+            if (mLastInputHandledMs == 0L || elapsedMs >= MIN_INPUT_INTERVAL_MS) {
+                mMainThreadHandler.sendEmptyMessage(MSG_NEW_INPUT);
+            } else {
+                mMainThreadHandler.sendEmptyMessageDelayed(MSG_NEW_INPUT, MIN_INPUT_INTERVAL_MS - elapsedMs);
+            }
+        }
+    }
+
     @SuppressLint("HandlerLeak")
     class MainThreadHandler extends Handler {
 
@@ -359,6 +384,30 @@ public final class TerminalSession extends TerminalOutput {
 
         @Override
         public void handleMessage(Message msg) {
+            if (msg.what == MSG_NEW_INPUT) {
+                synchronized (mInputScheduleLock) {
+                    mIsHandlingInput = true;
+                    mHasPendingNewInput = false;
+                }
+                try {
+                    int bytesRead = mProcessToTerminalIOQueue.read(mReceiveBuffer, false);
+                    if (bytesRead > 0) {
+                        mEmulator.append(mReceiveBuffer, bytesRead);
+                        notifyScreenUpdate();
+                    }
+                } finally {
+                    synchronized (mInputScheduleLock) {
+                        mIsHandlingInput = false;
+                        mLastInputHandledMs = System.nanoTime() / 1_000_000L;
+                        if (mHasPendingNewInput && !mMainThreadHandler.hasMessages(MSG_NEW_INPUT)) {
+                            mHasPendingNewInput = false;
+                            mMainThreadHandler.sendEmptyMessageDelayed(MSG_NEW_INPUT, MIN_INPUT_INTERVAL_MS);
+                        }
+                    }
+                }
+                return;
+            }
+
             int bytesRead = mProcessToTerminalIOQueue.read(mReceiveBuffer, false);
             if (bytesRead > 0) {
                 mEmulator.append(mReceiveBuffer, bytesRead);

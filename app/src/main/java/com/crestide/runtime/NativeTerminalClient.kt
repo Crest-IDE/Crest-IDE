@@ -22,11 +22,15 @@ open class NativeTerminalClient(
         private const val TAG = "NativeTerminalClient"
     }
 
+    private val screenUpdateRunnable = Runnable {
+        terminalView?.onScreenUpdated(false)
+    }
+
     // TerminalSessionClient implementations
     override fun onTextChanged(changedSession: TerminalSession) {
-        terminalView?.post {
-            terminalView?.onScreenUpdated(false)
-        }
+        val view = terminalView ?: return
+        view.removeCallbacks(screenUpdateRunnable)
+        view.post(screenUpdateRunnable)
     }
     override fun onTitleChanged(changedSession: TerminalSession) {
         terminalView?.postInvalidate()
