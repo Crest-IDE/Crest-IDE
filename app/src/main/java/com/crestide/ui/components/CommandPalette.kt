@@ -114,13 +114,14 @@ fun CommandPalette(
                 performFallbackFileSearch(
                     fileQuery = fileQuery,
                     fileTreeItems = fileTreeItems,
-                openTabs = openTabs,
-                openTabIds = openTabIds,
-                activeExcludeRegexes = activeExcludeRegexes,
-                targetLine = targetLine,
-                targetCol = targetCol,
-                onOpenFile = onOpenFile
-            )
+                    openTabs = openTabs,
+                    openTabIds = openTabIds,
+                    activeExcludeRegexes = activeExcludeRegexes,
+                    targetLine = targetLine,
+                    targetCol = targetCol,
+                    onOpenFile = onOpenFile
+                )
+            }
         }
         asyncFileEntries = results
     }
