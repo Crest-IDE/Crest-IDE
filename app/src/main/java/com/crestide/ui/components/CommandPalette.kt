@@ -114,14 +114,13 @@ fun CommandPalette(
                 performFallbackFileSearch(
                     fileQuery = fileQuery,
                     fileTreeItems = fileTreeItems,
-                    openTabs = openTabs,
-                    openTabIds = openTabIds,
-                    activeExcludeRegexes = activeExcludeRegexes,
-                    targetLine = targetLine,
-                    targetCol = targetCol,
-                    onOpenFile = onOpenFile
-                )
-            }
+                openTabs = openTabs,
+                openTabIds = openTabIds,
+                activeExcludeRegexes = activeExcludeRegexes,
+                targetLine = targetLine,
+                targetCol = targetCol,
+                onOpenFile = onOpenFile
+            )
         }
         asyncFileEntries = results
     }
@@ -148,7 +147,10 @@ fun CommandPalette(
         }
     }
 
-    val entries = if (mode == QuickAccessMode.FILES) asyncFileEntries else nonFileEntries
+    // Memoize entries to avoid unnecessary recomposition that could reset scroll position
+    val entries = remember(mode, asyncFileEntries, nonFileEntries) {
+        if (mode == QuickAccessMode.FILES) asyncFileEntries else nonFileEntries
+    }
     val emptyMessage = when (mode) {
         QuickAccessMode.COMMANDS -> "No matching commands found"
         QuickAccessMode.FILES -> "No matching files found"
