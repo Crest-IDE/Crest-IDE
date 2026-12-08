@@ -806,66 +806,81 @@ import { initExtensionHostBridge } from './extensions/ExtensionHostBridge';
     },
     applySettings: function(settings) {
       if (!editorView || !settings) return false;
-      const opts = {};
+      const fontOpts = {};
+      const layoutOpts = {};
+      const foldingOpts = {};
 
-      const fontSize = settings['editor.fontSize'] !== undefined ? settings['editor.fontSize'] : settings.fontSize;
-      if (typeof fontSize === 'number' && fontSize > 0) {
-        opts.fontSize = fontSize;
+      const rawFontSize = settings['editor.fontSize'] !== undefined ? settings['editor.fontSize'] : settings.fontSize;
+      const fontSize = typeof rawFontSize === 'number' ? rawFontSize : Number(rawFontSize);
+      if (Number.isFinite(fontSize) && fontSize > 0) {
+        fontOpts.fontSize = fontSize;
       }
 
       const fontFamily = settings['editor.fontFamily'] !== undefined ? settings['editor.fontFamily'] : settings.fontFamily;
       if (typeof fontFamily === 'string' && fontFamily.trim().length > 0) {
-        opts.fontFamily = fontFamily;
+        fontOpts.fontFamily = fontFamily;
       }
 
-      const lineHeight = settings['editor.lineHeight'] !== undefined ? settings['editor.lineHeight'] : settings.lineHeight;
-      if (typeof lineHeight === 'number' && lineHeight > 0) {
-        opts.lineHeight = lineHeight;
+      const rawLineHeight = settings['editor.lineHeight'] !== undefined ? settings['editor.lineHeight'] : settings.lineHeight;
+      const lineHeight = typeof rawLineHeight === 'number' ? rawLineHeight : Number(rawLineHeight);
+      if (Number.isFinite(lineHeight) && lineHeight > 0) {
+        fontOpts.lineHeight = lineHeight;
       }
 
-      const tabSize = settings['editor.tabSize'] !== undefined ? settings['editor.tabSize'] : settings.tabSize;
-      if (typeof tabSize === 'number' && tabSize > 0) {
-        opts.tabSize = tabSize;
+      const rawTabSize = settings['editor.tabSize'] !== undefined ? settings['editor.tabSize'] : settings.tabSize;
+      const tabSize = typeof rawTabSize === 'number' ? rawTabSize : Number(rawTabSize);
+      if (Number.isFinite(tabSize) && tabSize > 0) {
+        layoutOpts.tabSize = tabSize;
       }
 
       const wordWrap = settings['editor.wordWrap'] !== undefined ? settings['editor.wordWrap'] : settings.wordWrap;
       if (typeof wordWrap === 'string') {
         const normalized = wordWrap.trim();
         if (['off', 'on', 'wordWrapColumn', 'bounded'].includes(normalized)) {
-          opts.wordWrap = normalized;
+          layoutOpts.wordWrap = normalized;
         } else if (normalized.toLowerCase() === 'wordwrapcolumn') {
-          opts.wordWrap = 'wordWrapColumn';
+          layoutOpts.wordWrap = 'wordWrapColumn';
         } else if (normalized.toLowerCase() === 'off') {
-          opts.wordWrap = 'off';
+          layoutOpts.wordWrap = 'off';
         } else if (normalized.toLowerCase() === 'on') {
-          opts.wordWrap = 'on';
+          layoutOpts.wordWrap = 'on';
         } else if (normalized.toLowerCase() === 'bounded') {
-          opts.wordWrap = 'bounded';
+          layoutOpts.wordWrap = 'bounded';
         }
       } else if (typeof wordWrap === 'boolean') {
-        opts.wordWrap = wordWrap ? 'on' : 'off';
+        layoutOpts.wordWrap = wordWrap ? 'on' : 'off';
       }
 
       const folding = settings['editor.folding'] !== undefined ? settings['editor.folding'] : settings.folding;
       if (typeof folding === 'boolean') {
-        opts.folding = folding;
+        foldingOpts.folding = folding;
       } else if (typeof folding === 'string') {
         const norm = folding.trim().toLowerCase();
-        if (norm === 'true' || norm === 'on') opts.folding = true;
-        else if (norm === 'false' || norm === 'off') opts.folding = false;
+        if (norm === 'true' || norm === 'on') foldingOpts.folding = true;
+        else if (norm === 'false' || norm === 'off') foldingOpts.folding = false;
       }
 
       const lineNumbers = settings['editor.lineNumbers'] !== undefined ? settings['editor.lineNumbers'] : settings.lineNumbers;
       if (typeof lineNumbers === 'string') {
         const norm = lineNumbers.trim().toLowerCase();
         if (['on', 'off', 'relative', 'interval'].includes(norm)) {
-          opts.lineNumbers = norm;
+          layoutOpts.lineNumbers = norm;
         }
       } else if (typeof lineNumbers === 'boolean') {
-        opts.lineNumbers = lineNumbers ? 'on' : 'off';
+        layoutOpts.lineNumbers = lineNumbers ? 'on' : 'off';
       }
 
-      editorView.updateOptions(opts);
+      // Apply in separate updateOptions calls because Mythic-Editor's updateOptions
+      // returns early after wordWrap/lineNumbers or fontSize/fontFamily branches.
+      if (Object.keys(fontOpts).length > 0) {
+        editorView.updateOptions(fontOpts);
+      }
+      if (Object.keys(foldingOpts).length > 0) {
+        editorView.updateOptions(foldingOpts);
+      }
+      if (Object.keys(layoutOpts).length > 0) {
+        editorView.updateOptions(layoutOpts);
+      }
       return true;
     },
     setWordWrap: function(mode, column) {
