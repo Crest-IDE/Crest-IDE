@@ -87,12 +87,16 @@ h1 {
      */
     fun listRootFiles(
         dir: File,
-        excludePatterns: Map<String, Boolean> = emptyMap()
+        excludePatterns: Map<String, Boolean> = emptyMap(),
+        showHiddenFiles: Boolean = false
     ): List<FileTreeItem> {
         val result = mutableListOf<FileTreeItem>()
         val files = dir.listFiles()?.sortedWith(compareBy({ !it.isDirectory }, { it.name.lowercase() })) ?: return result
 
         for (file in files) {
+            if (!showHiddenFiles && file.name.startsWith(".")) {
+                continue
+            }
             if (excludePatterns.isNotEmpty() && com.crestide.core.filesystem.GlobMatcher.isFileExcluded(file, dir, excludePatterns)) {
                 continue
             }
@@ -119,13 +123,17 @@ h1 {
         level: Int = 0,
         excludePatterns: Map<String, Boolean> = emptyMap(),
         rootDir: File = dir,
-        maxDepth: Int = 8
+        maxDepth: Int = 8,
+        showHiddenFiles: Boolean = false
     ): List<FileTreeItem> {
         if (level > maxDepth) return emptyList()
         val result = mutableListOf<FileTreeItem>()
         val files = dir.listFiles()?.sortedWith(compareBy({ !it.isDirectory }, { it.name.lowercase() })) ?: return result
 
         for (file in files) {
+            if (!showHiddenFiles && file.name.startsWith(".")) {
+                continue
+            }
             if (excludePatterns.isNotEmpty() && com.crestide.core.filesystem.GlobMatcher.isFileExcluded(file, rootDir, excludePatterns)) {
                 continue
             }
@@ -139,7 +147,7 @@ h1 {
             )
             result.add(item)
             if (file.isDirectory && !isHeavyDir(file.name)) {
-                result.addAll(listFilesRecursively(file, level + 1, excludePatterns, rootDir, maxDepth))
+                result.addAll(listFilesRecursively(file, level + 1, excludePatterns, rootDir, maxDepth, showHiddenFiles))
             }
         }
         return result

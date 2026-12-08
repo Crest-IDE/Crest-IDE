@@ -342,8 +342,13 @@ class MainActivity : ComponentActivity() {
                 }
 
                 DisposableEffect(settingsManager, webView) {
-                    val listener: (String, Any) -> Unit = { _, _ ->
+                    val listener: (String, Any) -> Unit = { key, _ ->
                         MythicBridge.applySettings(webView, settingsManager.getSettingsJsonObject())
+                        if (key == SettingsManager.KEY_FILES_SHOW_HIDDEN ||
+                            key == SettingsManager.KEY_FILES_EXCLUDE
+                        ) {
+                            viewModel.refreshWorkspace(context)
+                        }
                     }
                     settingsManager.addChangeListener(listener)
                     onDispose {

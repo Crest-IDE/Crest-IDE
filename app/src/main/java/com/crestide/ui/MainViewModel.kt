@@ -84,6 +84,7 @@ class MainViewModel : ViewModel() {
             val workspaceDir = WorkspaceManager.getWorkspaceDir(context)
             val settingsManager = com.crestide.core.settings.SettingsManager(context)
             val filesExclude = settingsManager.getFilesExclude()
+            val showHiddenFiles = settingsManager.showHiddenFiles
             val gitignoreMatcher = if (settingsManager.isSearchUseIgnoreFiles()) {
                 GitignoreMatcher.fromDirectory(workspaceDir)
             } else {
@@ -97,7 +98,7 @@ class MainViewModel : ViewModel() {
 
             // 1. FAST-PATH: Emit root-level items immediately (< 2ms)
             // File drawer shows files instantly with ZERO startup delay!
-            val rootItems = WorkspaceManager.listRootFiles(workspaceDir, filesExclude)
+            val rootItems = WorkspaceManager.listRootFiles(workspaceDir, filesExclude, showHiddenFiles)
             _fileTreeItems.value = rootItems
 
             // 2. Open first valid code file immediately (skips large files and binaries)
@@ -116,7 +117,7 @@ class MainViewModel : ViewModel() {
             }
 
             // 4. Background recursive tree loading for subfolders
-            val fullItems = WorkspaceManager.listFilesRecursively(workspaceDir, 0, filesExclude, workspaceDir)
+            val fullItems = WorkspaceManager.listFilesRecursively(workspaceDir, 0, filesExclude, workspaceDir, showHiddenFiles = showHiddenFiles)
             _fileTreeItems.value = fullItems
         }
     }
@@ -214,6 +215,7 @@ class MainViewModel : ViewModel() {
             val workspaceDir = WorkspaceManager.getWorkspaceDir(context)
             val settingsManager = com.crestide.core.settings.SettingsManager(context)
             val filesExclude = settingsManager.getFilesExclude()
+            val showHiddenFiles = settingsManager.showHiddenFiles
             val gitignoreMatcher = if (settingsManager.isSearchUseIgnoreFiles()) {
                 GitignoreMatcher.fromDirectory(workspaceDir)
             } else {
@@ -226,14 +228,14 @@ class MainViewModel : ViewModel() {
             }
 
             // Fast-path: update root items first
-            val rootItems = WorkspaceManager.listRootFiles(workspaceDir, filesExclude)
+            val rootItems = WorkspaceManager.listRootFiles(workspaceDir, filesExclude, showHiddenFiles)
             _fileTreeItems.value = rootItems
 
             launch {
                 projectFileIndex.indexWorkspace(workspaceDir, effectiveSearchExcludes, gitignoreMatcher)
             }
 
-            _fileTreeItems.value = WorkspaceManager.listFilesRecursively(workspaceDir, 0, filesExclude, workspaceDir)
+            _fileTreeItems.value = WorkspaceManager.listFilesRecursively(workspaceDir, 0, filesExclude, workspaceDir, showHiddenFiles = showHiddenFiles)
         }
     }
 
