@@ -72,7 +72,6 @@ class SettingsManager(private val context: Context) {
         const val KEY_EDITOR_FONT_SIZE = "editor.fontSize"
         const val KEY_EDITOR_TAB_SIZE = "editor.tabSize"
         const val KEY_EDITOR_WORD_WRAP = "editor.wordWrap"
-        const val KEY_EDITOR_MINIMAP = "editor.minimap.enabled"
         const val KEY_EDITOR_CURSOR_BLINKING = "editor.cursorBlinking"
         const val KEY_EDITOR_THEME = "editor.theme"
         const val KEY_EDITOR_LINE_NUMBERS = "editor.lineNumbers"
@@ -154,7 +153,7 @@ class SettingsManager(private val context: Context) {
                 key = KEY_EDITOR_FONT_SIZE,
                 title = "Editor: Font Size",
                 category = CAT_EDITOR,
-                description = "Controls the font size in pixels for the Monaco code editor.",
+                description = "Controls the font size in pixels for Mythic Editor.",
                 type = SettingType.INT,
                 defaultValue = 14,
                 min = 8,
@@ -178,14 +177,6 @@ class SettingsManager(private val context: Context) {
                 type = SettingType.ENUM,
                 defaultValue = "on",
                 options = listOf("off", "on", "wordWrapColumn", "bounded")
-            ),
-            SettingDefinition(
-                key = KEY_EDITOR_MINIMAP,
-                title = "Editor: Minimap Enabled",
-                category = CAT_EDITOR,
-                description = "Controls whether the mini code preview map is shown on the right side of the editor.",
-                type = SettingType.BOOLEAN,
-                defaultValue = false
             ),
             SettingDefinition(
                 key = KEY_EDITOR_CURSOR_BLINKING,
