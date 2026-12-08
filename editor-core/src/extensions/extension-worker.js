@@ -1,34 +1,821 @@
 /**
  * Crest-IDE Sandboxed Extension Host Worker
  *
- * Runs extension scripts off the main UI thread and communicates with the
- * Kotlin ExtensionHost via JSON-RPC 2.0 over postMessage.
+ * GENERATED FILE — DO NOT EDIT DIRECTLY.
+ * Edit modules under src/extensions/worker/ and run: npm run build:worker
  */
+(() => {
+  'use strict';
 
-const activeExtensions = new Map();
-const commandCallbacks = new Map();
-const pendingRequests = new Map();
-const openListeners = new Map();
-const changeListeners = new Map();
-const saveListeners = new Map();
-const processStdoutListeners = new Map();
-const processStderrListeners = new Map();
-const processExitListeners = new Map();
-const ownedProcesses = new Map(); // processId -> extensionId
-const completionProviders = new Map(); // handle -> { extensionId, provider }
-const activeProviderRequests = new Map(); // rpcRequestId -> { extensionId, cancel }
-const ownedDiagnosticCollections = new Map(); // collectionId -> { extensionId, dispose }
-let nextRpcId = 1;
-let nextListenerId = 1;
-let nextProviderHandle = 1;
-let nextDiagnosticCollectionId = 1;
+// --- cancellation.js ---
+/**
+ * Cancellation & Disposable primitives modeled after VS Code's
+ * `CancellationTokenSource` and `DisposableStore`.
+ */
+function toDisposable(fn) {
+  let disposed = false;
+  return {
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      fn();
+    }
+  };
+}
+class DisposableStore {
+  constructor(onError = null) {
+    this._toDispose = [];
+    this._isDisposed = false;
+    this._onError = onError;
+  }
 
+  get isDisposed() {
+    return this._isDisposed;
+  }
+
+  add(disposable) {
+    if (!disposable || typeof disposable.dispose !== 'function') {
+      return disposable;
+    }
+    if (this._isDisposed) {
+      this._safeDispose(disposable);
+      return disposable;
+    }
+    this._toDispose.push(disposable);
+    return disposable;
+  }
+
+  dispose() {
+    if (this._isDisposed) return;
+    this._isDisposed = true;
+    // Dispose in reverse registration order (VS Code DisposableStore pattern).
+    for (let i = this._toDispose.length - 1; i >= 0; i--) {
+      this._safeDispose(this._toDispose[i]);
+    }
+    this._toDispose.length = 0;
+  }
+
+  _safeDispose(disposable) {
+    try {
+      const maybePromise = disposable.dispose();
+      if (maybePromise && typeof maybePromise.catch === 'function') {
+        maybePromise.catch((err) => {
+          if (this._onError) this._onError(err, true);
+        });
+      }
+    } catch (err) {
+      if (this._onError) this._onError(err, false);
+    }
+  }
+}
+class CancellationTokenSource {
+  constructor() {
+    this._cancelled = false;
+    this._listeners = new Set();
+    const selfSource = this;
+
+    this.token = Object.freeze({
+      get isCancellationRequested() {
+        return selfSource._cancelled;
+      },
+      onCancellationRequested(listener) {
+        if (typeof listener !== 'function') {
+          throw new TypeError('Cancellation listener must be a function');
+        }
+        if (selfSource._cancelled) {
+          listener();
+          return { dispose() {} };
+        }
+        selfSource._listeners.add(listener);
+        return {
+          dispose: () => selfSource._listeners.delete(listener)
+        };
+      }
+    });
+  }
+
+  cancel() {
+    if (this._cancelled) return;
+    this._cancelled = true;
+    for (const listener of Array.from(this._listeners)) {
+      try {
+        listener();
+      } catch (_) {}
+    }
+    this._listeners.clear();
+  }
+
+  dispose() {
+    this.cancel();
+  }
+}
+
+// --- rpcProtocol.js ---
+/**
+ * Typed ProxyIdentifier & JSON-RPC 2.0 Protocol modeled after VS Code's
+ * `proxyIdentifier.ts` and `rpcProtocol.ts`.
+ */
+class ProxyIdentifier {
+  constructor(sid) {
+    this.sid = sid;
+  }
+}
+function createProxyIdentifier(identifier) {
+  return new ProxyIdentifier(identifier);
+}
+const MAIN_THREAD_PROXIES = Object.freeze({
+  Commands: createProxyIdentifier('MainThreadCommands'),
+  Window: createProxyIdentifier('MainThreadWindow'),
+  Editor: createProxyIdentifier('MainThreadEditor'),
+  Workspace: createProxyIdentifier('MainThreadWorkspace'),
+  Process: createProxyIdentifier('MainThreadProcess'),
+  LanguageFeatures: createProxyIdentifier('MainThreadLanguageFeatures'),
+  Diagnostics: createProxyIdentifier('MainThreadDiagnostics')
+});
+const EXT_HOST_PROXIES = Object.freeze({
+  Lifecycle: createProxyIdentifier('ExtHostLifecycle'),
+  Commands: createProxyIdentifier('ExtHostCommands'),
+  Editor: createProxyIdentifier('ExtHostEditor'),
+  Process: createProxyIdentifier('ExtHostProcess'),
+  LanguageFeatures: createProxyIdentifier('ExtHostLanguageFeatures')
+});
+
+const CONCURRENT_PROXIES = new Set([
+  EXT_HOST_PROXIES.Process.sid,
+  EXT_HOST_PROXIES.LanguageFeatures.sid
+]);
+class RpcProtocol {
+  constructor(transport = null) {
+    this._transport = transport || ((msg) => self.postMessage(msg));
+    this._locals = new Map();
+    this._pendingRequests = new Map();
+    this._extensionQueues = new Map();
+    this._nextRpcId = 1;
+  }
+
+  set(identifier, instance) {
+    const sid = identifier instanceof ProxyIdentifier ? identifier.sid : String(identifier);
+    this._locals.set(sid, instance);
+    return instance;
+  }
+
+  getProxy(identifier, extensionId, authToken) {
+    const sid = identifier instanceof ProxyIdentifier ? identifier.sid : String(identifier);
+    const protocol = this;
+    return new Proxy(Object.create(null), {
+      get(_target, prop) {
+        if (typeof prop !== 'string') return undefined;
+        return (params = {}) => protocol.sendRequest(extensionId, authToken, sid, prop, params);
+      }
+    });
+  }
+
+  workerLog(level, message) {
+    this._transport(
+      JSON.stringify({
+        __workerLog: true,
+        level,
+        message: String(message)
+      })
+    );
+  }
+
+  sendRequest(extensionId, token, proxy, method, params = {}) {
+    const id = `ext_${this._nextRpcId++}`;
+    return new Promise((resolve, reject) => {
+      this._pendingRequests.set(id, { resolve, reject });
+      const payload = {
+        jsonrpc: '2.0',
+        id,
+        extensionId,
+        proxy,
+        method,
+        params
+      };
+      if (token) {
+        payload.token = token;
+      }
+      this._transport(JSON.stringify(payload));
+    });
+  }
+
+  sendResponse(id, result, errorMessage) {
+    if (!id) return;
+    const payload = { jsonrpc: '2.0', id };
+    if (errorMessage) {
+      payload.error = { message: String(errorMessage) };
+    } else {
+      payload.result = result ?? true;
+    }
+    this._transport(JSON.stringify(payload));
+  }
+
+  handleRawMessage(rawData) {
+    let parsed = null;
+    try {
+      parsed = typeof rawData === 'string' ? JSON.parse(rawData) : rawData;
+    } catch (err) {
+      this.workerLog('error', `Invalid JSON message: ${err?.message || err}`);
+      return;
+    }
+    if (!parsed) return;
+
+    // Resolve pending extension -> host RPC responses immediately (never queue behind callbacks).
+    if (parsed.id && !parsed.method && this._pendingRequests.has(parsed.id)) {
+      const { resolve, reject } = this._pendingRequests.get(parsed.id);
+      this._pendingRequests.delete(parsed.id);
+      if (parsed.error) {
+        reject(new Error(parsed.error.message || 'RPC Error'));
+      } else {
+        resolve(parsed.result);
+      }
+      return;
+    }
+
+    // Process I/O and language feature requests must not queue behind each other
+    // (otherwise an in-flight completion awaiting stdout would deadlock).
+    if (CONCURRENT_PROXIES.has(parsed.proxy)) {
+      this._dispatchIncoming(parsed).catch((err) =>
+        this.workerLog('error', `Async dispatch error (${parsed.proxy}.${parsed.method}): ${err?.message || err}`)
+      );
+      return;
+    }
+
+    // Serialize lifecycle/commands/editor events per extension so one slow extension doesn't stall others.
+    this._enqueueForExtension(parsed.extensionId, () => this._dispatchIncoming(parsed));
+  }
+
+  _enqueueForExtension(extensionId, task) {
+    const key = extensionId || '__global__';
+    const prev = this._extensionQueues.get(key) || Promise.resolve();
+    const next = prev
+      .then(task)
+      .catch((err) => this.workerLog('error', `Dispatch error (${key}): ${err?.message || err}`));
+    this._extensionQueues.set(key, next);
+  }
+
+  async _dispatchIncoming(msg) {
+    if (!msg || !msg.proxy || !msg.method) return;
+    const target = this._locals.get(msg.proxy);
+    if (!target || typeof target[msg.method] !== 'function') {
+      if (msg.id) {
+        this.sendResponse(msg.id, null, `No handler for ${msg.proxy}.${msg.method}`);
+      }
+      return;
+    }
+    await target[msg.method](msg);
+  }
+}
+
+// --- extHostCommands.js ---
+class ExtHostCommands {
+  constructor(rpc) {
+    this._rpc = rpc;
+    this._callbacks = new Map();
+  }
+
+  createApi(extensionId, token) {
+    const mainThread = this._rpc.getProxy(MAIN_THREAD_PROXIES.Commands, extensionId, token);
+    const callbacks = this._callbacks;
+
+    return Object.freeze({
+      registerCommand(commandId, callback) {
+        if (typeof callback !== 'function') {
+          throw new TypeError('Command callback must be a function');
+        }
+        const existing = callbacks.get(commandId);
+        if (existing && existing.extensionId !== extensionId) {
+          throw new Error(`Command '${commandId}' is already registered by '${existing.extensionId}'`);
+        }
+        callbacks.set(commandId, { extensionId, callback });
+        return {
+          dispose() {
+            const current = callbacks.get(commandId);
+            if (current && current.extensionId === extensionId) {
+              callbacks.delete(commandId);
+            }
+          }
+        };
+      },
+      executeCommand(commandId, args = {}) {
+        return mainThread.execute({ commandId, args });
+      }
+    });
+  }
+
+  async execute(msg) {
+    const commandId = msg.params?.commandId;
+    const entry = this._callbacks.get(commandId);
+    if (entry) {
+      this._rpc.workerLog('info', `Executing command: ${commandId}`);
+      try {
+        await entry.callback(msg.params?.args);
+      } catch (err) {
+        this._rpc.workerLog('error', `Command '${commandId}' error: ${err?.message || err}`);
+      }
+    } else {
+      this._rpc.workerLog('warn', `No callback registered for command: ${commandId}`);
+    }
+  }
+
+  disposeForExtension(extensionId) {
+    for (const [cmdId, cmdEntry] of this._callbacks.entries()) {
+      if (cmdEntry.extensionId === extensionId) {
+        this._callbacks.delete(cmdId);
+      }
+    }
+  }
+}
+
+// --- extHostWindow.js ---
+class ExtHostWindow {
+  constructor(rpc) {
+    this._rpc = rpc;
+  }
+
+  createApi(extensionId, token) {
+    const mainThread = this._rpc.getProxy(MAIN_THREAD_PROXIES.Window, extensionId, token);
+    return Object.freeze({
+      showMessage(message, level = 'info') {
+        return mainThread.showMessage({
+          message: String(message),
+          level
+        });
+      }
+    });
+  }
+}
+
+// --- extHostEditor.js ---
+class ExtHostEditor {
+  constructor(rpc) {
+    this._rpc = rpc;
+    this._openListeners = new Map();
+    this._changeListeners = new Map();
+    this._saveListeners = new Map();
+    this._nextListenerId = 1;
+  }
+
+  createApi(extensionId, token) {
+    const mainThread = this._rpc.getProxy(MAIN_THREAD_PROXIES.Editor, extensionId, token);
+    const addListener = (map, listener, name) => {
+      if (typeof listener !== 'function') {
+        throw new TypeError(`${name} listener must be a function`);
+      }
+      const id = this._nextListenerId++;
+      map.set(id, { extensionId, listener });
+      return { dispose: () => map.delete(id) };
+    };
+
+    return Object.freeze({
+      getActiveDocument: () => mainThread.getActiveDocument(),
+      getSelection: () => mainThread.getSelection(),
+      setSelection: (startLineNumber, startColumn, endLineNumber, endColumn) =>
+        mainThread.setSelection({
+          startLineNumber: Number(startLineNumber) || 1,
+          startColumn: Number(startColumn) || 1,
+          endLineNumber: Number(endLineNumber ?? startLineNumber) || 1,
+          endColumn: Number(endColumn ?? startColumn) || 1
+        }),
+      revealLine: (lineNumber, column = 1) =>
+        mainThread.revealLine({
+          lineNumber: Number(lineNumber) || 1,
+          column: Number(column) || 1
+        }),
+      getText: () => mainThread.getText(),
+      setText: (text) => mainThread.setText({ text: String(text) }),
+      insertText: (text) => mainThread.insertText({ text: String(text) }),
+      applyEdits(edits) {
+        if (!Array.isArray(edits)) {
+          throw new TypeError('applyEdits expects an array of edits');
+        }
+        return mainThread.applyEdits({ edits });
+      },
+      setDecorations: (key, items) =>
+        mainThread.setDecorations({
+          key: String(key),
+          items: Array.isArray(items) ? items : []
+        }),
+      clearDecorations: (key) => mainThread.clearDecorations({ key: String(key) }),
+      onDidOpen: (listener) => addListener(this._openListeners, listener, 'onDidOpen'),
+      onDidChange: (listener) => addListener(this._changeListeners, listener, 'onDidChange'),
+      onDidSave: (listener) => addListener(this._saveListeners, listener, 'onDidSave')
+    });
+  }
+
+  async onDidOpen(msg) {
+    await this._dispatchListeners(this._openListeners, msg, 'onDidOpen');
+  }
+
+  async onDidChange(msg) {
+    await this._dispatchListeners(this._changeListeners, msg, 'onDidChange');
+  }
+
+  async onDidSave(msg) {
+    await this._dispatchListeners(this._saveListeners, msg, 'onDidSave');
+  }
+
+  async _dispatchListeners(map, msg, eventName) {
+    for (const entry of map.values()) {
+      if (entry.extensionId === msg.extensionId) {
+        try {
+          await entry.listener(msg.params || {});
+        } catch (err) {
+          this._rpc.workerLog('error', `${eventName} error: ${err?.message || err}`);
+        }
+      }
+    }
+  }
+
+  disposeForExtension(extensionId) {
+    for (const map of [this._openListeners, this._changeListeners, this._saveListeners]) {
+      for (const [id, entry] of map.entries()) {
+        if (entry.extensionId === extensionId) map.delete(id);
+      }
+    }
+  }
+}
+
+// --- extHostWorkspace.js ---
+class ExtHostWorkspace {
+  constructor(rpc) {
+    this._rpc = rpc;
+  }
+
+  createApi(extensionId, token) {
+    const mainThread = this._rpc.getProxy(MAIN_THREAD_PROXIES.Workspace, extensionId, token);
+    return Object.freeze({
+      getRootPath: () => mainThread.getRootPath(),
+      readFile: (relativePath) => mainThread.readFile({ path: String(relativePath) }),
+      writeFile: (relativePath, content) =>
+        mainThread.writeFile({
+          path: String(relativePath),
+          content: String(content)
+        }),
+      findFiles: (glob = '**/*', maxResults = 200) =>
+        mainThread.findFiles({
+          glob: String(glob),
+          maxResults: Number(maxResults) || 200
+        })
+    });
+  }
+}
+
+// --- extHostProcess.js ---
+class ExtHostProcess {
+  constructor(rpc) {
+    this._rpc = rpc;
+    this._stdoutListeners = new Map();
+    this._stderrListeners = new Map();
+    this._exitListeners = new Map();
+    this._ownedProcesses = new Map(); // processId -> extensionId
+    this._nextListenerId = 1;
+  }
+
+  createApi(extensionId, token) {
+    const mainThread = this._rpc.getProxy(MAIN_THREAD_PROXIES.Process, extensionId, token);
+    const ownedProcesses = this._ownedProcesses;
+    const addListener = (map, listener, name) => {
+      if (typeof listener !== 'function') {
+        throw new TypeError(`${name} listener must be a function`);
+      }
+      const id = this._nextListenerId++;
+      map.set(id, { extensionId, listener });
+      return { dispose: () => map.delete(id) };
+    };
+
+    return Object.freeze({
+      async spawn(command, args = [], options = {}) {
+        const res = await mainThread.spawn({
+          command: String(command),
+          args: Array.isArray(args) ? args.map(String) : [],
+          cwd: options.cwd ? String(options.cwd) : '',
+          env: options.env && typeof options.env === 'object' ? options.env : {}
+        });
+        if (res && res.processId) {
+          ownedProcesses.set(res.processId, extensionId);
+        }
+        return res;
+      },
+      writeStdin(processId, data) {
+        return mainThread.writeStdin({
+          processId: String(processId),
+          data: String(data)
+        });
+      },
+      kill(processId) {
+        ownedProcesses.delete(String(processId));
+        return mainThread.kill({
+          processId: String(processId)
+        });
+      },
+      onStdout: (listener) => addListener(this._stdoutListeners, listener, 'onStdout'),
+      onStderr: (listener) => addListener(this._stderrListeners, listener, 'onStderr'),
+      onExit: (listener) => addListener(this._exitListeners, listener, 'onExit')
+    });
+  }
+
+  async onStdout(msg) {
+    await this._dispatchListeners(this._stdoutListeners, msg, 'onStdout');
+  }
+
+  async onStderr(msg) {
+    await this._dispatchListeners(this._stderrListeners, msg, 'onStderr');
+  }
+
+  async onExit(msg) {
+    if (msg.params?.processId) {
+      this._ownedProcesses.delete(msg.params.processId);
+    }
+    await this._dispatchListeners(this._exitListeners, msg, 'onExit');
+  }
+
+  async _dispatchListeners(map, msg, method) {
+    for (const entry of map.values()) {
+      if (entry.extensionId === msg.extensionId) {
+        try {
+          await entry.listener(msg.params || {});
+        } catch (err) {
+          this._rpc.workerLog('error', `ExtHostProcess.${method} error: ${err?.message || err}`);
+        }
+      }
+    }
+  }
+
+  disposeForExtension(extensionId) {
+    for (const map of [this._stdoutListeners, this._stderrListeners, this._exitListeners]) {
+      for (const [id, entry] of map.entries()) {
+        if (entry.extensionId === extensionId) map.delete(id);
+      }
+    }
+    for (const [procId, ownerId] of this._ownedProcesses.entries()) {
+      if (ownerId === extensionId) this._ownedProcesses.delete(procId);
+    }
+  }
+}
+
+// --- extHostDiagnostics.js ---
 const DiagnosticSeverity = Object.freeze({
   Hint: 1,
   Info: 2,
   Warning: 4,
   Error: 8
 });
+
+function normalizeMarker(m) {
+  const startLine = Math.max(1, Number(m?.startLineNumber) || 1);
+  const startCol = Math.max(1, Number(m?.startColumn) || 1);
+  const endLine = Math.max(startLine, Number(m?.endLineNumber) || startLine);
+  const endCol = Math.max(1, Number(m?.endColumn) || (startCol + 1));
+  return {
+    severity: Number(m?.severity) || DiagnosticSeverity.Error,
+    message: String(m?.message || ''),
+    startLineNumber: startLine,
+    startColumn: startCol,
+    endLineNumber: endLine,
+    endColumn: endCol,
+    source: m?.source ? String(m.source) : '',
+    code: m?.code !== undefined && m?.code !== null ? String(m.code) : ''
+  };
+}
+class ExtHostDiagnostics {
+  constructor(rpc) {
+    this._rpc = rpc;
+    this._ownedCollections = new Map(); // collectionId -> { extensionId, dispose }
+    this._nextCollectionId = 1;
+  }
+
+  createDiagnosticCollection(extensionId, token, name = 'default') {
+    const mainThread = this._rpc.getProxy(MAIN_THREAD_PROXIES.Diagnostics, extensionId, token);
+    const collectionId = this._nextCollectionId++;
+    const owner = `${String(name || 'default')}#${collectionId}`;
+    const data = new Map();
+    const ownedCollections = this._ownedCollections;
+    const rpc = this._rpc;
+    let disposed = false;
+
+    function syncEntries(uris) {
+      if (disposed || uris.length === 0) return;
+      const entries = uris.map((u) => ({
+        uri: u,
+        markers: data.get(u) || []
+      }));
+      mainThread.changeMany({ owner, entries }).catch((err) =>
+        rpc.workerLog('error', `Diagnostics.changeMany failed: ${err?.message || err}`)
+      );
+    }
+
+    const collection = Object.freeze({
+      name: String(name || 'default'),
+      set(first, diagnostics) {
+        if (disposed) throw new Error('DiagnosticCollection is disposed');
+        if (!first) {
+          this.clear();
+          return;
+        }
+        const touched = [];
+        if (typeof first === 'string') {
+          if (!diagnostics) {
+            this.delete(first);
+            return;
+          }
+          const list = Array.isArray(diagnostics) ? diagnostics.map(normalizeMarker) : [];
+          if (list.length === 0) data.delete(first);
+          else data.set(first, list);
+          touched.push(first);
+        } else if (Array.isArray(first)) {
+          for (const tuple of first) {
+            if (!Array.isArray(tuple) || typeof tuple[0] !== 'string') continue;
+            const [u, items] = tuple;
+            const list = Array.isArray(items) ? items.map(normalizeMarker) : [];
+            if (list.length === 0) data.delete(u);
+            else data.set(u, list);
+            if (!touched.includes(u)) touched.push(u);
+          }
+        }
+        syncEntries(touched);
+      },
+      delete(uri) {
+        if (disposed) return;
+        if (data.delete(String(uri))) {
+          syncEntries([String(uri)]);
+        }
+      },
+      clear() {
+        if (disposed) return;
+        data.clear();
+        mainThread.clear({ owner }).catch((err) =>
+          rpc.workerLog('error', `Diagnostics.clear failed: ${err?.message || err}`)
+        );
+      },
+      get(uri) {
+        return data.get(String(uri));
+      },
+      has(uri) {
+        return data.has(String(uri));
+      },
+      forEach(cb) {
+        for (const [u, items] of data.entries()) {
+          cb(u, items, collection);
+        }
+      },
+      dispose() {
+        if (disposed) return;
+        collection.clear();
+        disposed = true;
+        ownedCollections.delete(collectionId);
+      }
+    });
+
+    ownedCollections.set(collectionId, {
+      extensionId,
+      dispose: () => collection.dispose()
+    });
+    return collection;
+  }
+
+  disposeForExtension(extensionId) {
+    for (const [colId, col] of this._ownedCollections.entries()) {
+      if (col.extensionId === extensionId) {
+        this._ownedCollections.delete(colId);
+        col.dispose();
+      }
+    }
+  }
+}
+
+// --- extHostLanguageFeatures.js ---
+class ExtHostLanguageFeatures {
+  constructor(rpc, diagnostics) {
+    this._rpc = rpc;
+    this._diagnostics = diagnostics;
+    this._completionProviders = new Map(); // handle -> { extensionId, provider }
+    this._activeRequests = new Map(); // rpcRequestId -> { extensionId, cancel }
+    this._nextHandle = 1;
+  }
+
+  createApi(extensionId, token) {
+    const mainThread = this._rpc.getProxy(MAIN_THREAD_PROXIES.LanguageFeatures, extensionId, token);
+    const providers = this._completionProviders;
+    const rpc = this._rpc;
+    const diagnostics = this._diagnostics;
+
+    return Object.freeze({
+      createDiagnosticCollection: (name = 'default') =>
+        diagnostics.createDiagnosticCollection(extensionId, token, name),
+
+      registerCompletionProvider: (languageIds, provider, options = {}) => {
+        if (!provider || typeof provider.provideCompletionItems !== 'function') {
+          throw new TypeError('Completion provider must implement provideCompletionItems');
+        }
+        const handle = this._nextHandle++;
+        const normalizedLangs = Array.isArray(languageIds)
+          ? languageIds
+          : [String(languageIds || '*')];
+        const triggerCharacters = Array.isArray(options.triggerCharacters)
+          ? options.triggerCharacters
+          : Array.isArray(provider.triggerCharacters)
+            ? provider.triggerCharacters
+            : [];
+        const supportsResolve = typeof provider.resolveCompletionItem === 'function';
+
+        providers.set(handle, { extensionId, provider });
+        mainThread
+          .registerCompletionsProvider({
+            handle,
+            languageIds: normalizedLangs,
+            triggerCharacters,
+            supportsResolve
+          })
+          .catch((err) => rpc.workerLog('error', `registerCompletionProvider failed: ${err?.message || err}`));
+
+        return {
+          dispose() {
+            if (providers.delete(handle)) {
+              mainThread.unregister({ handle }).catch(() => {});
+            }
+          }
+        };
+      }
+    });
+  }
+
+  async cancelRequest(msg) {
+    const targetReqId = msg.params?.requestId;
+    const activeReq = targetReqId ? this._activeRequests.get(targetReqId) : null;
+    if (activeReq) {
+      this._activeRequests.delete(targetReqId);
+      activeReq.cancel();
+    }
+  }
+
+  async provideCompletionItems(msg) {
+    const { handle, uri, position, context } = msg.params || {};
+    const entry = this._completionProviders.get(handle);
+    if (!entry) {
+      this._rpc.sendResponse(msg.id, null, `Unknown completion provider handle=${handle}`);
+      return;
+    }
+    const cts = new CancellationTokenSource();
+    if (msg.id) {
+      this._activeRequests.set(msg.id, {
+        extensionId: msg.extensionId,
+        cancel: () => cts.cancel()
+      });
+    }
+    try {
+      const result = await entry.provider.provideCompletionItems(
+        { uri, position, context },
+        cts.token
+      );
+      this._rpc.sendResponse(msg.id, result ?? null);
+    } catch (err) {
+      this._rpc.sendResponse(msg.id, null, err?.message || String(err));
+    } finally {
+      if (msg.id) this._activeRequests.delete(msg.id);
+    }
+  }
+
+  async resolveCompletionItem(msg) {
+    const { handle, item } = msg.params || {};
+    const entry = this._completionProviders.get(handle);
+    if (!entry || typeof entry.provider.resolveCompletionItem !== 'function') {
+      this._rpc.sendResponse(msg.id, item ?? null);
+      return;
+    }
+    const cts = new CancellationTokenSource();
+    if (msg.id) {
+      this._activeRequests.set(msg.id, {
+        extensionId: msg.extensionId,
+        cancel: () => cts.cancel()
+      });
+    }
+    try {
+      const resolved = await entry.provider.resolveCompletionItem(item, cts.token);
+      this._rpc.sendResponse(msg.id, resolved ?? item ?? null);
+    } catch (err) {
+      this._rpc.sendResponse(msg.id, null, err?.message || String(err));
+    } finally {
+      if (msg.id) this._activeRequests.delete(msg.id);
+    }
+  }
+
+  disposeForExtension(extensionId) {
+    for (const [handle, reg] of this._completionProviders.entries()) {
+      if (reg.extensionId === extensionId) this._completionProviders.delete(handle);
+    }
+    for (const [reqId, activeReq] of this._activeRequests.entries()) {
+      if (activeReq.extensionId === extensionId) {
+        this._activeRequests.delete(reqId);
+        activeReq.cancel();
+      }
+    }
+  }
+}
+
+// --- extHostLsp.js ---
+const utf8Encoder = new TextEncoder();
+const utf8Decoder = new TextDecoder('utf-8');
 
 function fromLspSeverity(lspSeverity) {
   switch (Number(lspSeverity)) {
@@ -39,7 +826,6 @@ function fromLspSeverity(lspSeverity) {
     default: return DiagnosticSeverity.Error;
   }
 }
-
 function convertLspDiagnostics(lspDiagnostics) {
   if (!Array.isArray(lspDiagnostics)) return [];
   return lspDiagnostics.map((d) => {
@@ -61,16 +847,11 @@ function convertLspDiagnostics(lspDiagnostics) {
     };
   });
 }
-
-const utf8Encoder = new TextEncoder();
-const utf8Decoder = new TextDecoder('utf-8');
-
 function encodeLspMessage(payload) {
   const json = typeof payload === 'string' ? payload : JSON.stringify(payload);
   const bodyBytes = utf8Encoder.encode(json);
   return `Content-Length: ${bodyBytes.byteLength}\r\n\r\n${json}`;
 }
-
 function createLspStreamParser(onMessage, onError) {
   let buffer = new Uint8Array(0);
   const headerDelimiter = new Uint8Array([13, 10, 13, 10]); // \r\n\r\n
@@ -128,8 +909,7 @@ function createLspStreamParser(onMessage, onError) {
     }
   };
 }
-
-function createLspClient(processApi, processId) {
+function createLspClient(processApi, processId, log = null) {
   let nextLspId = 1;
   let disposed = false;
   const pending = new Map();
@@ -155,13 +935,15 @@ function createLspClient(processApi, processId) {
             try {
               handler(msg.params);
             } catch (err) {
-              workerLog('error', `LSP notification handler error (${msg.method}): ${err?.message || err}`);
+              if (log) log('error', `LSP notification handler error (${msg.method}): ${err?.message || err}`);
             }
           }
         }
       }
     },
-    (err) => workerLog('warn', `LSP parse error: ${err?.message || err}`)
+    (err) => {
+      if (log) log('warn', `LSP parse error: ${err?.message || err}`);
+    }
   );
 
   const stdoutSub = processApi.onStdout((ev) => {
@@ -203,10 +985,12 @@ function createLspClient(processApi, processId) {
           cancelSub = token.onCancellationRequested(() => {
             if (pending.has(id)) {
               pending.delete(id);
-              processApi.writeStdin(
-                processId,
-                encodeLspMessage({ jsonrpc: '2.0', method: '$/cancelRequest', params: { id } })
-              ).catch(() => {});
+              processApi
+                .writeStdin(
+                  processId,
+                  encodeLspMessage({ jsonrpc: '2.0', method: '$/cancelRequest', params: { id } })
+                )
+                .catch(() => {});
               reject(new Error('Cancelled'));
             }
           });
@@ -251,408 +1035,25 @@ function createLspClient(processApi, processId) {
     }
   });
 }
-
-function createWorkerCancellationTokenSource() {
-  let cancelled = false;
-  const listeners = new Set();
-  const token = Object.freeze({
-    get isCancellationRequested() {
-      return cancelled;
-    },
-    onCancellationRequested(listener) {
-      if (cancelled) {
-        listener();
-        return { dispose() {} };
-      }
-      listeners.add(listener);
-      return { dispose: () => listeners.delete(listener) };
-    }
-  });
-  return {
-    token,
-    cancel() {
-      if (cancelled) return;
-      cancelled = true;
-      for (const listener of Array.from(listeners)) {
-        try {
-          listener();
-        } catch (_) {}
-      }
-      listeners.clear();
-    }
-  };
-}
-
-function workerLog(level, message) {
-  self.postMessage(
-    JSON.stringify({
-      __workerLog: true,
-      level,
-      message: String(message)
-    })
-  );
-}
-
-function sendRpcRequest(extensionId, token, proxy, method, params = {}) {
-  const id = `ext_${nextRpcId++}`;
-  return new Promise((resolve, reject) => {
-    pendingRequests.set(id, { resolve, reject });
-    const payload = {
-      jsonrpc: '2.0',
-      id,
-      extensionId,
-      proxy,
-      method,
-      params
-    };
-    if (token) {
-      payload.token = token;
-    }
-    self.postMessage(JSON.stringify(payload));
-  });
-}
-
-function sendLifecycleResponse(id, result, errorMessage) {
-  if (!id) return;
-  const payload = { jsonrpc: '2.0', id };
-  if (errorMessage) {
-    payload.error = { message: String(errorMessage) };
-  } else {
-    payload.result = result ?? true;
+class ExtHostLsp {
+  constructor(rpc) {
+    this._rpc = rpc;
   }
-  self.postMessage(JSON.stringify(payload));
-}
 
-function createCrestApi(extensionId, token) {
-  const processApi = Object.freeze({
-    async spawn(command, args = [], options = {}) {
-      const res = await sendRpcRequest(extensionId, token, 'MainThreadProcess', 'spawn', {
-        command: String(command),
-        args: Array.isArray(args) ? args.map(String) : [],
-        cwd: options.cwd ? String(options.cwd) : '',
-        env: options.env && typeof options.env === 'object' ? options.env : {}
-      });
-      if (res && res.processId) {
-        ownedProcesses.set(res.processId, extensionId);
-      }
-      return res;
-    },
-    writeStdin(processId, data) {
-      return sendRpcRequest(extensionId, token, 'MainThreadProcess', 'writeStdin', {
-        processId: String(processId),
-        data: String(data)
-      });
-    },
-    kill(processId) {
-      ownedProcesses.delete(String(processId));
-      return sendRpcRequest(extensionId, token, 'MainThreadProcess', 'kill', {
-        processId: String(processId)
-      });
-    },
-    onStdout(listener) {
-      if (typeof listener !== 'function') throw new TypeError('onStdout listener must be a function');
-      const id = nextListenerId++;
-      processStdoutListeners.set(id, { extensionId, listener });
-      return { dispose: () => processStdoutListeners.delete(id) };
-    },
-    onStderr(listener) {
-      if (typeof listener !== 'function') throw new TypeError('onStderr listener must be a function');
-      const id = nextListenerId++;
-      processStderrListeners.set(id, { extensionId, listener });
-      return { dispose: () => processStderrListeners.delete(id) };
-    },
-    onExit(listener) {
-      if (typeof listener !== 'function') throw new TypeError('onExit listener must be a function');
-      const id = nextListenerId++;
-      processExitListeners.set(id, { extensionId, listener });
-      return { dispose: () => processExitListeners.delete(id) };
-    }
-  });
-
-  return Object.freeze({
-    commands: Object.freeze({
-      registerCommand(commandId, callback) {
-        if (typeof callback !== 'function') {
-          throw new TypeError('Command callback must be a function');
-        }
-        const existing = commandCallbacks.get(commandId);
-        if (existing && existing.extensionId !== extensionId) {
-          throw new Error(`Command '${commandId}' is already registered by '${existing.extensionId}'`);
-        }
-        commandCallbacks.set(commandId, { extensionId, callback });
-        return {
-          dispose() {
-            const current = commandCallbacks.get(commandId);
-            if (current && current.extensionId === extensionId) {
-              commandCallbacks.delete(commandId);
-            }
-          }
-        };
-      },
-      executeCommand(commandId, args = {}) {
-        return sendRpcRequest(extensionId, token, 'MainThreadCommands', 'execute', {
-          commandId,
-          args
-        });
-      }
-    }),
-    window: Object.freeze({
-      showMessage(message, level = 'info') {
-        return sendRpcRequest(extensionId, token, 'MainThreadWindow', 'showMessage', {
-          message: String(message),
-          level
-        });
-      }
-    }),
-    editor: Object.freeze({
-      getActiveDocument() {
-        return sendRpcRequest(extensionId, token, 'MainThreadEditor', 'getActiveDocument');
-      },
-      getSelection() {
-        return sendRpcRequest(extensionId, token, 'MainThreadEditor', 'getSelection');
-      },
-      setSelection(startLineNumber, startColumn, endLineNumber, endColumn) {
-        return sendRpcRequest(extensionId, token, 'MainThreadEditor', 'setSelection', {
-          startLineNumber: Number(startLineNumber) || 1,
-          startColumn: Number(startColumn) || 1,
-          endLineNumber: Number(endLineNumber ?? startLineNumber) || 1,
-          endColumn: Number(endColumn ?? startColumn) || 1
-        });
-      },
-      revealLine(lineNumber, column = 1) {
-        return sendRpcRequest(extensionId, token, 'MainThreadEditor', 'revealLine', {
-          lineNumber: Number(lineNumber) || 1,
-          column: Number(column) || 1
-        });
-      },
-      getText() {
-        return sendRpcRequest(extensionId, token, 'MainThreadEditor', 'getText');
-      },
-      setText(text) {
-        return sendRpcRequest(extensionId, token, 'MainThreadEditor', 'setText', {
-          text: String(text)
-        });
-      },
-      insertText(text) {
-        return sendRpcRequest(extensionId, token, 'MainThreadEditor', 'insertText', {
-          text: String(text)
-        });
-      },
-      applyEdits(edits) {
-        if (!Array.isArray(edits)) {
-          throw new TypeError('applyEdits expects an array of edits');
-        }
-        return sendRpcRequest(extensionId, token, 'MainThreadEditor', 'applyEdits', { edits });
-      },
-      setDecorations(key, items) {
-        return sendRpcRequest(extensionId, token, 'MainThreadEditor', 'setDecorations', {
-          key: String(key),
-          items: Array.isArray(items) ? items : []
-        });
-      },
-      clearDecorations(key) {
-        return sendRpcRequest(extensionId, token, 'MainThreadEditor', 'clearDecorations', {
-          key: String(key)
-        });
-      },
-      onDidOpen(listener) {
-        if (typeof listener !== 'function') {
-          throw new TypeError('onDidOpen listener must be a function');
-        }
-        const id = nextListenerId++;
-        openListeners.set(id, { extensionId, listener });
-        return { dispose: () => openListeners.delete(id) };
-      },
-      onDidChange(listener) {
-        if (typeof listener !== 'function') {
-          throw new TypeError('onDidChange listener must be a function');
-        }
-        const id = nextListenerId++;
-        changeListeners.set(id, { extensionId, listener });
-        return { dispose: () => changeListeners.delete(id) };
-      },
-      onDidSave(listener) {
-        if (typeof listener !== 'function') {
-          throw new TypeError('onDidSave listener must be a function');
-        }
-        const id = nextListenerId++;
-        saveListeners.set(id, { extensionId, listener });
-        return { dispose: () => saveListeners.delete(id) };
-      }
-    }),
-    workspace: Object.freeze({
-      getRootPath() {
-        return sendRpcRequest(extensionId, token, 'MainThreadWorkspace', 'getRootPath');
-      },
-      readFile(relativePath) {
-        return sendRpcRequest(extensionId, token, 'MainThreadWorkspace', 'readFile', {
-          path: String(relativePath)
-        });
-      },
-      writeFile(relativePath, content) {
-        return sendRpcRequest(extensionId, token, 'MainThreadWorkspace', 'writeFile', {
-          path: String(relativePath),
-          content: String(content)
-        });
-      },
-      findFiles(glob = '**/*', maxResults = 200) {
-        return sendRpcRequest(extensionId, token, 'MainThreadWorkspace', 'findFiles', {
-          glob: String(glob),
-          maxResults: Number(maxResults) || 200
-        });
-      }
-    }),
-    DiagnosticSeverity,
-    process: processApi,
-    languages: Object.freeze({
-      createDiagnosticCollection(name = 'default') {
-        const collectionId = nextDiagnosticCollectionId++;
-        const owner = `${String(name || 'default')}#${collectionId}`;
-        const data = new Map();
-        let disposed = false;
-
-        function normalizeMarker(m) {
-          const startLine = Math.max(1, Number(m?.startLineNumber) || 1);
-          const startCol = Math.max(1, Number(m?.startColumn) || 1);
-          const endLine = Math.max(startLine, Number(m?.endLineNumber) || startLine);
-          const endCol = Math.max(1, Number(m?.endColumn) || (startCol + 1));
-          return {
-            severity: Number(m?.severity) || DiagnosticSeverity.Error,
-            message: String(m?.message || ''),
-            startLineNumber: startLine,
-            startColumn: startCol,
-            endLineNumber: endLine,
-            endColumn: endCol,
-            source: m?.source ? String(m.source) : '',
-            code: m?.code !== undefined && m?.code !== null ? String(m.code) : ''
-          };
-        }
-
-        function syncEntries(uris) {
-          if (disposed || uris.length === 0) return;
-          const entries = uris.map((u) => ({
-            uri: u,
-            markers: data.get(u) || []
-          }));
-          sendRpcRequest(extensionId, token, 'MainThreadDiagnostics', 'changeMany', {
-            owner,
-            entries
-          }).catch((err) => workerLog('error', `Diagnostics.changeMany failed: ${err?.message || err}`));
-        }
-
-        const collection = Object.freeze({
-          name: String(name || 'default'),
-          set(first, diagnostics) {
-            if (disposed) throw new Error('DiagnosticCollection is disposed');
-            if (!first) {
-              this.clear();
-              return;
-            }
-            const touched = [];
-            if (typeof first === 'string') {
-              if (!diagnostics) {
-                this.delete(first);
-                return;
-              }
-              const list = Array.isArray(diagnostics) ? diagnostics.map(normalizeMarker) : [];
-              if (list.length === 0) data.delete(first);
-              else data.set(first, list);
-              touched.push(first);
-            } else if (Array.isArray(first)) {
-              for (const tuple of first) {
-                if (!Array.isArray(tuple) || typeof tuple[0] !== 'string') continue;
-                const [u, items] = tuple;
-                const list = Array.isArray(items) ? items.map(normalizeMarker) : [];
-                if (list.length === 0) data.delete(u);
-                else data.set(u, list);
-                if (!touched.includes(u)) touched.push(u);
-              }
-            }
-            syncEntries(touched);
-          },
-          delete(uri) {
-            if (disposed) return;
-            if (data.delete(String(uri))) {
-              syncEntries([String(uri)]);
-            }
-          },
-          clear() {
-            if (disposed) return;
-            data.clear();
-            sendRpcRequest(extensionId, token, 'MainThreadDiagnostics', 'clear', {
-              owner
-            }).catch((err) => workerLog('error', `Diagnostics.clear failed: ${err?.message || err}`));
-          },
-          get(uri) {
-            return data.get(String(uri));
-          },
-          has(uri) {
-            return data.has(String(uri));
-          },
-          forEach(cb) {
-            for (const [u, items] of data.entries()) {
-              cb(u, items, collection);
-            }
-          },
-          dispose() {
-            if (disposed) return;
-            collection.clear();
-            disposed = true;
-            ownedDiagnosticCollections.delete(collectionId);
-          }
-        });
-
-        ownedDiagnosticCollections.set(collectionId, {
-          extensionId,
-          dispose: () => collection.dispose()
-        });
-        return collection;
-      },
-      registerCompletionProvider(languageIds, provider, options = {}) {
-        if (!provider || typeof provider.provideCompletionItems !== 'function') {
-          throw new TypeError('Completion provider must implement provideCompletionItems');
-        }
-        const handle = nextProviderHandle++;
-        const normalizedLangs = Array.isArray(languageIds)
-          ? languageIds
-          : [String(languageIds || '*')];
-        const triggerCharacters = Array.isArray(options.triggerCharacters)
-          ? options.triggerCharacters
-          : Array.isArray(provider.triggerCharacters)
-            ? provider.triggerCharacters
-            : [];
-        const supportsResolve = typeof provider.resolveCompletionItem === 'function';
-
-        completionProviders.set(handle, { extensionId, provider });
-        sendRpcRequest(extensionId, token, 'MainThreadLanguageFeatures', 'registerCompletionsProvider', {
-          handle,
-          languageIds: normalizedLangs,
-          triggerCharacters,
-          supportsResolve
-        }).catch((err) => workerLog('error', `registerCompletionProvider failed: ${err?.message || err}`));
-
-        return {
-          dispose() {
-            if (completionProviders.delete(handle)) {
-              sendRpcRequest(extensionId, token, 'MainThreadLanguageFeatures', 'unregister', {
-                handle
-              }).catch(() => {});
-            }
-          }
-        };
-      }
-    }),
-    lsp: Object.freeze({
+  createApi(processApi) {
+    const log = (level, message) => this._rpc.workerLog(level, message);
+    return Object.freeze({
       encodeMessage: encodeLspMessage,
       createStreamParser: createLspStreamParser,
       convertDiagnostics: convertLspDiagnostics,
       createClient(processId) {
-        return createLspClient(processApi, processId);
+        return createLspClient(processApi, processId, log);
       }
-    })
-  });
+    });
+  }
 }
 
+// --- extHostLifecycle.js ---
 async function loadExtensionModule(extensionPath, mainFile, inlineSource, hasNetwork) {
   let source = inlineSource;
   if (typeof source !== 'string') {
@@ -677,20 +1078,23 @@ async function loadExtensionModule(extensionPath, mainFile, inlineSource, hasNet
   const factory = new Function(...argNames, source);
   return { factory, module };
 }
+class ExtHostLifecycle {
+  constructor({ rpc, createCrestApi, extensionServices }) {
+    this._rpc = rpc;
+    this._createCrestApi = createCrestApi;
+    this._extensionServices = extensionServices;
+    this._activeExtensions = new Map();
+  }
 
-async function handleIncomingMessage(msg) {
-  if (!msg) return;
-
-  // Handle incoming host -> extension lifecycle or command calls
-  if (msg.proxy === 'ExtHostLifecycle' && msg.method === 'activate') {
+  async activate(msg) {
     const { extensionId, params = {} } = msg;
-    if (activeExtensions.has(extensionId)) {
-      sendLifecycleResponse(msg.id, { ok: true });
+    if (this._activeExtensions.has(extensionId)) {
+      this._rpc.sendResponse(msg.id, { ok: true });
       return;
     }
 
     try {
-      const api = createCrestApi(extensionId, params.token);
+      const api = this._createCrestApi(extensionId, params.token);
       const { factory, module } = await loadExtensionModule(
         params.extensionPath,
         params.main,
@@ -706,268 +1110,91 @@ async function handleIncomingMessage(msg) {
       if (typeof exported.activate === 'function') {
         await exported.activate(context, api);
       }
-      activeExtensions.set(extensionId, { exported, context });
-      workerLog('info', `Activated extension: ${extensionId}`);
-      sendLifecycleResponse(msg.id, { ok: true });
+      this._activeExtensions.set(extensionId, { exported, context });
+      this._rpc.workerLog('info', `Activated extension: ${extensionId}`);
+      this._rpc.sendResponse(msg.id, { ok: true });
     } catch (err) {
       const message = err?.message || String(err);
-      workerLog('error', `Failed to activate ${extensionId}: ${message}`);
-      sendLifecycleResponse(msg.id, null, message);
+      this._rpc.workerLog('error', `Failed to activate ${extensionId}: ${message}`);
+      this._rpc.sendResponse(msg.id, null, message);
     }
-    return;
   }
 
-  if (msg.proxy === 'ExtHostLifecycle' && msg.method === 'deactivate') {
-    const entry = activeExtensions.get(msg.extensionId);
+  async deactivate(msg) {
+    const entry = this._activeExtensions.get(msg.extensionId);
     if (!entry) return;
-    activeExtensions.delete(msg.extensionId);
+    this._activeExtensions.delete(msg.extensionId);
 
-    for (const [cmdId, cmdEntry] of commandCallbacks.entries()) {
-      if (cmdEntry.extensionId === msg.extensionId) {
-        commandCallbacks.delete(cmdId);
+    for (const service of this._extensionServices) {
+      if (typeof service.disposeForExtension === 'function') {
+        service.disposeForExtension(msg.extensionId);
       }
     }
-    for (const [id, listenerEntry] of openListeners.entries()) {
-      if (listenerEntry.extensionId === msg.extensionId) openListeners.delete(id);
-    }
-    for (const [id, listenerEntry] of changeListeners.entries()) {
-      if (listenerEntry.extensionId === msg.extensionId) changeListeners.delete(id);
-    }
-    for (const [id, listenerEntry] of saveListeners.entries()) {
-      if (listenerEntry.extensionId === msg.extensionId) saveListeners.delete(id);
-    }
-    for (const [id, listenerEntry] of processStdoutListeners.entries()) {
-      if (listenerEntry.extensionId === msg.extensionId) processStdoutListeners.delete(id);
-    }
-    for (const [id, listenerEntry] of processStderrListeners.entries()) {
-      if (listenerEntry.extensionId === msg.extensionId) processStderrListeners.delete(id);
-    }
-    for (const [id, listenerEntry] of processExitListeners.entries()) {
-      if (listenerEntry.extensionId === msg.extensionId) processExitListeners.delete(id);
-    }
-    for (const [procId, ownerId] of ownedProcesses.entries()) {
-      if (ownerId === msg.extensionId) ownedProcesses.delete(procId);
-    }
-    for (const [handle, reg] of completionProviders.entries()) {
-      if (reg.extensionId === msg.extensionId) completionProviders.delete(handle);
-    }
-    for (const [reqId, activeReq] of activeProviderRequests.entries()) {
-      if (activeReq.extensionId === msg.extensionId) {
-        activeProviderRequests.delete(reqId);
-        activeReq.cancel();
-      }
-    }
-    // Dispose context.subscriptions in reverse order (VS Code DisposableStore pattern).
+
+    // Dispose context.subscriptions in reverse order via DisposableStore.
+    const store = new DisposableStore((err, isAsync) => {
+      const prefix = isAsync ? 'Async subscription dispose' : 'Subscription dispose error';
+      this._rpc.workerLog('error', `${prefix} (${msg.extensionId}): ${err?.message || err}`);
+    });
     const subs = Array.isArray(entry.context?.subscriptions) ? entry.context.subscriptions : [];
-    for (let i = subs.length - 1; i >= 0; i--) {
-      try {
-        if (subs[i] && typeof subs[i].dispose === 'function') {
-          const maybePromise = subs[i].dispose();
-          if (maybePromise && typeof maybePromise.catch === 'function') {
-            maybePromise.catch((err) => {
-              workerLog('warn', `Async subscription dispose (${msg.extensionId}): ${err?.message || err}`);
-            });
-          }
-        }
-      } catch (err) {
-        workerLog('error', `Subscription dispose error (${msg.extensionId}): ${err?.message || err}`);
-      }
+    for (const sub of subs) {
+      store.add(sub);
     }
-    for (const [colId, col] of ownedDiagnosticCollections.entries()) {
-      if (col.extensionId === msg.extensionId) {
-        ownedDiagnosticCollections.delete(colId);
-        col.dispose();
-      }
-    }
+    store.dispose();
+
     if (typeof entry.exported?.deactivate === 'function') {
       try {
         await entry.exported.deactivate();
       } catch (err) {
-        workerLog('error', `Deactivate error (${msg.extensionId}): ${err?.message || err}`);
+        this._rpc.workerLog('error', `Deactivate error (${msg.extensionId}): ${err?.message || err}`);
       }
     }
-    return;
-  }
-
-  if (msg.proxy === 'ExtHostEditor' && msg.method === 'onDidOpen') {
-    for (const entry of openListeners.values()) {
-      if (entry.extensionId === msg.extensionId) {
-        try {
-          await entry.listener(msg.params || {});
-        } catch (err) {
-          console.error('[ExtensionWorker] onDidOpen error:', err);
-        }
-      }
-    }
-    return;
-  }
-
-  if (msg.proxy === 'ExtHostEditor' && msg.method === 'onDidChange') {
-    for (const entry of changeListeners.values()) {
-      if (entry.extensionId === msg.extensionId) {
-        try {
-          await entry.listener(msg.params || {});
-        } catch (err) {
-          workerLog('error', `onDidChange error: ${err?.message || err}`);
-        }
-      }
-    }
-    return;
-  }
-
-  if (msg.proxy === 'ExtHostEditor' && msg.method === 'onDidSave') {
-    for (const entry of saveListeners.values()) {
-      if (entry.extensionId === msg.extensionId) {
-        try {
-          await entry.listener(msg.params || {});
-        } catch (err) {
-          console.error('[ExtensionWorker] onDidSave error:', err);
-        }
-      }
-    }
-    return;
-  }
-
-  if (msg.proxy === 'ExtHostCommands' && msg.method === 'execute') {
-    const commandId = msg.params?.commandId;
-    const entry = commandCallbacks.get(commandId);
-    if (entry) {
-      workerLog('info', `Executing command: ${commandId}`);
-      try {
-        await entry.callback(msg.params?.args);
-      } catch (err) {
-        workerLog('error', `Command '${commandId}' error: ${err?.message || err}`);
-      }
-    } else {
-      workerLog('warn', `No callback registered for command: ${commandId}`);
-    }
-    return;
-  }
-
-  if (msg.proxy === 'ExtHostProcess') {
-    const map = msg.method === 'onStdout'
-      ? processStdoutListeners
-      : msg.method === 'onStderr'
-        ? processStderrListeners
-        : msg.method === 'onExit'
-          ? processExitListeners
-          : null;
-    if (msg.method === 'onExit' && msg.params?.processId) {
-      ownedProcesses.delete(msg.params.processId);
-    }
-    if (map) {
-      for (const entry of map.values()) {
-        if (entry.extensionId === msg.extensionId) {
-          try {
-            await entry.listener(msg.params || {});
-          } catch (err) {
-            workerLog('error', `ExtHostProcess.${msg.method} error: ${err?.message || err}`);
-          }
-        }
-      }
-    }
-    return;
-  }
-
-  if (msg.proxy === 'ExtHostLanguageFeatures' && msg.method === 'cancelRequest') {
-    const targetReqId = msg.params?.requestId;
-    const activeReq = targetReqId ? activeProviderRequests.get(targetReqId) : null;
-    if (activeReq) {
-      activeProviderRequests.delete(targetReqId);
-      activeReq.cancel();
-    }
-    return;
-  }
-
-  if (msg.proxy === 'ExtHostLanguageFeatures' && msg.method === 'provideCompletionItems') {
-    const { handle, uri, position, context } = msg.params || {};
-    const entry = completionProviders.get(handle);
-    if (!entry) {
-      sendLifecycleResponse(msg.id, null, `Unknown completion provider handle=${handle}`);
-      return;
-    }
-    const cts = createWorkerCancellationTokenSource();
-    if (msg.id) {
-      activeProviderRequests.set(msg.id, { extensionId: msg.extensionId, cancel: cts.cancel });
-    }
-    try {
-      const result = await entry.provider.provideCompletionItems(
-        { uri, position, context },
-        cts.token
-      );
-      sendLifecycleResponse(msg.id, result ?? null);
-    } catch (err) {
-      sendLifecycleResponse(msg.id, null, err?.message || String(err));
-    } finally {
-      if (msg.id) activeProviderRequests.delete(msg.id);
-    }
-    return;
-  }
-
-  if (msg.proxy === 'ExtHostLanguageFeatures' && msg.method === 'resolveCompletionItem') {
-    const { handle, item } = msg.params || {};
-    const entry = completionProviders.get(handle);
-    if (!entry || typeof entry.provider.resolveCompletionItem !== 'function') {
-      sendLifecycleResponse(msg.id, item ?? null);
-      return;
-    }
-    const cts = createWorkerCancellationTokenSource();
-    if (msg.id) {
-      activeProviderRequests.set(msg.id, { extensionId: msg.extensionId, cancel: cts.cancel });
-    }
-    try {
-      const resolved = await entry.provider.resolveCompletionItem(item, cts.token);
-      sendLifecycleResponse(msg.id, resolved ?? item ?? null);
-    } catch (err) {
-      sendLifecycleResponse(msg.id, null, err?.message || String(err));
-    } finally {
-      if (msg.id) activeProviderRequests.delete(msg.id);
-    }
-    return;
   }
 }
 
-const extensionQueues = new Map();
+// --- workerMain.js ---
+function createExtensionWorkerHost(transport = null) {
+  const rpc = new RpcProtocol(transport);
+  const commands = new ExtHostCommands(rpc);
+  const windowService = new ExtHostWindow(rpc);
+  const editor = new ExtHostEditor(rpc);
+  const workspace = new ExtHostWorkspace(rpc);
+  const processService = new ExtHostProcess(rpc);
+  const diagnostics = new ExtHostDiagnostics(rpc);
+  const languageFeatures = new ExtHostLanguageFeatures(rpc, diagnostics);
+  const lsp = new ExtHostLsp(rpc);
 
-function enqueueForExtension(extensionId, task) {
-  const key = extensionId || '__global__';
-  const prev = extensionQueues.get(key) || Promise.resolve();
-  const next = prev
-    .then(task)
-    .catch((err) => workerLog('error', `Dispatch error (${key}): ${err?.message || err}`));
-  extensionQueues.set(key, next);
+  function createCrestApi(extensionId, token) {
+    const processApi = processService.createApi(extensionId, token);
+    return Object.freeze({
+      commands: commands.createApi(extensionId, token),
+      window: windowService.createApi(extensionId, token),
+      editor: editor.createApi(extensionId, token),
+      workspace: workspace.createApi(extensionId, token),
+      DiagnosticSeverity,
+      process: processApi,
+      languages: languageFeatures.createApi(extensionId, token),
+      lsp: lsp.createApi(processApi)
+    });
+  }
+
+  const lifecycle = new ExtHostLifecycle({
+    rpc,
+    createCrestApi,
+    extensionServices: [commands, editor, processService, languageFeatures, diagnostics]
+  });
+
+  rpc.set(EXT_HOST_PROXIES.Lifecycle, lifecycle);
+  rpc.set(EXT_HOST_PROXIES.Commands, commands);
+  rpc.set(EXT_HOST_PROXIES.Editor, editor);
+  rpc.set(EXT_HOST_PROXIES.Process, processService);
+  rpc.set(EXT_HOST_PROXIES.LanguageFeatures, languageFeatures);
+
+  return rpc;
 }
 
+const workerRpc = createExtensionWorkerHost();
 self.onmessage = (event) => {
-  let parsed = null;
-  try {
-    parsed = JSON.parse(event.data);
-  } catch (err) {
-    workerLog('error', `Invalid JSON message: ${err?.message || err}`);
-    return;
-  }
-
-  // Resolve pending extension->host RPC responses immediately (never queue behind callbacks!)
-  if (parsed.id && !parsed.method && pendingRequests.has(parsed.id)) {
-    const { resolve, reject } = pendingRequests.get(parsed.id);
-    pendingRequests.delete(parsed.id);
-    if (parsed.error) {
-      reject(new Error(parsed.error.message || 'RPC Error'));
-    } else {
-      resolve(parsed.result);
-    }
-    return;
-  }
-
-  // Process I/O and language feature requests must not queue behind each other
-  // (otherwise an in-flight completion awaiting stdout would deadlock).
-  if (parsed.proxy === 'ExtHostProcess' || parsed.proxy === 'ExtHostLanguageFeatures') {
-    handleIncomingMessage(parsed).catch((err) =>
-      workerLog('error', `Async dispatch error (${parsed.proxy}.${parsed.method}): ${err?.message || err}`)
-    );
-    return;
-  }
-
-  // Serialize lifecycle/commands per extension so one slow extension doesn't stall others.
-  enqueueForExtension(parsed.extensionId, () => handleIncomingMessage(parsed));
+  workerRpc.handleRawMessage(event.data);
 };
+})();

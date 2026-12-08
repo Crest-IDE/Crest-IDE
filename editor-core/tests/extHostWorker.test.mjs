@@ -1,0 +1,144 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import { DisposableStore, CancellationTokenSource, toDisposable } from '../src/extensions/worker/cancellation.js';
+import { RpcProtocol, createProxyIdentifier, MAIN_THREAD_PROXIES, EXT_HOST_PROXIES } from '../src/extensions/worker/rpcProtocol.js';
+import { ExtHostCommands } from '../src/extensions/worker/extHostCommands.js';
+import { loadExtensionModule } from '../src/extensions/worker/extHostLifecycle.js';
+
+test('DisposableStore disposes in reverse order and auto-disposes late additions', () => {
+  const order = [];
+  const errors = [];
+  const store = new DisposableStore((err) => errors.push(err.message));
+
+  store.add(toDisposable(() => order.push('first')));
+  store.add(toDisposable(() => { throw new Error('boom'); }));
+  store.add(toDisposable(() => order.push('third')));
+
+  store.dispose();
+  assert.deepEqual(order, ['third', 'first']);
+  assert.equal(errors.length, 1);
+  assert.equal(errors[0], 'boom');
+  assert.equal(store.isDisposed, true);
+
+  let lateDisposed = false;
+  store.add(toDisposable(() => { lateDisposed = true; }));
+  assert.equal(lateDisposed, true);
+});
+
+test('CancellationTokenSource notifies existing and late listeners once', () => {
+  const cts = new CancellationTokenSource();
+  let calls = 0;
+  cts.token.onCancellationRequested(() => { calls++; });
+  assert.equal(cts.token.isCancellationRequested, false);
+
+  cts.cancel();
+  cts.cancel();
+  assert.equal(cts.token.isCancellationRequested, true);
+  assert.equal(calls, 1);
+
+  let lateCalled = false;
+  cts.token.onCancellationRequested(() => { lateCalled = true; });
+  assert.equal(lateCalled, true);
+});
+
+test('RpcProtocol getProxy sends JSON-RPC with authToken and resolves responses', async () => {
+  const sent = [];
+  const rpc = new RpcProtocol((raw) => sent.push(JSON.parse(raw)));
+  const proxy = rpc.getProxy(MAIN_THREAD_PROXIES.Window, 'ext.a', 'secret-token');
+
+  const promise = proxy.showMessage({ message: 'hello', level: 'info' });
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].proxy, 'MainThreadWindow');
+  assert.equal(sent[0].method, 'showMessage');
+  assert.equal(sent[0].extensionId, 'ext.a');
+  assert.equal(sent[0].token, 'secret-token');
+  assert.deepEqual(sent[0].params, { message: 'hello', level: 'info' });
+
+  rpc.handleRawMessage(JSON.stringify({ jsonrpc: '2.0', id: sent[0].id, result: { ok: true } }));
+  assert.deepEqual(await promise, { ok: true });
+});
+
+test('RpcProtocol dispatches to registered local proxy and rejects unknown methods', async () => {
+  const sent = [];
+  const rpc = new RpcProtocol((raw) => sent.push(JSON.parse(raw)));
+  const customProxy = createProxyIdentifier('ExtHostCustom');
+  const received = [];
+
+  rpc.set(customProxy, {
+    async ping(msg) {
+      received.push(msg.params);
+      rpc.sendResponse(msg.id, { pong: true });
+    }
+  });
+
+  rpc.handleRawMessage(JSON.stringify({
+    jsonrpc: '2.0',
+    id: 'r1',
+    extensionId: 'ext.a',
+    proxy: 'ExtHostCustom',
+    method: 'ping',
+    params: { n: 42 }
+  }));
+
+  await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual(received, [{ n: 42 }]);
+  assert.deepEqual(sent[0], { jsonrpc: '2.0', id: 'r1', result: { pong: true } });
+
+  rpc.handleRawMessage(JSON.stringify({
+    jsonrpc: '2.0',
+    id: 'r2',
+    extensionId: 'ext.a',
+    proxy: 'ExtHostCustom',
+    method: 'missingMethod'
+  }));
+
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(sent[1].id, 'r2');
+  assert.match(sent[1].error.message, /No handler for ExtHostCustom\.missingMethod/);
+});
+
+test('ExtHostCommands isolates command ownership and cleans up on disposeForExtension', async () => {
+  const rpc = new RpcProtocol(() => {});
+  const commands = new ExtHostCommands(rpc);
+  rpc.set(EXT_HOST_PROXIES.Commands, commands);
+
+  const apiA = commands.createApi('ext.a', 't1');
+  const apiB = commands.createApi('ext.b', 't2');
+
+  let ran = 0;
+  apiA.registerCommand('demo.run', () => { ran++; });
+  assert.throws(() => apiB.registerCommand('demo.run', () => {}), /already registered by 'ext\.a'/);
+
+  await commands.execute({ params: { commandId: 'demo.run' } });
+  assert.equal(ran, 1);
+
+  commands.disposeForExtension('ext.a');
+  // Now ext.b can register the command after ext.a is disposed.
+  apiB.registerCommand('demo.run', () => { ran += 10; });
+  await commands.execute({ params: { commandId: 'demo.run' } });
+  assert.equal(ran, 11);
+});
+
+test('loadExtensionModule shadows network globals unless hasNetwork is true', async () => {
+  const probeSource = `
+    module.exports.activate = () => ({
+      hasSelf: typeof self !== 'undefined',
+      hasFetch: typeof fetch !== 'undefined',
+      hasWebSocket: typeof WebSocket !== 'undefined'
+    });
+  `;
+
+  const sandboxed = await loadExtensionModule('/tmp', 'index.js', probeSource, false);
+  sandboxed.factory(sandboxed.module, sandboxed.module.exports, {});
+  const resSandboxed = sandboxed.module.exports.activate();
+  assert.equal(resSandboxed.hasSelf, false);
+  assert.equal(resSandboxed.hasFetch, false);
+  assert.equal(resSandboxed.hasWebSocket, false);
+
+  const networked = await loadExtensionModule('/tmp', 'index.js', probeSource, true);
+  networked.factory(networked.module, networked.module.exports, {});
+  const resNetworked = networked.module.exports.activate();
+  assert.equal(resNetworked.hasSelf, false);
+  assert.equal(resNetworked.hasFetch, typeof globalThis.fetch !== 'undefined');
+});
