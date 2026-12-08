@@ -1,8 +1,9 @@
 import { MAIN_THREAD_PROXIES } from './rpcProtocol.js';
 
 export class ExtHostEditor {
-  constructor(rpc) {
+  constructor(rpc, documents = null) {
     this._rpc = rpc;
+    this._documents = documents;
     this._openListeners = new Map();
     this._changeListeners = new Map();
     this._saveListeners = new Map();
@@ -11,6 +12,7 @@ export class ExtHostEditor {
 
   createApi(extensionId, token) {
     const mainThread = this._rpc.getProxy(MAIN_THREAD_PROXIES.Editor, extensionId, token);
+    const documents = this._documents;
     const addListener = (map, listener, name) => {
       if (typeof listener !== 'function') {
         throw new TypeError(`${name} listener must be a function`);
@@ -22,6 +24,10 @@ export class ExtHostEditor {
 
     return Object.freeze({
       getActiveDocument: () => mainThread.getActiveDocument(),
+      getMirroredDocument: (uriOrPath) => {
+        if (!documents) return null;
+        return uriOrPath ? documents.getDocument(uriOrPath) : documents.getActiveDocument();
+      },
       getSelection: () => mainThread.getSelection(),
       setSelection: (startLineNumber, startColumn, endLineNumber, endColumn) =>
         mainThread.setSelection({
@@ -35,7 +41,24 @@ export class ExtHostEditor {
           lineNumber: Number(lineNumber) || 1,
           column: Number(column) || 1
         }),
-      getText: () => mainThread.getText(),
+      getText: () => {
+        const active = documents ? documents.getActiveDocument() : null;
+        if (active && active.hasContent) {
+          return Promise.resolve(active.getText());
+        }
+        return mainThread.getText();
+      },
+      getLine: (lineNumber) => {
+        const active = documents ? documents.getActiveDocument() : null;
+        if (active && active.hasContent) {
+          return Promise.resolve(active.lineAt(lineNumber));
+        }
+        return mainThread.getText().then((text) => {
+          const lines = String(text ?? '').split(/\r?\n/);
+          const idx = Math.max(0, Math.min(lines.length - 1, (Number(lineNumber) || 1) - 1));
+          return { lineNumber: idx + 1, text: lines[idx] ?? '' };
+        });
+      },
       setText: (text) => mainThread.setText({ text: String(text) }),
       insertText: (text) => mainThread.insertText({ text: String(text) }),
       applyEdits(edits) {
@@ -57,10 +80,16 @@ export class ExtHostEditor {
   }
 
   async onDidOpen(msg) {
+    if (this._documents) {
+      this._documents.onDidOpen(msg.params || {});
+    }
     await this._dispatchListeners(this._openListeners, msg, 'onDidOpen');
   }
 
   async onDidChange(msg) {
+    if (this._documents) {
+      this._documents.onDidChange(msg.params || {});
+    }
     await this._dispatchListeners(this._changeListeners, msg, 'onDidChange');
   }
 

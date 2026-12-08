@@ -220,6 +220,14 @@ class RpcProtocol {
     }
     if (!parsed) return;
 
+    // Support batched RPC frames from WebViewExtensionTransport.
+    if (Array.isArray(parsed)) {
+      for (const item of parsed) {
+        this.handleRawMessage(item);
+      }
+      return;
+    }
+
     // Resolve pending extension -> host RPC responses immediately (never queue behind callbacks).
     if (parsed.id && !parsed.method && this._pendingRequests.has(parsed.id)) {
       const { resolve, reject } = this._pendingRequests.get(parsed.id);
@@ -346,10 +354,144 @@ class ExtHostWindow {
   }
 }
 
+// --- extHostDocuments.js ---
+/**
+ * Worker-side TextDocument mirror modeled after VS Code's
+ * `extHostDocuments.ts` & `extHostDocumentData.ts`.
+ *
+ * Eliminates `MainThreadEditor.getText()` RPC round-trips once a document
+ * is opened/synced into the worker.
+ */
+class ExtHostDocumentData {
+  constructor({ uri, filePath, languageId, version, text }) {
+    this.uri = uri || filePath || '';
+    this.filePath = filePath || uri || '';
+    this.languageId = languageId || 'plaintext';
+    this.version = Number(version) || 1;
+    this._text = typeof text === 'string' ? text : null;
+    this._lines = null;
+  }
+
+  get hasContent() {
+    return typeof this._text === 'string';
+  }
+
+  getText() {
+    return this._text ?? '';
+  }
+
+  get lineCount() {
+    return this._ensureLines().length;
+  }
+
+  lineAt(lineNumber) {
+    const lines = this._ensureLines();
+    const idx = Math.max(0, Math.min(lines.length - 1, (Number(lineNumber) || 1) - 1));
+    return {
+      lineNumber: idx + 1,
+      text: lines[idx] ?? ''
+    };
+  }
+
+  update({ text, version, languageId }) {
+    if (typeof text === 'string') {
+      this._text = text;
+      this._lines = null;
+    }
+    if (version !== undefined && version !== null) {
+      this.version = Number(version) || this.version;
+    }
+    if (typeof languageId === 'string' && languageId.length > 0) {
+      this.languageId = languageId;
+    }
+  }
+
+  _ensureLines() {
+    if (this._lines === null) {
+      this._lines = (this._text ?? '').split(/\r?\n/);
+    }
+    return this._lines;
+  }
+}
+class ExtHostDocuments {
+  constructor() {
+    this._documents = new Map();
+    this._activeKey = null;
+  }
+
+  onDidOpen(params = {}) {
+    const key = this._normalizeKey(params.uri || params.filePath);
+    if (!key) return null;
+    let doc = this._documents.get(key);
+    if (!doc) {
+      doc = new ExtHostDocumentData({
+        uri: params.uri || params.filePath,
+        filePath: params.filePath || params.uri,
+        languageId: params.languageId,
+        version: params.versionId ?? 1,
+        text: params.text
+      });
+      this._documents.set(key, doc);
+    } else {
+      doc.update({
+        text: params.text,
+        version: params.versionId,
+        languageId: params.languageId
+      });
+    }
+    this._activeKey = key;
+    return doc;
+  }
+
+  onDidChange(params = {}) {
+    const key = this._normalizeKey(params.uri || params.filePath);
+    if (!key) return null;
+    let doc = this._documents.get(key);
+    if (!doc) {
+      doc = new ExtHostDocumentData({
+        uri: params.uri || params.filePath,
+        filePath: params.filePath || params.uri,
+        languageId: params.languageId,
+        version: params.versionId ?? 1,
+        text: params.text
+      });
+      this._documents.set(key, doc);
+    } else {
+      doc.update({
+        text: params.text,
+        version: params.versionId,
+        languageId: params.languageId
+      });
+    }
+    this._activeKey = key;
+    return doc;
+  }
+
+  getDocument(uriOrPath) {
+    const key = this._normalizeKey(uriOrPath);
+    return key ? this._documents.get(key) || null : null;
+  }
+
+  getActiveDocument() {
+    return this._activeKey ? this._documents.get(this._activeKey) || null : null;
+  }
+
+  clear() {
+    this._documents.clear();
+    this._activeKey = null;
+  }
+
+  _normalizeKey(raw) {
+    if (!raw) return '';
+    return String(raw).replace(/^file:\/\//, '');
+  }
+}
+
 // --- extHostEditor.js ---
 class ExtHostEditor {
-  constructor(rpc) {
+  constructor(rpc, documents = null) {
     this._rpc = rpc;
+    this._documents = documents;
     this._openListeners = new Map();
     this._changeListeners = new Map();
     this._saveListeners = new Map();
@@ -358,6 +500,7 @@ class ExtHostEditor {
 
   createApi(extensionId, token) {
     const mainThread = this._rpc.getProxy(MAIN_THREAD_PROXIES.Editor, extensionId, token);
+    const documents = this._documents;
     const addListener = (map, listener, name) => {
       if (typeof listener !== 'function') {
         throw new TypeError(`${name} listener must be a function`);
@@ -369,6 +512,10 @@ class ExtHostEditor {
 
     return Object.freeze({
       getActiveDocument: () => mainThread.getActiveDocument(),
+      getMirroredDocument: (uriOrPath) => {
+        if (!documents) return null;
+        return uriOrPath ? documents.getDocument(uriOrPath) : documents.getActiveDocument();
+      },
       getSelection: () => mainThread.getSelection(),
       setSelection: (startLineNumber, startColumn, endLineNumber, endColumn) =>
         mainThread.setSelection({
@@ -382,7 +529,24 @@ class ExtHostEditor {
           lineNumber: Number(lineNumber) || 1,
           column: Number(column) || 1
         }),
-      getText: () => mainThread.getText(),
+      getText: () => {
+        const active = documents ? documents.getActiveDocument() : null;
+        if (active && active.hasContent) {
+          return Promise.resolve(active.getText());
+        }
+        return mainThread.getText();
+      },
+      getLine: (lineNumber) => {
+        const active = documents ? documents.getActiveDocument() : null;
+        if (active && active.hasContent) {
+          return Promise.resolve(active.lineAt(lineNumber));
+        }
+        return mainThread.getText().then((text) => {
+          const lines = String(text ?? '').split(/\r?\n/);
+          const idx = Math.max(0, Math.min(lines.length - 1, (Number(lineNumber) || 1) - 1));
+          return { lineNumber: idx + 1, text: lines[idx] ?? '' };
+        });
+      },
       setText: (text) => mainThread.setText({ text: String(text) }),
       insertText: (text) => mainThread.insertText({ text: String(text) }),
       applyEdits(edits) {
@@ -404,10 +568,16 @@ class ExtHostEditor {
   }
 
   async onDidOpen(msg) {
+    if (this._documents) {
+      this._documents.onDidOpen(msg.params || {});
+    }
     await this._dispatchListeners(this._openListeners, msg, 'onDidOpen');
   }
 
   async onDidChange(msg) {
+    if (this._documents) {
+      this._documents.onDidChange(msg.params || {});
+    }
     await this._dispatchListeners(this._changeListeners, msg, 'onDidChange');
   }
 
@@ -1157,7 +1327,8 @@ function createExtensionWorkerHost(transport = null) {
   const rpc = new RpcProtocol(transport);
   const commands = new ExtHostCommands(rpc);
   const windowService = new ExtHostWindow(rpc);
-  const editor = new ExtHostEditor(rpc);
+  const documents = new ExtHostDocuments();
+  const editor = new ExtHostEditor(rpc, documents);
   const workspace = new ExtHostWorkspace(rpc);
   const processService = new ExtHostProcess(rpc);
   const diagnostics = new ExtHostDiagnostics(rpc);

@@ -112,6 +112,14 @@ export class RpcProtocol {
     }
     if (!parsed) return;
 
+    // Support batched RPC frames from WebViewExtensionTransport.
+    if (Array.isArray(parsed)) {
+      for (const item of parsed) {
+        this.handleRawMessage(item);
+      }
+      return;
+    }
+
     // Resolve pending extension -> host RPC responses immediately (never queue behind callbacks).
     if (parsed.id && !parsed.method && this._pendingRequests.has(parsed.id)) {
       const { resolve, reject } = this._pendingRequests.get(parsed.id);

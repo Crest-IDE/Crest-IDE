@@ -2,18 +2,22 @@ package com.crestide.core.extensions.host
 
 import android.webkit.WebView
 import com.crestide.core.logger.AppLogger
+import org.json.JSONArray
 import org.json.JSONObject
 import java.lang.ref.WeakReference
 
 /**
  * [ExtensionTransport] backed by the editor WebView's sandboxed WebWorker
  * (`window.CrestExtensionHost`). Buffers outgoing messages until the WebView
- * signals that the editor bundle is loaded via [markReady].
+ * signals that the editor bundle is loaded via [markReady], and micro-batches
+ * bursty RPCs (e.g. LSP stdout chunks) into a single `evaluateJavascript` call.
  */
 class WebViewExtensionTransport : ExtensionTransport {
     private var webViewRef: WeakReference<WebView>? = null
     private var incomingHandler: ((String) -> Unit)? = null
     private val pendingOutgoing = mutableListOf<String>()
+    private val pendingBatch = mutableListOf<String>()
+    private var batchFlushScheduled = false
     @Volatile
     private var isReady = false
 
@@ -32,7 +36,9 @@ class WebViewExtensionTransport : ExtensionTransport {
         val queued = pendingOutgoing.toList()
         pendingOutgoing.clear()
         AppLogger.i(TAG, "Transport ready; flushing ${queued.size} queued RPC message(s)")
-        queued.forEach { dispatchToWebView(it) }
+        if (queued.isNotEmpty()) {
+            enqueueBatch(queued)
+        }
     }
 
     fun onMessageFromWebView(messageJson: String) {
@@ -47,16 +53,50 @@ class WebViewExtensionTransport : ExtensionTransport {
             pendingOutgoing.add(messageJson)
             return
         }
-        dispatchToWebView(messageJson)
+        enqueueBatch(listOf(messageJson))
     }
 
-    private fun dispatchToWebView(messageJson: String) {
+    private fun enqueueBatch(messages: List<String>) {
         val wv = webViewRef?.get() ?: return
-        AppLogger.d(TAG, "RPC -> WebView: ${messageJson.take(180)}")
-        wv.post {
+        pendingBatch.addAll(messages)
+        if (batchFlushScheduled) return
+        batchFlushScheduled = true
+        wv.post { flushBatch() }
+    }
+
+    private fun flushBatch() {
+        val wv: WebView?
+        val batch: List<String>
+        synchronized(this) {
+            batchFlushScheduled = false
+            if (pendingBatch.isEmpty() || !isReady) {
+                pendingBatch.clear()
+                return
+            }
+            wv = webViewRef?.get()
+            if (wv == null) {
+                pendingBatch.clear()
+                return
+            }
+            batch = pendingBatch.toList()
+            pendingBatch.clear()
+        }
+
+        if (batch.size == 1) {
+            val single = batch[0]
+            AppLogger.d(TAG, "RPC -> WebView: ${single.take(180)}")
             val js = "if (window.CrestExtensionHost && window.CrestExtensionHost.receive) { " +
-                "window.CrestExtensionHost.receive(" + JSONObject.quote(messageJson) + "); } else { " +
+                "window.CrestExtensionHost.receive(" + JSONObject.quote(single) + "); } else { " +
                 "console.error('[ExtensionTransport] window.CrestExtensionHost missing!'); }"
+            wv.evaluateJavascript(js, null)
+        } else {
+            val arrayJson = JSONArray(batch).toString()
+            AppLogger.d(TAG, "RPC -> WebView batch(${batch.size} msgs)")
+            val js = "if (window.CrestExtensionHost && window.CrestExtensionHost.receiveBatch) { " +
+                "window.CrestExtensionHost.receiveBatch(" + JSONObject.quote(arrayJson) + "); } " +
+                "else if (window.CrestExtensionHost && window.CrestExtensionHost.receive) { " +
+                "JSON.parse(" + JSONObject.quote(arrayJson) + ").forEach(function(m){ window.CrestExtensionHost.receive(m); }); } " +
+                "else { console.error('[ExtensionTransport] window.CrestExtensionHost missing!'); }"
             wv.evaluateJavascript(js, null)
         }
     }
@@ -72,6 +112,8 @@ class WebViewExtensionTransport : ExtensionTransport {
     @Synchronized
     fun resetWorker() {
         pendingOutgoing.clear()
+        pendingBatch.clear()
+        batchFlushScheduled = false
         AppLogger.i(TAG, "Resetting WebWorker isolate")
         val wv = webViewRef?.get() ?: return
         wv.post {
@@ -86,6 +128,8 @@ class WebViewExtensionTransport : ExtensionTransport {
     override fun dispose() {
         isReady = false
         pendingOutgoing.clear()
+        pendingBatch.clear()
+        batchFlushScheduled = false
         AppLogger.i(TAG, "Disposing WebViewExtensionTransport")
         val wv = webViewRef?.get()
         wv?.post {

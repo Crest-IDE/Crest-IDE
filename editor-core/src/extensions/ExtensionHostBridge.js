@@ -47,6 +47,10 @@ export function initExtensionHostBridge() {
       const w = ensureWorker();
       w.postMessage(messageJson);
     },
+    receiveBatch(messagesJson) {
+      const w = ensureWorker();
+      w.postMessage(messagesJson);
+    },
     dispose() {
       if (worker) {
         worker.terminate();

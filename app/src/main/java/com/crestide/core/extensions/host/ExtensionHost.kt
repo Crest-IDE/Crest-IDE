@@ -4,6 +4,12 @@ import com.crestide.core.extensions.loader.ExtensionRegistry
 import com.crestide.core.extensions.model.ExtensionCapability
 import com.crestide.core.extensions.model.ExtensionState
 import com.crestide.core.logger.AppLogger
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import org.json.JSONObject
 import java.util.UUID
 
@@ -15,8 +21,10 @@ class ExtensionHost(
     private val registry: ExtensionRegistry,
     private val capabilityGranter: CapabilityGranter,
     private val transport: ExtensionTransport? = null,
-    private val onDeactivated: ((String) -> Unit)? = null
+    private val onDeactivated: ((String) -> Unit)? = null,
+    dispatcher: CoroutineDispatcher = Dispatchers.Default
 ) {
+    private val rpcScope = CoroutineScope(SupervisorJob() + dispatcher)
     private val activeExtensionIds = linkedSetOf<String>()
     private val asyncHandlers = mutableMapOf<Pair<String, String>, AsyncRpcHandler>()
     private val authTokens = mutableMapOf<String, String>()
@@ -44,11 +52,17 @@ class ExtensionHost(
 
     init {
         transport?.setIncomingHandler { raw ->
-            if (handleIncomingControlOrResponse(raw)) return@setIncomingHandler
-            dispatchIncomingRpc(raw) { response ->
-                transport.sendToExtension(response.toJson())
+            rpcScope.launch {
+                if (handleIncomingControlOrResponse(raw)) return@launch
+                dispatchIncomingRpc(raw) { response ->
+                    transport.sendToExtension(response.toJson())
+                }
             }
         }
+    }
+
+    fun dispose() {
+        rpcScope.cancel()
     }
 
     /**

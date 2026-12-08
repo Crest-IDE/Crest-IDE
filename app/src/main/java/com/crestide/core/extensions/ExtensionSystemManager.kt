@@ -171,15 +171,31 @@ class ExtensionSystemManager(
     fun notifyDocumentChanged(filePath: String, versionId: Int) {
         pendingChangeRunnable?.let { mainHandler.removeCallbacks(it) }
         val runnable = Runnable {
-            AppLogger.d(TAG, "Broadcasting onDidChange path='$filePath' version=$versionId")
-            host.broadcastEvent(
-                proxyId = RpcProxyId.EXT_HOST_EDITOR,
-                method = "onDidChange",
-                params = JSONObject().apply {
-                    put("filePath", filePath)
-                    put("versionId", versionId)
+            val wv = MythicBridge.getActiveWebView()
+            if (wv != null) {
+                MythicBridge.getContent(wv) { content ->
+                    AppLogger.d(TAG, "Broadcasting onDidChange path='$filePath' version=$versionId (${content.length} chars)")
+                    host.broadcastEvent(
+                        proxyId = RpcProxyId.EXT_HOST_EDITOR,
+                        method = "onDidChange",
+                        params = JSONObject().apply {
+                            put("filePath", filePath)
+                            put("versionId", versionId)
+                            put("text", content)
+                        }
+                    )
                 }
-            )
+            } else {
+                AppLogger.d(TAG, "Broadcasting onDidChange path='$filePath' version=$versionId")
+                host.broadcastEvent(
+                    proxyId = RpcProxyId.EXT_HOST_EDITOR,
+                    method = "onDidChange",
+                    params = JSONObject().apply {
+                        put("filePath", filePath)
+                        put("versionId", versionId)
+                    }
+                )
+            }
         }
         pendingChangeRunnable = runnable
         mainHandler.postDelayed(runnable, 150L)
@@ -198,12 +214,20 @@ class ExtensionSystemManager(
         if (languageId.isNotEmpty()) {
             host.onActivationEvent("onLanguage:$languageId")
         }
+        val initialText = runCatching {
+            val f = File(filePath)
+            if (f.isFile && f.length() <= MAX_MIRROR_BYTES) f.readText() else null
+        }.getOrNull()
         host.broadcastEvent(
             proxyId = RpcProxyId.EXT_HOST_EDITOR,
             method = "onDidOpen",
             params = JSONObject().apply {
                 put("filePath", filePath)
                 put("languageId", languageId)
+                put("versionId", 1)
+                if (initialText != null) {
+                    put("text", initialText)
+                }
             }
         )
     }
@@ -345,10 +369,12 @@ class ExtensionSystemManager(
         disposeMarkerListener = null
         processRpcHandler.disposeAll()
         _languageFeaturesHandler.disposeAll()
+        host.dispose()
         transport.dispose()
     }
 
     private companion object {
         const val TAG = "ExtensionSystem"
+        const val MAX_MIRROR_BYTES = 2 * 1024 * 1024L
     }
 }

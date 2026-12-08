@@ -4,6 +4,8 @@ import assert from 'node:assert/strict';
 import { DisposableStore, CancellationTokenSource, toDisposable } from '../src/extensions/worker/cancellation.js';
 import { RpcProtocol, createProxyIdentifier, MAIN_THREAD_PROXIES, EXT_HOST_PROXIES } from '../src/extensions/worker/rpcProtocol.js';
 import { ExtHostCommands } from '../src/extensions/worker/extHostCommands.js';
+import { ExtHostDocuments } from '../src/extensions/worker/extHostDocuments.js';
+import { ExtHostEditor } from '../src/extensions/worker/extHostEditor.js';
 import { loadExtensionModule } from '../src/extensions/worker/extHostLifecycle.js';
 
 test('DisposableStore disposes in reverse order and auto-disposes late additions', () => {
@@ -141,4 +143,59 @@ test('loadExtensionModule shadows network globals unless hasNetwork is true', as
   const resNetworked = networked.module.exports.activate();
   assert.equal(resNetworked.hasSelf, false);
   assert.equal(resNetworked.hasFetch, typeof globalThis.fetch !== 'undefined');
+});
+
+test('RpcProtocol processes batched JSON-RPC arrays in order', async () => {
+  const sent = [];
+  const rpc = new RpcProtocol((raw) => sent.push(JSON.parse(raw)));
+  const calls = [];
+  rpc.set(EXT_HOST_PROXIES.Commands, {
+    async execute(msg) {
+      calls.push(msg.params.commandId);
+    }
+  });
+
+  const batch = JSON.stringify([
+    JSON.stringify({ jsonrpc: '2.0', id: '1', extensionId: 'ext.a', proxy: 'ExtHostCommands', method: 'execute', params: { commandId: 'cmd.one' } }),
+    JSON.stringify({ jsonrpc: '2.0', id: '2', extensionId: 'ext.a', proxy: 'ExtHostCommands', method: 'execute', params: { commandId: 'cmd.two' } })
+  ]);
+  rpc.handleRawMessage(batch);
+
+  await new Promise((r) => setTimeout(r, 20));
+  assert.deepEqual(calls, ['cmd.one', 'cmd.two']);
+});
+
+test('ExtHostDocuments mirrors document content for 0ms editor.getText() and getLine()', async () => {
+  let rpcCalls = 0;
+  const rpc = new RpcProtocol(() => { rpcCalls++; });
+  const documents = new ExtHostDocuments();
+  const editor = new ExtHostEditor(rpc, documents);
+  const api = editor.createApi('ext.a', 'tok');
+
+  await editor.onDidOpen({
+    extensionId: 'ext.a',
+    params: {
+      filePath: '/ws/main.py',
+      languageId: 'python',
+      versionId: 1,
+      text: 'def hello():\n    return 42\n'
+    }
+  });
+
+  assert.equal(await api.getText(), 'def hello():\n    return 42\n');
+  assert.deepEqual(await api.getLine(2), { lineNumber: 2, text: '    return 42' });
+  assert.equal(rpcCalls, 0);
+
+  await editor.onDidChange({
+    extensionId: 'ext.a',
+    params: {
+      filePath: '/ws/main.py',
+      versionId: 2,
+      text: 'def hello():\n    return 99\n'
+    }
+  });
+
+  assert.equal(await api.getText(), 'def hello():\n    return 99\n');
+  assert.deepEqual(await api.getLine(2), { lineNumber: 2, text: '    return 99' });
+  assert.equal(rpcCalls, 0);
 });

@@ -12,6 +12,7 @@ const MODULE_ORDER = [
   'rpcProtocol.js',
   'extHostCommands.js',
   'extHostWindow.js',
+  'extHostDocuments.js',
   'extHostEditor.js',
   'extHostWorkspace.js',
   'extHostProcess.js',
