@@ -65,21 +65,20 @@ class WebViewExtensionTransport : ExtensionTransport {
     }
 
     private fun flushBatch() {
-        val wv: WebView?
-        val batch: List<String>
-        synchronized(this) {
+        val (wv, batch) = synchronized(this) {
             batchFlushScheduled = false
             if (pendingBatch.isEmpty() || !isReady) {
                 pendingBatch.clear()
                 return
             }
-            wv = webViewRef?.get()
-            if (wv == null) {
+            val activeWv = webViewRef?.get()
+            if (activeWv == null) {
                 pendingBatch.clear()
                 return
             }
-            batch = pendingBatch.toList()
+            val drained = pendingBatch.toList()
             pendingBatch.clear()
+            activeWv to drained
         }
 
         if (batch.size == 1) {
