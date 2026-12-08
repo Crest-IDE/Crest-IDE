@@ -54,7 +54,8 @@ Grab the latest APK from the [releases page](https://github.com/Crest-IDE/Crest-
 
 - **Mythic-Editor (`editor-core`).** Custom touch-optimized code editor (independent of Monaco) with multi-tab workspace, auto-save, dirty state tracking, and floating selection actions.
 - **Integrated Terminal (`Xt_Loader` + `cpm`).** Bottom-docked, draggable/resizable terminal panel powered by `terminal-emulator`, `terminal-view`, and `Xt_Loader` (a fast `ptrace`-free Linux userland loader) with `cpm` package management and 2-row extra keys toolbar (hold-repeat arrows, tap-to-activate / long-press-to-lock `CTRL` & `ALT`).
-- **Extensions & Themes (`.cpm` — WIP).** Extension system is currently under active development; extensions and color themes are loaded via Crest's `.cpm` format and applied reactively across the UI via `LocalCrestColors`.
+- **LSP Support (Completions & Diagnostics).** Language Server Protocol (`stdio` JSON-RPC 2.0) powered by `.cpm` extensions running inside the `Xt_Loader` Linux environment, delivering real-time autocomplete suggestions and inline diagnostic squiggles (`MarkerService`). See [LSP_EXTENSION_GUIDE.md](docs/LSP_EXTENSION_GUIDE.md) to build language extensions.
+- **Extensions & Themes (`.cpm`).** Extensions and color themes are loaded via Crest's `.cpm` format (sandboxed WebWorker host + `MainThread*` RPC) and applied reactively across the UI via `LocalCrestColors`.
 - **Workspace Drawer.** File Explorer with inline creation/rename/context menus, Workspace Search, and Source Control panes.
 - **Command Palette & Quick Pick.** Fast keyboard/touch command runner and picker shell.
 
