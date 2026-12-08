@@ -870,6 +870,14 @@ import { initExtensionHostBridge } from './extensions/ExtensionHostBridge';
         layoutOpts.lineNumbers = lineNumbers ? 'on' : 'off';
       }
 
+      const cursorBlinking = settings['editor.cursorBlinking'] !== undefined ? settings['editor.cursorBlinking'] : settings.cursorBlinking;
+      if (typeof cursorBlinking === 'string' && container) {
+        const normBlink = cursorBlinking.trim().toLowerCase();
+        if (['smooth', 'blink', 'phase', 'expand', 'solid'].includes(normBlink)) {
+          container.dataset.cursorBlinking = normBlink;
+        }
+      }
+
       // Apply in separate updateOptions calls because Mythic-Editor's updateOptions
       // returns early after wordWrap/lineNumbers or fontSize/fontFamily branches.
       if (Object.keys(fontOpts).length > 0) {

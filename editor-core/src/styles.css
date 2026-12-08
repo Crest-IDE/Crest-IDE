@@ -276,3 +276,40 @@ html, body {
   border-radius: 7px !important;
   opacity: 0.8 !important;
 }
+
+/* VS Code-style cursor blinking modes (ported from vs/editor/browser/viewParts/viewCursors/viewCursors.css) */
+@keyframes crest-cursor-smooth {
+  0%, 20% { opacity: 1; }
+  60%, 100% { opacity: 0; }
+}
+
+@keyframes crest-cursor-phase {
+  0%, 20% { opacity: 1; }
+  90%, 100% { opacity: 0; }
+}
+
+@keyframes crest-cursor-expand {
+  0%, 20% { clip-path: inset(0 0 0 0); }
+  80%, 100% { clip-path: inset(50% 0 50% 0); }
+}
+
+[data-cursor-blinking="blink"] .mythic-cursor.blink {
+  animation: mythic-blink 1s step-end infinite;
+}
+
+[data-cursor-blinking="smooth"] .mythic-cursor.blink {
+  animation: crest-cursor-smooth 0.5s ease-in-out 0s infinite alternate;
+}
+
+[data-cursor-blinking="phase"] .mythic-cursor.blink {
+  animation: crest-cursor-phase 0.5s ease-in-out 0s infinite alternate;
+}
+
+[data-cursor-blinking="expand"] .mythic-cursor.blink {
+  animation: crest-cursor-expand 0.5s ease-in-out 0s infinite alternate;
+}
+
+[data-cursor-blinking="solid"] .mythic-cursor.blink {
+  animation: none;
+  opacity: 1;
+}
