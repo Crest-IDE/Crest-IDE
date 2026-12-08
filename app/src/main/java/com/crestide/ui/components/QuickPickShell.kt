@@ -1,5 +1,6 @@
 package com.crestide.ui.components
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -24,13 +25,10 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
-import androidx.compose.ui.window.DialogWindowProvider
+import androidx.compose.ui.zIndex
 import com.crestide.core.commands.QuickPickEntry
 import com.crestide.ui.theme.LocalCrestColors
 
@@ -128,45 +126,20 @@ fun QuickPickShell(
         }
     }
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            dismissOnBackPress = true,
-            dismissOnClickOutside = true
-        )
+    BackHandler(onBack = onDismiss)
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .zIndex(50f)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .imePadding()
     ) {
-        val dialogView = LocalView.current
-        val dialogWindow = remember(dialogView) {
-            generateSequence(dialogView) { it.parent as? android.view.View }
-                .mapNotNull { (it as? DialogWindowProvider)?.window }
-                .firstOrNull()
-        }
-        SideEffect { dialogWindow?.setDimAmount(0f) }
-
-        DisposableEffect(dialogWindow) {
-            val window = dialogWindow ?: return@DisposableEffect onDispose {}
-            val originalCallback = window.callback
-            window.callback = object : android.view.Window.Callback by originalCallback {
-                override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
-                    if (event.action == android.view.KeyEvent.ACTION_DOWN &&
-                        currentHandleNavKey(event.keyCode)
-                    ) {
-                        return true
-                    }
-                    return originalCallback.dispatchKeyEvent(event)
-                }
-            }
-            onDispose {
-                if (window.callback !== originalCallback) {
-                    window.callback = originalCallback
-                }
-            }
-        }
-
         Box(
             modifier = Modifier
-                .fillMaxSize()
+                .weight(1f)
+                .fillMaxWidth()
                 .background(Color.Transparent)
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
@@ -261,5 +234,7 @@ fun QuickPickShell(
                 }
             }
         }
+        // Leave bottom ExtraKeysToolbar (73dp) + StatusBar (24dp) touchable without dismissing.
+        Spacer(modifier = Modifier.height(97.dp))
     }
 }

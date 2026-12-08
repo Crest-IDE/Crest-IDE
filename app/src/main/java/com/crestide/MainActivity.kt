@@ -62,6 +62,9 @@ class MainActivity : ComponentActivity() {
 
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
         if (event.action == android.view.KeyEvent.ACTION_DOWN) {
+            if (QuickPickNavBridge.dispatch(event.keyCode)) {
+                return true
+            }
             if (event.keyCode == android.view.KeyEvent.KEYCODE_F1 ||
                 (event.isCtrlPressed && event.isShiftPressed && event.keyCode == android.view.KeyEvent.KEYCODE_P)
             ) {
