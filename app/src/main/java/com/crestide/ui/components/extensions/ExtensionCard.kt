@@ -91,7 +91,6 @@ fun ExtensionCard(
                     fontSize = 12.sp,
                     maxLines = 1
                 )
-                StateBadge(state = extension.state)
                 features.take(2).forEach { feature ->
                     FeatureChip(label = feature)
                 }
@@ -183,31 +182,6 @@ fun ExtensionCard(
                 overflow = TextOverflow.Ellipsis
             )
         }
-    }
-}
-
-@Composable
-private fun StateBadge(state: ExtensionState) {
-    val colors = LocalCrestColors.current
-    val (label, color) = when (state) {
-        ExtensionState.ACTIVE -> "Active" to colors.accentGreen
-        ExtensionState.INSTALLED -> "Ready" to colors.accentYellow
-        ExtensionState.DISABLED -> "Disabled" to colors.textSecondary
-        ExtensionState.ERROR -> "Error" to colors.accentRed
-    }
-    Box(
-        modifier = Modifier
-            .clip(RoundedCornerShape(4.dp))
-            .background(color.copy(alpha = 0.14f))
-            .border(1.dp, color.copy(alpha = 0.4f), RoundedCornerShape(4.dp))
-            .padding(horizontal = 5.dp, vertical = 1.dp)
-    ) {
-        Text(
-            text = label,
-            color = color,
-            fontSize = 10.sp,
-            fontWeight = FontWeight.Medium
-        )
     }
 }
 
