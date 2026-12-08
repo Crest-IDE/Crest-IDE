@@ -45,6 +45,7 @@ import com.crestide.ui.components.*
 import com.crestide.ui.components.StoragePermissionDialog
 import com.crestide.ui.components.ColorThemePickerDialog
 import com.crestide.ui.components.CommandPalette
+import com.crestide.ui.components.QuickPickNavBridge
 import com.crestide.ui.theme.*
 import com.crestide.workspace.WorkspaceManager
 import kotlinx.coroutines.launch
@@ -305,6 +306,22 @@ class MainActivity : ComponentActivity() {
                     ).also {
                         it.setExtensionTransport(extensionSystem.transport)
                         it.setLanguageFeaturesHandler(extensionSystem.languageFeaturesHandler)
+                        it.setModifierHandlers(
+                            onConsumeOneShotModifiers = {
+                                if (isCtrlActive && !isCtrlLocked) {
+                                    isCtrlActive = false
+                                    TerminalSessionManager.activeClient?.isCtrlActive = false
+                                }
+                                if (isAltActive && !isAltLocked) {
+                                    isAltActive = false
+                                    TerminalSessionManager.activeClient?.isAltActive = false
+                                }
+                                MythicBridge.setModifiers(webView, isCtrlActive, isAltActive)
+                            },
+                            onOpenCommandPalette = { prefix ->
+                                onToggleCommandPalette?.invoke(prefix)
+                            }
+                        )
                     }
                 }
 
@@ -608,12 +625,14 @@ class MainActivity : ComponentActivity() {
                                         }
                                         TerminalSessionManager.activeClient?.isCtrlActive = isCtrlActive
                                         TerminalSessionManager.activeClient?.isCtrlLocked = isCtrlLocked
+                                        MythicBridge.setModifiers(webView, isCtrlActive, isAltActive)
                                     },
                                     onLockCtrl = {
                                         isCtrlActive = true
                                         isCtrlLocked = true
                                         TerminalSessionManager.activeClient?.isCtrlActive = true
                                         TerminalSessionManager.activeClient?.isCtrlLocked = true
+                                        MythicBridge.setModifiers(webView, true, isAltActive)
                                     },
                                     onToggleAlt = {
                                         if (isAltActive) {
@@ -625,12 +644,14 @@ class MainActivity : ComponentActivity() {
                                         }
                                         TerminalSessionManager.activeClient?.isAltActive = isAltActive
                                         TerminalSessionManager.activeClient?.isAltLocked = isAltLocked
+                                        MythicBridge.setModifiers(webView, isCtrlActive, isAltActive)
                                     },
                                     onLockAlt = {
                                         isAltActive = true
                                         isAltLocked = true
                                         TerminalSessionManager.activeClient?.isAltActive = true
                                         TerminalSessionManager.activeClient?.isAltLocked = true
+                                        MythicBridge.setModifiers(webView, isCtrlActive, true)
                                     },
                                     onToggleKeyboard = {
                                         val targetView = if (activeFocus == ActiveFocus.TERMINAL) {
@@ -643,21 +664,36 @@ class MainActivity : ComponentActivity() {
                                         }
                                     },
                                     onKeyClick = { key ->
-                                        if (activeFocus == ActiveFocus.TERMINAL) {
-                                            TerminalSessionManager.activeSession?.write(key)
-                                        } else {
-                                            when (key) {
-                                                "\u001b" -> MythicBridge.handleKey(webView, "ESC")
-                                                "\t" -> MythicBridge.handleKey(webView, "TAB")
-                                                "\u001b[1~" -> MythicBridge.handleKey(webView, "HOME")
-                                                "\u001b[4~" -> MythicBridge.handleKey(webView, "END")
-                                                "\u001b[5~" -> MythicBridge.handleKey(webView, "PGUP")
-                                                "\u001b[6~" -> MythicBridge.handleKey(webView, "PGDN")
-                                                "\u001b[A" -> MythicBridge.handleKey(webView, "UP")
-                                                "\u001b[B" -> MythicBridge.handleKey(webView, "DOWN")
-                                                "\u001b[C" -> MythicBridge.handleKey(webView, "RIGHT")
-                                                "\u001b[D" -> MythicBridge.handleKey(webView, "LEFT")
-                                                else -> MythicBridge.typeText(webView, key)
+                                        val quickPickHandled = when (key) {
+                                            "\u001b" -> QuickPickNavBridge.dispatch(android.view.KeyEvent.KEYCODE_ESCAPE)
+                                            "\u001b[A" -> QuickPickNavBridge.dispatch(android.view.KeyEvent.KEYCODE_DPAD_UP)
+                                            "\u001b[B" -> QuickPickNavBridge.dispatch(android.view.KeyEvent.KEYCODE_DPAD_DOWN)
+                                            "\t" -> QuickPickNavBridge.dispatch(android.view.KeyEvent.KEYCODE_ENTER)
+                                            else -> false
+                                        }
+                                        if (!quickPickHandled) {
+                                            if (activeFocus == ActiveFocus.TERMINAL) {
+                                                TerminalSessionManager.activeSession?.write(key)
+                                            } else {
+                                                when (key) {
+                                                    "\u001b" -> MythicBridge.handleKey(webView, "ESCAPE", isCtrlActive, isAltActive)
+                                                    "\t" -> MythicBridge.handleKey(webView, "TAB", isCtrlActive, isAltActive)
+                                                    "\u001b[1~" -> MythicBridge.handleKey(webView, "HOME", isCtrlActive, isAltActive)
+                                                    "\u001b[4~" -> MythicBridge.handleKey(webView, "END", isCtrlActive, isAltActive)
+                                                    "\u001b[5~" -> MythicBridge.handleKey(webView, "PGUP", isCtrlActive, isAltActive)
+                                                    "\u001b[6~" -> MythicBridge.handleKey(webView, "PGDN", isCtrlActive, isAltActive)
+                                                    "\u001b[A" -> MythicBridge.handleKey(webView, "UP", isCtrlActive, isAltActive)
+                                                    "\u001b[B" -> MythicBridge.handleKey(webView, "DOWN", isCtrlActive, isAltActive)
+                                                    "\u001b[C" -> MythicBridge.handleKey(webView, "RIGHT", isCtrlActive, isAltActive)
+                                                    "\u001b[D" -> MythicBridge.handleKey(webView, "LEFT", isCtrlActive, isAltActive)
+                                                    else -> {
+                                                        if (isCtrlActive || isAltActive) {
+                                                            MythicBridge.handleKey(webView, key, isCtrlActive, isAltActive)
+                                                        } else {
+                                                            MythicBridge.typeText(webView, key)
+                                                        }
+                                                    }
+                                                }
                                             }
                                         }
                                         // Deactivate single-tap (non-locked) modifiers after key action
@@ -669,6 +705,7 @@ class MainActivity : ComponentActivity() {
                                             isAltActive = false
                                             TerminalSessionManager.activeClient?.isAltActive = false
                                         }
+                                        MythicBridge.setModifiers(webView, isCtrlActive, isAltActive)
                                     }
                                 )
                                 CrestStatusBar(

@@ -35,6 +35,17 @@ import com.crestide.core.commands.QuickPickEntry
 import com.crestide.ui.theme.LocalCrestColors
 
 /**
+ * Lightweight bridge so [TermuxExtraKeysToolbar] can route navigation keys
+ * (UP, DOWN, ESC, TAB, ENTER) to whichever [QuickPickShell] is currently open.
+ */
+object QuickPickNavBridge {
+    @Volatile
+    var activeHandler: ((Int) -> Boolean)? = null
+
+    fun dispatch(keyCode: Int): Boolean = activeHandler?.invoke(keyCode) == true
+}
+
+/**
  * Shared VS Code-style top-anchored QuickPick shell (`IQuickInputService` equivalent).
  * Reused by [CommandPalette], [ColorThemePickerDialog], and future pickers.
  */
@@ -100,6 +111,15 @@ fun QuickPickShell(
     LaunchedEffect(Unit) {
         kotlinx.coroutines.yield()
         focusRequester.requestFocus()
+    }
+    DisposableEffect(Unit) {
+        val wrapper: (Int) -> Boolean = { keyCode -> currentHandleNavKey(keyCode) }
+        QuickPickNavBridge.activeHandler = wrapper
+        onDispose {
+            if (QuickPickNavBridge.activeHandler === wrapper) {
+                QuickPickNavBridge.activeHandler = null
+            }
+        }
     }
     LaunchedEffect(selectedIndex) {
         if (selectedIndex in selectableItems.indices) {

@@ -28,6 +28,26 @@ class MythicBridge(
     private var webView: WebView? = null
     private var extensionTransport: WebViewExtensionTransport? = null
     private var languageFeaturesHandler: LanguageFeaturesRpcHandler? = null
+    private var onConsumeOneShotModifiersCallback: (() -> Unit)? = null
+    private var onOpenCommandPaletteCallback: ((String) -> Unit)? = null
+
+    fun setModifierHandlers(
+        onConsumeOneShotModifiers: (() -> Unit)?,
+        onOpenCommandPalette: ((String) -> Unit)?
+    ) {
+        this.onConsumeOneShotModifiersCallback = onConsumeOneShotModifiers
+        this.onOpenCommandPaletteCallback = onOpenCommandPalette
+    }
+
+    @JavascriptInterface
+    fun consumeOneShotModifiers() {
+        webView?.post { onConsumeOneShotModifiersCallback?.invoke() }
+    }
+
+    @JavascriptInterface
+    fun openCommandPalette(prefix: String) {
+        webView?.post { onOpenCommandPaletteCallback?.invoke(prefix) }
+    }
 
     fun setExtensionTransport(transport: WebViewExtensionTransport?) {
         this.extensionTransport = transport
@@ -513,11 +533,20 @@ class MythicBridge(
             }
         }
 
-        fun handleKey(webView: WebView?, key: String) {
+        fun handleKey(webView: WebView?, key: String, ctrl: Boolean = false, alt: Boolean = false) {
             webView?.evaluateJavascript(
                 "if (window.CrestEditorAPI && window.CrestEditorAPI.handleKey) { window.CrestEditorAPI.handleKey(" +
-                        JSONObject.quote(key) + "); }", null
+                    JSONObject.quote(key) + ", $ctrl, $alt); }", null
             )
+        }
+
+        fun setModifiers(webView: WebView?, ctrl: Boolean, alt: Boolean) {
+            webView?.post {
+                webView.evaluateJavascript(
+                    "if (window.CrestEditorAPI && window.CrestEditorAPI.setModifiers) { window.CrestEditorAPI.setModifiers($ctrl, $alt); }",
+                    null
+                )
+            }
         }
 
         fun typeText(webView: WebView?, text: String) {

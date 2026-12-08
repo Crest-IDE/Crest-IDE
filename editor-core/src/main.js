@@ -57,6 +57,7 @@ import { initExtensionHostBridge } from './extensions/ExtensionHostBridge';
   const fileBuffers = new Map();
   const completionProviders = new Map();
   const languageFeatureProviders = new Map(); // handle -> { kind, languageIds }
+  let activeModifiers = { ctrl: false, alt: false };
   const pendingCompletionRegistrations = [];
   const pendingCompletionRequests = new Map();
   const diagnosticsByUri = new Map();
@@ -356,6 +357,76 @@ import { initExtensionHostBridge } from './extensions/ExtensionHostBridge';
     console.log(`[MythicLSP] Registered completion provider handle=${handle} selector=${JSON.stringify(selector)}`);
   }
 
+  function getEditorInputTarget() {
+    const active = document.activeElement;
+    if (active && (active.tagName === 'TEXTAREA' || active.tagName === 'INPUT')) {
+      return active;
+    }
+    return document.querySelector('.mythic-editor textarea, textarea') || active || document.body;
+  }
+
+  function dispatchSyntheticKey(domKey, ctrl, alt) {
+    if (ctrl && !alt) {
+      if (domKey === 'p' || domKey === 'P') {
+        if (window.CrestAndroidBridge && typeof window.CrestAndroidBridge.openCommandPalette === 'function') {
+          window.CrestAndroidBridge.openCommandPalette('');
+          return true;
+        }
+      }
+      if (domKey === 'g' || domKey === 'G') {
+        if (window.CrestAndroidBridge && typeof window.CrestAndroidBridge.openCommandPalette === 'function') {
+          window.CrestAndroidBridge.openCommandPalette(':');
+          return true;
+        }
+      }
+    }
+    const target = getEditorInputTarget();
+    if (!target) return false;
+    const evInit = {
+      key: domKey,
+      code: domKey.length === 1 ? `Key${domKey.toUpperCase()}` : domKey,
+      ctrlKey: Boolean(ctrl),
+      altKey: Boolean(alt),
+      bubbles: true,
+      cancelable: true
+    };
+    const keydownEvent = new KeyboardEvent('keydown', evInit);
+    Object.defineProperty(keydownEvent, '__crestSynthetic', { value: true });
+    target.dispatchEvent(keydownEvent);
+    target.dispatchEvent(new KeyboardEvent('keyup', evInit));
+    return keydownEvent.defaultPrevented;
+  }
+
+  document.addEventListener('beforeinput', (e) => {
+    if (!activeModifiers.ctrl && !activeModifiers.alt) return;
+    if (typeof e.data === 'string' && e.data.length === 1) {
+      e.preventDefault();
+      e.stopPropagation();
+      const ctrl = activeModifiers.ctrl;
+      const alt = activeModifiers.alt;
+      dispatchSyntheticKey(e.data, ctrl, alt);
+      if (window.CrestAndroidBridge && typeof window.CrestAndroidBridge.consumeOneShotModifiers === 'function') {
+        window.CrestAndroidBridge.consumeOneShotModifiers();
+      }
+    }
+  }, true);
+
+  document.addEventListener('keydown', (e) => {
+    if (e.__crestSynthetic) return;
+    if (!activeModifiers.ctrl && !activeModifiers.alt) return;
+    if (e.ctrlKey || e.altKey) return;
+    if (!e.key || e.key === 'Unidentified' || e.key === 'Process') return;
+    if (e.key === 'Control' || e.key === 'Alt' || e.key === 'Shift' || e.key === 'Meta') return;
+    e.preventDefault();
+    e.stopPropagation();
+    const ctrl = activeModifiers.ctrl;
+    const alt = activeModifiers.alt;
+    dispatchSyntheticKey(e.key, ctrl, alt);
+    if (window.CrestAndroidBridge && typeof window.CrestAndroidBridge.consumeOneShotModifiers === 'function') {
+      window.CrestAndroidBridge.consumeOneShotModifiers();
+    }
+  }, true);
+
   function invokeLanguageFeature(kind, bridgeMethod, payload) {
     if (!window.CrestAndroidBridge || typeof window.CrestAndroidBridge[bridgeMethod] !== 'function') {
       return Promise.resolve(null);
@@ -651,9 +722,36 @@ import { initExtensionHostBridge } from './extensions/ExtensionHostBridge';
       editorView.typeText(text);
       return true;
     },
-    handleKey: function(key) {
+    handleKey: function(key, ctrl = false, alt = false) {
       if (!editorView || !key) return false;
-      return editorView.handleKey(key);
+      const normalized = String(key).toUpperCase() === 'ESC' ? 'ESCAPE' : String(key).toUpperCase();
+      const domKeyMap = {
+        UP: 'ArrowUp',
+        DOWN: 'ArrowDown',
+        LEFT: 'ArrowLeft',
+        RIGHT: 'ArrowRight',
+        TAB: 'Tab',
+        ESCAPE: 'Escape',
+        HOME: 'Home',
+        END: 'End',
+        PGUP: 'PageUp',
+        PGDN: 'PageDown',
+        ENTER: 'Enter'
+      };
+      const domKey = domKeyMap[normalized] || String(key);
+      const effCtrl = Boolean(ctrl || activeModifiers.ctrl);
+      const effAlt = Boolean(alt || activeModifiers.alt);
+
+      const handledByDom = dispatchSyntheticKey(domKey, effCtrl, effAlt);
+      if (handledByDom || effCtrl || effAlt) {
+        return true;
+      }
+      return editorView.handleKey(normalized);
+    },
+    setModifiers: function(ctrl, alt) {
+      activeModifiers.ctrl = Boolean(ctrl);
+      activeModifiers.alt = Boolean(alt);
+      return true;
     },
     revealLine: function(lineNumber, column = 1) {
       if (!editorView) return false;
