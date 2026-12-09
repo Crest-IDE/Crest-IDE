@@ -9,21 +9,25 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.material3.*
 import com.crestide.icons.CrestIcons
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -55,6 +59,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
+import kotlin.math.roundToInt
 
 enum class ActiveFocus { NONE, MONACO, TERMINAL }
 
@@ -698,12 +703,22 @@ class MainActivity : ComponentActivity() {
                                                 }
                                             }
                                         } else {
-                                            var splitFraction by remember { mutableFloatStateOf(0.5f) }
+                                            // Survives rotation so a dragged split stays where the
+                                            // user left it (VS Code persists grid sizes the same way).
+                                            var splitFraction by rememberSaveable { mutableStateOf(0.5f) }
+                                            var isSashDragging by remember { mutableStateOf(false) }
                                             BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                                                val density = LocalDensity.current
                                                 val isSideBySide = maxWidth >= 600.dp
-                                                val totalAxisPx = with(androidx.compose.ui.platform.LocalDensity.current) {
-                                                    (if (isSideBySide) maxWidth else maxHeight).toPx().coerceAtLeast(1f)
+                                                val axisSize = if (isSideBySide) maxWidth else maxHeight
+                                                val totalAxisPx = with(density) {
+                                                    axisSize.toPx().coerceAtLeast(1f)
                                                 }
+                                                // Keep both panes usable instead of a fixed 25% clamp:
+                                                // on a phone 25% is barely three lines of code.
+                                                val minPanePx = with(density) { 140.dp.toPx() }
+                                                val minFraction = (minPanePx / totalAxisPx).coerceIn(0.12f, 0.4f)
+                                                val maxFraction = 1f - minFraction
 
                                                 @Composable
                                                 fun RenderSplitPane(pane: com.crestide.ui.EditorPaneState, paneModifier: Modifier) {
@@ -759,15 +774,16 @@ class MainActivity : ComponentActivity() {
                                                     }
 
                                                     Column(
+                                                        // No accent ring: VS Code separates groups with
+                                                        // `editorGroup.border` on the sash and dims the
+                                                        // unfocused group's tabs instead.
                                                         modifier = paneModifier
-                                                            .border(
-                                                                width = if (isPaneActive) 1.dp else 0.dp,
-                                                                color = if (isPaneActive) colors.focusBorder else androidx.compose.ui.graphics.Color.Transparent
-                                                            )
+                                                            .background(colors.background)
                                                     ) {
                                                         CrestTabBar(
                                                             tabs = pane.tabs,
                                                             activeTabId = pane.activeTabId,
+                                                            isFocused = isPaneActive,
                                                             onTabSelect = { tabId ->
                                                                 viewModel.setActivePane(pane.id)
                                                                 activeFocus = ActiveFocus.MONACO
@@ -778,9 +794,10 @@ class MainActivity : ComponentActivity() {
                                                             onTabClose = { tabId ->
                                                                 viewModel.requestCloseTab(tabId, paneWebViews[pane.id], pane.id)
                                                             },
-                                                            onSplitClick = if (pane.id == 0) {
-                                                                { flushPaneContent(0) { viewModel.splitEditor() } }
-                                                            } else null,
+                                                            // Already split: VS Code's split action would add a
+                                                            // third group, which this two-pane layout does not
+                                                            // support, so only the close affordance is shown.
+                                                            onSplitClick = null,
                                                             // Only the secondary pane can be closed: pane 0 is the
                                                             // primary slot the single-pane UI re-uses.
                                                             onCloseSplitClick = if (pane.id != 0) {
@@ -818,47 +835,107 @@ class MainActivity : ComponentActivity() {
                                                     }
                                                 }
 
-                                                val dividerModifier = Modifier
-                                                    .background(colors.border)
-                                                    .pointerInput(isSideBySide, totalAxisPx) {
-                                                        detectDragGestures { change, dragAmount ->
-                                                            change.consume()
-                                                            val delta = if (isSideBySide) dragAmount.x else dragAmount.y
-                                                            splitFraction = (splitFraction + delta / totalAxisPx).coerceIn(0.25f, 0.75f)
+                                                // VS Code's sash: a thin `editorGroup.border` seam that
+                                                // only turns accent-coloured while being dragged. The drag
+                                                // detector is axis-aware so vertical editor scrolling that
+                                                // starts near the seam is not hijacked.
+                                                val sashDragModifier = Modifier
+                                                    .then(
+                                                        if (isSideBySide) {
+                                                            Modifier.pointerInput(totalAxisPx, minFraction, maxFraction) {
+                                                                detectHorizontalDragGestures(
+                                                                    onDragStart = { isSashDragging = true },
+                                                                    onDragEnd = { isSashDragging = false },
+                                                                    onDragCancel = { isSashDragging = false }
+                                                                ) { change, dragAmount ->
+                                                                    change.consume()
+                                                                    splitFraction = (splitFraction + dragAmount / totalAxisPx)
+                                                                        .coerceIn(minFraction, maxFraction)
+                                                                }
+                                                            }
+                                                        } else {
+                                                            Modifier.pointerInput(totalAxisPx, minFraction, maxFraction) {
+                                                                detectVerticalDragGestures(
+                                                                    onDragStart = { isSashDragging = true },
+                                                                    onDragEnd = { isSashDragging = false },
+                                                                    onDragCancel = { isSashDragging = false }
+                                                                ) { change, dragAmount ->
+                                                                    change.consume()
+                                                                    splitFraction = (splitFraction + dragAmount / totalAxisPx)
+                                                                        .coerceIn(minFraction, maxFraction)
+                                                                }
+                                                            }
                                                         }
+                                                    )
+                                                    // Double-tap resets 50/50, like VS Code's sash reset.
+                                                    .pointerInput(isSideBySide) {
+                                                        detectTapGestures(onDoubleTap = { splitFraction = 0.5f })
                                                     }
 
                                                 if (isSideBySide) {
-                                                    Row(modifier = Modifier.fillMaxSize()) {
-                                                        RenderSplitPane(
-                                                            pane = panes[0],
-                                                            paneModifier = Modifier.fillMaxHeight().weight(splitFraction)
-                                                        )
+                                                    Box(modifier = Modifier.fillMaxSize()) {
+                                                        Row(modifier = Modifier.fillMaxSize()) {
+                                                            RenderSplitPane(
+                                                                pane = panes[0],
+                                                                paneModifier = Modifier.fillMaxHeight().weight(splitFraction)
+                                                            )
+                                                            RenderSplitPane(
+                                                                pane = panes[1],
+                                                                paneModifier = Modifier.fillMaxHeight().weight(1f - splitFraction)
+                                                            )
+                                                        }
+                                                        // Invisible 24dp hit area centred on the 1dp seam,
+                                                        // so the draggable area is finger-sized without adding
+                                                        // a fat gap between the panes.
+                                                        val seamCenterPx = (totalAxisPx * splitFraction) - with(density) { 12.dp.toPx() }
                                                         Box(
-                                                            modifier = dividerModifier
+                                                            modifier = sashDragModifier
+                                                                .offset { IntOffset(seamCenterPx.roundToInt(), 0) }
                                                                 .fillMaxHeight()
-                                                                .width(4.dp)
-                                                        )
-                                                        RenderSplitPane(
-                                                            pane = panes[1],
-                                                            paneModifier = Modifier.fillMaxHeight().weight(1f - splitFraction)
-                                                        )
+                                                                .width(24.dp),
+                                                            contentAlignment = Alignment.Center
+                                                        ) {
+                                                            Box(
+                                                                modifier = Modifier
+                                                                    .fillMaxHeight()
+                                                                    .width(if (isSashDragging) 3.dp else 1.dp)
+                                                                    .background(
+                                                                        if (isSashDragging) colors.sashHoverBorder
+                                                                        else colors.editorGroupBorder
+                                                                    )
+                                                            )
+                                                        }
                                                     }
                                                 } else {
-                                                    Column(modifier = Modifier.fillMaxSize()) {
-                                                        RenderSplitPane(
-                                                            pane = panes[0],
-                                                            paneModifier = Modifier.fillMaxWidth().weight(splitFraction)
-                                                        )
+                                                    Box(modifier = Modifier.fillMaxSize()) {
+                                                        Column(modifier = Modifier.fillMaxSize()) {
+                                                            RenderSplitPane(
+                                                                pane = panes[0],
+                                                                paneModifier = Modifier.fillMaxWidth().weight(splitFraction)
+                                                            )
+                                                            RenderSplitPane(
+                                                                pane = panes[1],
+                                                                paneModifier = Modifier.fillMaxWidth().weight(1f - splitFraction)
+                                                            )
+                                                        }
+                                                        val seamCenterPx = (totalAxisPx * splitFraction) - with(density) { 12.dp.toPx() }
                                                         Box(
-                                                            modifier = dividerModifier
+                                                            modifier = sashDragModifier
+                                                                .offset { IntOffset(0, seamCenterPx.roundToInt()) }
                                                                 .fillMaxWidth()
-                                                                .height(4.dp)
-                                                        )
-                                                        RenderSplitPane(
-                                                            pane = panes[1],
-                                                            paneModifier = Modifier.fillMaxWidth().weight(1f - splitFraction)
-                                                        )
+                                                                .height(24.dp),
+                                                            contentAlignment = Alignment.Center
+                                                        ) {
+                                                            Box(
+                                                                modifier = Modifier
+                                                                    .fillMaxWidth()
+                                                                    .height(if (isSashDragging) 3.dp else 1.dp)
+                                                                    .background(
+                                                                        if (isSashDragging) colors.sashHoverBorder
+                                                                        else colors.editorGroupBorder
+                                                                    )
+                                                            )
+                                                        }
                                                     }
                                                 }
                                             }

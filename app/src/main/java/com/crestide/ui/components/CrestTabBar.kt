@@ -15,6 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.crestide.core.model.FileTypeRegistry
@@ -39,7 +40,10 @@ fun CrestTabBar(
     onTabSelect: (String) -> Unit = {},
     onTabClose: (String) -> Unit = {},
     onSplitClick: (() -> Unit)? = null,
-    onCloseSplitClick: (() -> Unit)? = null
+    onCloseSplitClick: (() -> Unit)? = null,
+    // VS Code dims tabs in the editor group that does not own focus instead of
+    // outlining the group with an accent border.
+    isFocused: Boolean = true
 ) {
     val colors = LocalCrestColors.current
 
@@ -60,7 +64,11 @@ fun CrestTabBar(
         tabs.forEach { tab ->
             val isActive = tab.id == activeTabId
             val bgColor = if (isActive) colors.tabActiveBg else colors.tabInactiveBg
-            val textColor = if (isActive) colors.textActive else colors.textSecondary
+            // VS Code marks the unfocused editor group by dimming its tabs rather
+            // than drawing an accent border around the whole group.
+            val focusAlpha = if (isFocused) 1f else 0.6f
+            val textColor = (if (isActive) colors.textActive else colors.textSecondary)
+                .copy(alpha = focusAlpha)
 
             Row(
                 modifier = Modifier
@@ -74,7 +82,8 @@ fun CrestTabBar(
                 Icon(
                     imageVector = tabIcon,
                     contentDescription = null,
-                    tint = if (isActive) tabIconColor else tabIconColor.copy(alpha = 0.7f),
+                    tint = if (isActive) tabIconColor.copy(alpha = focusAlpha)
+                    else tabIconColor.copy(alpha = 0.7f * focusAlpha),
                     modifier = Modifier.size(16.dp)
                 )
 
@@ -86,7 +95,11 @@ fun CrestTabBar(
                     fontSize = 13.sp,
                     fontStyle = if (tab.isOrphaned) FontStyle.Italic else FontStyle.Normal,
                     textDecoration = if (tab.isOrphaned) TextDecoration.LineThrough else null,
-                    maxLines = 1
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    // VS Code caps tab width (~160px by default) so many open tabs
+                    // cannot squeeze the editor actions out of the split pane.
+                    modifier = Modifier.widthIn(max = 104.dp)
                 )
 
                 Spacer(modifier = Modifier.width(6.dp))
@@ -101,20 +114,26 @@ fun CrestTabBar(
                             modifier = Modifier
                                 .size(8.dp)
                                 .clip(CircleShape)
-                                .background(colors.textActive)
+                                .background(colors.textActive.copy(alpha = focusAlpha))
                         )
                     } else {
                         Icon(
                             imageVector = CrestIcons.Close,
                             contentDescription = "Close Tab",
-                            tint = colors.textSecondary,
+                            tint = colors.textSecondary.copy(alpha = focusAlpha),
                             modifier = Modifier.size(14.dp)
                         )
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.width(1.dp))
+            // 1px `tab.border` separator, like VS Code's tab strip.
+            Spacer(
+                modifier = Modifier
+                    .width(1.dp)
+                    .fillMaxHeight()
+                    .background(colors.border)
+            )
         }
         }
 
