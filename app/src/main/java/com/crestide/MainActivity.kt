@@ -13,6 +13,8 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.*
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.material3.*
@@ -39,7 +41,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.isAtLeast
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.crestide.core.commands.CommandItem
 import com.crestide.core.commands.CommandRegistry
@@ -281,7 +282,7 @@ class MainActivity : ComponentActivity() {
 
             // Always paint new editor surfaces in the active theme's background.
             SideEffect {
-                editorBackgroundColor = androidx.compose.ui.graphics.toArgb(activeTheme.colors.background)
+                editorBackgroundColor = activeTheme.colors.background.toArgb()
             }
 
             val panes by viewModel.panes.collectAsState()
@@ -1204,6 +1205,8 @@ class MainActivity : ComponentActivity() {
                                             // SubcomposeLayout, and moving movable content across
                                             // that subcomposition boundary can drop its state.
                                             var splitAreaSize by remember { mutableStateOf(IntSize.Zero) }
+                                            var splitFraction by remember { mutableStateOf(0.5f) }
+                                            var isSashDragging by remember { mutableStateOf(false) }
                                             val density = LocalDensity.current
                                             val isSideBySide = LocalConfiguration.current.screenWidthDp >= 600
                                             val totalAxisPx = (if (isSideBySide) splitAreaSize.width
@@ -1766,6 +1769,7 @@ internal fun buildSplashPreviewLines(
     return if (lines.size == 1 && lines[0].isEmpty()) emptyList() else lines
 }
 
+@Composable
 private fun EmptyEditorPlaceholder(colors: com.crestide.ui.theme.CrestColors) {
     Box(
         modifier = Modifier
