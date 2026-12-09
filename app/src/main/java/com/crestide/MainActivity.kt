@@ -133,10 +133,19 @@ class MainActivity : ComponentActivity() {
             }
             val settingsMap by settingsManager.settingsState.collectAsState()
             val availableThemes by extensionSystem.themeRegistry.themes.collectAsState()
-            val activeThemeId = (settingsMap[SettingsManager.KEY_EDITOR_THEME] as? String) ?: "vs-dark"
+            val committedThemeId = (settingsMap[SettingsManager.KEY_EDITOR_THEME] as? String) ?: "vs-dark"
+
+            // Live theme preview (VS Code parity): while the Color Theme QuickPick is
+            // open, the highlighted theme is applied immediately without being written
+            // to settings. Dismissing without committing rolls back to the committed one.
+            var themePreview by remember { mutableStateOf<ThemePreview?>(null) }
+            val activeThemeId = themePreview?.previewedThemeId ?: committedThemeId
             val activeTheme = remember(activeThemeId, availableThemes) {
                 extensionSystem.themeRegistry.resolve(activeThemeId)
             }
+            // Read from newly created panes' bridge callbacks, which are captured once,
+            // so they must see the *current* theme (including a live preview).
+            val currentThemeIdState = rememberUpdatedState(activeThemeId)
 
             val panes by viewModel.panes.collectAsState()
 
@@ -144,6 +153,10 @@ class MainActivity : ComponentActivity() {
             // panes receive them from their bridge's onEditorReady callback, so keying
             // this on `panes` only added bridge traffic on every tab/split change.
             LaunchedEffect(activeTheme) {
+                // Live preview changes the theme on every arrow key and each push costs
+                // a JS eval per pane, so settle briefly first. A new preview cancels
+                // this effect, which keeps the WebView tone in step with the Compose UI.
+                kotlinx.coroutines.delay(40)
                 val cssVars = activeTheme.mythicCssVarsJson()
                 paneWebViews.values.filterNotNull().forEach { wv ->
                     MythicBridge.applyThemeCssVars(wv, cssVars)
@@ -393,7 +406,7 @@ class MainActivity : ComponentActivity() {
                             // before the initial editor finished booting.
                             val paneZeroWv = paneWebViews[0] ?: webView
                             MythicBridge.applySettings(paneZeroWv, settingsManager.getSettingsJsonObject())
-                            val currentThemeId = settingsManager.getOrDefault(SettingsManager.KEY_EDITOR_THEME, "vs-dark")
+                            val currentThemeId = currentThemeIdState.value
                             MythicBridge.applyThemeCssVars(
                                 paneZeroWv,
                                 extensionSystem.themeRegistry.resolve(currentThemeId).mythicCssVarsJson()
@@ -792,7 +805,7 @@ class MainActivity : ComponentActivity() {
                                                                 onReadyCallback = {
                                                                     val pwv = paneWebViews[pane.id]
                                                                     MythicBridge.applySettings(pwv, settingsManager.getSettingsJsonObject())
-                                                                    val currentThemeId = settingsManager.getOrDefault(SettingsManager.KEY_EDITOR_THEME, "vs-dark")
+                                                                    val currentThemeId = currentThemeIdState.value
                                                                     MythicBridge.applyThemeCssVars(
                                                                         pwv,
                                                                         extensionSystem.themeRegistry.resolve(currentThemeId).mythicCssVarsJson()
@@ -1176,10 +1189,23 @@ class MainActivity : ComponentActivity() {
                     ColorThemePickerDialog(
                         themes = availableThemes,
                         activeThemeId = activeThemeId,
-                        onSelectTheme = { theme ->
-                            settingsManager.set(SettingsManager.KEY_EDITOR_THEME, theme.id)
+                        onPreviewTheme = { theme ->
+                            // Recolor the whole IDE + every editor WebView live, but keep
+                            // the persisted setting untouched until the user commits.
+                            val base = themePreview ?: ThemePreview(committedThemeId)
+                            themePreview = base.preview(theme.id)
                         },
-                        onDismiss = { showThemePicker = false }
+                        onSelectTheme = { theme ->
+                            // Persist, then keep rendering the committed theme so the UI
+                            // never flashes back to the pre-picker theme mid-transition.
+                            settingsManager.set(SettingsManager.KEY_EDITOR_THEME, theme.id)
+                            themePreview = themePreview?.commit(theme.id)
+                        },
+                        onDismiss = {
+                            // Escape / tap-outside: revert the preview.
+                            themePreview = null
+                            showThemePicker = false
+                        }
                     )
                 }
 

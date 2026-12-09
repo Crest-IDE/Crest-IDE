@@ -9,12 +9,18 @@ import com.crestide.core.extensions.contributions.RegisteredTheme
 /**
  * VS Code-style Color Theme QuickPick (`Preferences: Color Theme`) powered by [QuickPickShell].
  * Groups themes into dark, light, and high-contrast sections.
+ *
+ * Like VS Code, the highlighted theme is *previewed live*: move the highlight
+ * (arrow keys, or filter the list) and the whole IDE + editor recolor
+ * immediately. Enter / tapping a row commits it; Escape or tapping outside
+ * restores the theme that was active before the picker opened.
  */
 @Composable
 fun ColorThemePickerDialog(
     themes: List<RegisteredTheme>,
     activeThemeId: String,
     onSelectTheme: (RegisteredTheme) -> Unit,
+    onPreviewTheme: (RegisteredTheme) -> Unit = {},
     onDismiss: () -> Unit
 ) {
     var textFieldValue by remember { mutableStateOf(TextFieldValue("")) }
@@ -56,19 +62,24 @@ fun ColorThemePickerDialog(
         }
     }
 
+    // Highlight whichever theme is currently applied (including a live preview),
+    // so the list follows the UI when the user filters or the preview changes.
     val initialSelectedIndex = remember(entries, activeThemeId) {
         entries.filterIsInstance<QuickPickEntry.Item>()
             .indexOfFirst { it.id == activeThemeId }
             .coerceAtLeast(0)
     }
 
+    val themeById = remember(themes) { themes.associateBy { it.id } }
+
     QuickPickShell(
         value = textFieldValue,
         onValueChange = { textFieldValue = it },
-        placeholder = "Select Color Theme...",
+        placeholder = "Select Color Theme... (arrow keys preview live)",
         entries = entries,
         emptyMessage = "No matching color themes found",
         onDismiss = onDismiss,
-        initialSelectedIndex = initialSelectedIndex
+        initialSelectedIndex = initialSelectedIndex,
+        onPreviewItem = { item -> themeById[item.id]?.let(onPreviewTheme) }
     )
 }

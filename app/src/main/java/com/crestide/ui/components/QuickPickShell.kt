@@ -46,6 +46,11 @@ object QuickPickNavBridge {
 /**
  * Shared VS Code-style top-anchored QuickPick shell (`IQuickInputService` equivalent).
  * Reused by [CommandPalette], [ColorThemePickerDialog], and future pickers.
+ *
+ * Pickers may pass [onPreviewItem] to preview the highlighted entry before it is
+ * committed (the Color Theme picker uses this to recolor the IDE live, exactly
+ * like VS Code). Every dismissal path routes through [onDismiss] so a caller can
+ * undo its preview there.
  */
 @Composable
 fun QuickPickShell(
@@ -55,7 +60,13 @@ fun QuickPickShell(
     entries: List<QuickPickEntry>,
     emptyMessage: String,
     onDismiss: () -> Unit,
-    initialSelectedIndex: Int = 0
+    initialSelectedIndex: Int = 0,
+    /**
+     * Optional live-preview hook used by the Color Theme picker. Called with the
+     * currently highlighted item whenever the selection moves (keyboard or touch),
+     * so a picker can apply its effect before the user commits.
+     */
+    onPreviewItem: ((QuickPickEntry.Item) -> Unit)? = null
 ) {
     val colors = LocalCrestColors.current
     val focusRequester = remember { FocusRequester() }
@@ -79,17 +90,28 @@ fun QuickPickShell(
         }
     }
 
+    val selectableItemsState by rememberUpdatedState(selectableItems)
+    val onPreviewItemState by rememberUpdatedState(onPreviewItem)
+
+    // Applies the live preview for whatever row is highlighted right now.
+    fun notifyPreview() {
+        val preview = onPreviewItemState ?: return
+        selectableItemsState.getOrNull(selectedIndex)?.let(preview)
+    }
+
     val currentHandleNavKey by rememberUpdatedState<(Int) -> Boolean> { keyCode ->
         when (keyCode) {
             android.view.KeyEvent.KEYCODE_DPAD_DOWN -> {
                 if (selectableItems.isNotEmpty()) {
                     selectedIndex = (selectedIndex + 1).coerceAtMost(selectableItems.lastIndex)
+                    notifyPreview()
                 }
                 true
             }
             android.view.KeyEvent.KEYCODE_DPAD_UP -> {
                 if (selectableItems.isNotEmpty()) {
                     selectedIndex = (selectedIndex - 1).coerceAtLeast(0)
+                    notifyPreview()
                 }
                 true
             }
@@ -109,6 +131,14 @@ fun QuickPickShell(
     LaunchedEffect(Unit) {
         kotlinx.coroutines.yield()
         focusRequester.requestFocus()
+    }
+
+    // VS Code previews the highlighted entry as soon as the picker appears (and
+    // again whenever filtering changes which row is highlighted).
+    LaunchedEffect(initialSelectedIndex, selectableItems) {
+        if (selectableItems.isNotEmpty()) {
+            onPreviewItem?.invoke(selectableItems[selectedIndex.coerceIn(0, selectableItems.lastIndex)])
+        }
     }
     DisposableEffect(Unit) {
         val wrapper: (Int) -> Boolean = { keyCode -> currentHandleNavKey(keyCode) }
@@ -225,7 +255,12 @@ fun QuickPickShell(
                                     QuickPickItemRow(
                                         entry = entry,
                                         isSelected = isSelected,
-                                        onClick = { entry.onExecute() }
+                                        onClick = {
+                                            // Highlight first so a committed preview is
+                                            // also the theme the row applies.
+                                            onPreviewItem?.invoke(entry)
+                                            entry.onExecute()
+                                        }
                                     )
                                 }
                             }
