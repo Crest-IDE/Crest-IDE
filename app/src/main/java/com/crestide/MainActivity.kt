@@ -159,24 +159,19 @@ class MainActivity : ComponentActivity() {
         private var bootedFor: WebView? = null
 
         /**
-         * Applies the settings a normal pane receives on creation and seeds the
-         * runtime with the canonical buffer, so adopting it later is a no-op
-         * transfer rather than a cold mount. Never makes it the active WebView.
+         * Applies the settings a normal pane receives on creation. Never makes the
+         * instance the active WebView.
+         *
+         * Deliberately does *not* push document content. The editor runtime treats
+         * both `openFile` and `syncExternalContent` as "this surface now shows that
+         * file", so seeding a hidden surface left it claiming a buffer that was never
+         * painted — and the split pane then came up blank.
          */
-        fun startBoot(settingsManager: SettingsManager, viewModel: MainViewModel) {
+        fun startBoot(settingsManager: SettingsManager) {
             val wv = webView ?: return
             if (bootedFor === wv) return
             bootedFor = wv
-            runCatching {
-                MythicBridge.applySettings(wv, settingsManager.getSettingsJsonObject())
-                val pane = viewModel.panes.value.firstOrNull { it.id == 0 } ?: return@runCatching
-                val path = pane.activeTabId
-                if (path.isNotEmpty()) {
-                    viewModel.cachedContent(path)?.let { canonical ->
-                        MythicBridge.syncExternalContent(wv, path, canonical)
-                    }
-                }
-            }
+            runCatching { MythicBridge.applySettings(wv, settingsManager.getSettingsJsonObject()) }
         }
 
         /** Drops a destroyed instance so it is never adopted or booted again. */
@@ -318,7 +313,13 @@ class MainActivity : ComponentActivity() {
                 val contentSyncJobs = remember { java.util.concurrent.ConcurrentHashMap<String, Job>() }
 
                 val broadcastPaneContent: (Int, String, String) -> Unit = { paneId, path, content ->
-                    if (path.isNotEmpty() && !viewModel.isSyncEcho(path, content)) {
+                    // An empty buffer for a file that has content is a not-ready surface,
+                    // never an edit: broadcasting it would blank the other pane (and poison
+                    // the canonical copy every later reopen restores from).
+                    if (path.isNotEmpty() &&
+                        !viewModel.isSyncEcho(path, content) &&
+                        !viewModel.isStaleEmptyBuffer(path, content)
+                    ) {
                         viewModel.notePaneContent(path, content)
                         viewModel.onContentSyncRequested?.invoke(path, content, paneId)
                     }
@@ -1033,7 +1034,7 @@ class MainActivity : ComponentActivity() {
                                                                 // pane registry entry.
                                                                 slot.onWebViewCreated?.invoke(wv)
                                                                 // Boot it exactly like a fresh pane would.
-                                                                slot.startBoot(settingsManager, viewModel)
+                                                                slot.startBoot(settingsManager)
                                                             }
                                                         },
                                                         bridge = paneBridge,
@@ -1061,19 +1062,25 @@ class MainActivity : ComponentActivity() {
                                                     )
 
                                                     if (isLive) {
+                                                        // Read from the model, never from the parameter: those
+                                                        // two branches draw opaque placeholders over the editor,
+                                                        // and acting on a stale pane value blanks the whole pane
+                                                        // (the split "blank file" symptom).
+                                                        val liveTabs = viewModel.panes.value
+                                                            .firstOrNull { it.id == paneId }?.tabs.orEmpty()
                                                         // Adopted-while-warm surfaces need no ghost: their editor
                                                         // is already mounted and painted.
                                                         val editorReady = editorBooted || slot.isAdoptable
                                                         // Deliberately a plain `if`: the cover must exist on the
                                                         // very first frame and is removed only once the real
                                                         // editor is mounted beneath it.
-                                                        if (livePane.tabs.isNotEmpty() && !editorReady && !ghostTimedOut) {
+                                                        if (liveTabs.isNotEmpty() && !editorReady && !ghostTimedOut) {
                                                             SplitSplashCover(
                                                                 colors = colors,
                                                                 seedContent = bootContent
                                                             )
                                                         }
-                                                        if (livePane.tabs.isEmpty()) {
+                                                        if (liveTabs.isEmpty()) {
                                                             EmptyEditorPlaceholder(colors)
                                                         }
                                                     }
@@ -1138,12 +1145,18 @@ class MainActivity : ComponentActivity() {
                                                 )
                                                 val path = pane.activeTabId
                                                 if (path.isNotEmpty()) {
-                                                    // Canonical content, never disk content: that would
-                                                    // drop unsaved edits made in pane 0.
-                                                    viewModel.cachedContent(path)?.let { canonical ->
+                                                    val canonical = viewModel.cachedContent(path)
+                                                    if (viewModel.isBufferShowing(adopted, path) && canonical != null) {
+                                                        // Already on this file: only make its buffer match
+                                                        // the canonical one (never disk, that would drop
+                                                        // unsaved edits made in pane 0).
                                                         MythicBridge.syncExternalContent(adopted, path, canonical)
+                                                    } else {
+                                                        // Showing something else, or nothing yet: mount the
+                                                        // file properly instead of replacing a foreign
+                                                        // buffer behind the editor's back.
+                                                        viewModel.openFile(File(path), adopted, pane.id)
                                                     }
-                                                    viewModel.markPathLoaded(adopted, path)
                                                 }
                                                 // Nothing is hidden any more: resume the runtime that
                                                 // was idled while parked.
