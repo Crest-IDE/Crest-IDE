@@ -457,6 +457,10 @@ class MythicBridge(
             }
         }
 
+        /** True once the editor JS in this WebView signalled readiness (its buffer is valid). */
+        fun isEditorReady(webView: WebView?): Boolean =
+            webView != null && readyWebViews.contains(webView)
+
         fun getContent(webView: WebView?, callback: (String) -> Unit) {
             webView?.let { wv ->
                 wv.evaluateJavascript("window.CrestEditorAPI ? window.CrestEditorAPI.getValue() : ''") { result ->

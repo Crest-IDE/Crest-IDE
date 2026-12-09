@@ -51,6 +51,8 @@ import com.crestide.ui.components.CommandPalette
 import com.crestide.ui.components.QuickPickNavBridge
 import com.crestide.ui.theme.*
 import com.crestide.workspace.WorkspaceManager
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -143,6 +145,85 @@ class MainActivity : ComponentActivity() {
                 val localView = LocalView.current
                 val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
                 val scope = rememberCoroutineScope()
+
+                // --- Split-pane content sync ---------------------------------
+                // Each pane owns its own WebView and therefore its own editor
+                // buffer. Keep one canonical copy per file so the panes can never
+                // silently diverge (which used to make the last save win).
+                // Bridge change-events arrive on a WebView thread, so this map must
+                // be safe for concurrent access from the UI and JavaBridge threads.
+                val contentSyncJobs = remember { java.util.concurrent.ConcurrentHashMap<String, Job>() }
+
+                val broadcastPaneContent: (Int, String, String) -> Unit = { paneId, path, content ->
+                    if (path.isNotEmpty() && !viewModel.isSyncEcho(path, content)) {
+                        viewModel.notePaneContent(path, content)
+                        viewModel.onContentSyncRequested?.invoke(path, content, paneId)
+                    }
+                }
+
+                // Debounced: push the live buffer to the other panes after typing stops.
+                val schedulePaneContentSync: (Int) -> Unit = { paneId ->
+                    val path = viewModel.panes.value.firstOrNull { it.id == paneId }?.activeTabId.orEmpty()
+                    if (path.isNotEmpty()) {
+                        contentSyncJobs[path]?.cancel()
+                        contentSyncJobs[path] = scope.launch {
+                            delay(150)
+                            // The pane may have switched tabs meanwhile: the WebView
+                            // would then return content for a different file.
+                            val currentPath = viewModel.panes.value.firstOrNull { it.id == paneId }?.activeTabId.orEmpty()
+                            if (currentPath != path) return@launch
+                            val wv = paneWebViews[paneId] ?: return@launch
+                            // A WebView that is still booting reports empty content,
+                            // which must never be broadcast over a real buffer.
+                            if (!MythicBridge.isEditorReady(wv)) return@launch
+                            MythicBridge.getContent(wv) { content ->
+                                broadcastPaneContent(paneId, path, content)
+                            }
+                        }
+                    }
+                }
+
+                // Captures the live buffer before a pane is split or torn down.
+                val flushPaneContent: (Int, () -> Unit) -> Unit = { paneId, action ->
+                    val path = viewModel.panes.value.firstOrNull { it.id == paneId }?.activeTabId.orEmpty()
+                    val wv = paneWebViews[paneId]
+                    if (path.isEmpty() || wv == null || !MythicBridge.isEditorReady(wv)) {
+                        action()
+                    } else {
+                        contentSyncJobs.remove(path)?.cancel()
+                        var resumed = false
+                        MythicBridge.getContent(wv) { content ->
+                            if (!resumed) {
+                                resumed = true
+                                if (viewModel.panes.value.firstOrNull { it.id == paneId }?.activeTabId == path) {
+                                    broadcastPaneContent(paneId, path, content)
+                                }
+                                action()
+                            }
+                        }
+                        // Safety net: never leave the UI stuck if the WebView does not answer.
+                        scope.launch {
+                            delay(500)
+                            if (!resumed) {
+                                resumed = true
+                                action()
+                            }
+                        }
+                    }
+                }
+
+                DisposableEffect(viewModel) {
+                    viewModel.onContentSyncRequested = { path, content, sourcePaneId ->
+                        viewModel.panes.value.forEach { paneState ->
+                            if (paneState.id != sourcePaneId && paneState.tabs.any { it.id == path }) {
+                                paneWebViews[paneState.id]?.let { target ->
+                                    MythicBridge.syncExternalContent(target, path, content)
+                                }
+                            }
+                        }
+                    }
+                    onDispose { viewModel.onContentSyncRequested = null }
+                }
 
                 val hideKeyboardForSidebar = {
                     keyboardController?.hide()
@@ -311,16 +392,21 @@ class MainActivity : ComponentActivity() {
                             }
                         },
                         onContentChangedCallback = { versionId ->
-                            viewModel.markActiveTabModified(true)
-                            val activePath = viewModel.activeTabId.value
-                            if (activePath.isNotEmpty()) {
-                                extensionSystem.notifyDocumentChanged(activePath, versionId)
+                            // Only the focused pane receives real keystrokes; change
+                            // events elsewhere are echoes of our own pane sync.
+                            val panePath = viewModel.panes.value.firstOrNull { it.id == 0 }?.activeTabId.orEmpty()
+                            if (viewModel.activePaneId.value == 0) {
+                                viewModel.markActiveTabModified(true, 0)
                             }
+                            if (panePath.isNotEmpty()) {
+                                extensionSystem.notifyDocumentChanged(panePath, versionId)
+                            }
+                            schedulePaneContentSync(0)
                         },
                         onSaveRequestedCallback = { content ->
-                            val activePath = viewModel.activeTabId.value
-                            if (activePath.isNotEmpty()) {
-                                viewModel.saveContent(context, activePath, content)
+                            val panePath = viewModel.panes.value.firstOrNull { it.id == 0 }?.activeTabId.orEmpty()
+                            if (panePath.isNotEmpty()) {
+                                viewModel.saveContent(context, panePath, content, 0)
                             }
                         }
                     ).also {
@@ -554,13 +640,17 @@ class MainActivity : ComponentActivity() {
                                         activeTabId = activeTabId,
                                         onTabSelect = { tabId ->
                                             activeFocus = ActiveFocus.MONACO
-                                            viewModel.openFile(File(tabId), webView, activePaneId)
+                                            // Flush the outgoing tab before switching so its live
+                                            // buffer is captured even if the user switches fast.
+                                            flushPaneContent(activePaneId) {
+                                                viewModel.openFile(File(tabId), webView, activePaneId)
+                                            }
                                         },
                                         onTabClose = { tabId ->
                                             viewModel.requestCloseTab(tabId, webView, activePaneId)
                                         },
                                         onSplitClick = {
-                                            viewModel.splitEditor()
+                                            flushPaneContent(activePaneId) { viewModel.splitEditor() }
                                         }
                                     )
                                 }
@@ -639,13 +729,18 @@ class MainActivity : ComponentActivity() {
                                                                     }
                                                                 },
                                                                 onContentChangedCallback = { _ ->
-                                                                    viewModel.markActiveTabModified(true, pane.id)
+                                                                    // Background panes only fire here as echo of a
+                                                                    // programmatic sync, so they must not report edits.
+                                                                    if (activePaneId == pane.id) {
+                                                                        viewModel.markActiveTabModified(true, pane.id)
+                                                                    }
+                                                                    schedulePaneContentSync(pane.id)
                                                                 },
                                                                 onSaveRequestedCallback = { content ->
                                                                     val currentPane = viewModel.panes.value.firstOrNull { it.id == pane.id }
                                                                     val activePath = currentPane?.activeTabId.orEmpty()
                                                                     if (activePath.isNotEmpty()) {
-                                                                        viewModel.saveContent(context, activePath, content)
+                                                                        viewModel.saveContent(context, activePath, content, pane.id)
                                                                     }
                                                                 }
                                                             )
@@ -676,17 +771,21 @@ class MainActivity : ComponentActivity() {
                                                             onTabSelect = { tabId ->
                                                                 viewModel.setActivePane(pane.id)
                                                                 activeFocus = ActiveFocus.MONACO
-                                                                viewModel.openFile(File(tabId), paneWebViews[pane.id], pane.id)
+                                                                flushPaneContent(pane.id) {
+                                                                    viewModel.openFile(File(tabId), paneWebViews[pane.id], pane.id)
+                                                                }
                                                             },
                                                             onTabClose = { tabId ->
                                                                 viewModel.requestCloseTab(tabId, paneWebViews[pane.id], pane.id)
                                                             },
                                                             onSplitClick = if (pane.id == 0) {
-                                                                { viewModel.splitEditor() }
+                                                                { flushPaneContent(0) { viewModel.splitEditor() } }
                                                             } else null,
-                                                            onCloseSplitClick = {
-                                                                viewModel.closeSplitPane(pane.id)
-                                                            }
+                                                            // Only the secondary pane can be closed: pane 0 is the
+                                                            // primary slot the single-pane UI re-uses.
+                                                            onCloseSplitClick = if (pane.id != 0) {
+                                                                { flushPaneContent(pane.id) { viewModel.closeSplitPane(pane.id) } }
+                                                            } else null
                                                         )
 
                                                         Box(modifier = Modifier.fillMaxWidth().weight(1f)) {

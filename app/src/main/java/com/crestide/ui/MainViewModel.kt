@@ -22,6 +22,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.Collections
+import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentHashMap
 
 data class EditorPaneState(
@@ -52,6 +54,62 @@ class MainViewModel : ViewModel() {
 
     private val _activeLanguage = MutableStateFlow("javascript")
     val activeLanguage: StateFlow<String> = _activeLanguage.asStateFlow()
+
+    // =========================================================================
+    // SHARED DOCUMENT STATE (split-pane safety)
+    //
+    // Split panes own separate WebViews, and each WebView owns its own editor
+    // buffer. Without a shared source of truth the two panes silently diverge
+    // and the last save wins. These structures keep a single canonical copy of
+    // the live content per path and let us tell which buffers a WebView has.
+    // =========================================================================
+
+    /** Latest live content per absolute path, including unsaved edits. */
+    private val latestContent = ConcurrentHashMap<String, String>()
+
+    /** Hash of the last content we pushed to other panes, used to ignore echo events. */
+    private val syncedContentHashes = ConcurrentHashMap<String, Int>()
+
+    /** Paths currently loaded into each WebView so re-selecting a tab never re-reads disk. */
+    private val loadedPathsByWebView: MutableMap<WebView, MutableSet<String>> =
+        Collections.synchronizedMap(WeakHashMap<WebView, MutableSet<String>>())
+
+    /** Set by the UI: pushes canonical content into every other pane showing this path. */
+    var onContentSyncRequested: ((path: String, content: String, sourcePaneId: Int) -> Unit)? = null
+
+    fun isPathLoaded(webView: WebView?, path: String): Boolean {
+        if (webView == null) return false
+        return synchronized(loadedPathsByWebView) {
+            loadedPathsByWebView[webView]?.contains(path) == true
+        }
+    }
+
+    fun markPathLoaded(webView: WebView?, path: String) {
+        if (webView == null) return
+        synchronized(loadedPathsByWebView) {
+            loadedPathsByWebView.getOrPut(webView) { mutableSetOf() }.add(path)
+        }
+    }
+
+    private fun forgetPathLoaded(webView: WebView?, path: String) {
+        if (webView == null) return
+        synchronized(loadedPathsByWebView) {
+            loadedPathsByWebView[webView]?.remove(path)
+        }
+    }
+
+    /** Records the canonical content for a path and remembers it to suppress echo broadcasts. */
+    fun notePaneContent(path: String, content: String) {
+        if (path.isEmpty()) return
+        latestContent[path] = content
+        syncedContentHashes[path] = content.hashCode()
+    }
+
+    /** True when this content is just an echo of what we already pushed to the panes. */
+    fun isSyncEcho(path: String, content: String): Boolean =
+        syncedContentHashes[path] == content.hashCode()
+
+    fun cachedContent(path: String): String? = latestContent[path]
 
     private fun syncLegacyFlowsFromActivePane() {
         val activePane = _panes.value.firstOrNull { it.id == _activePaneId.value } ?: _panes.value.firstOrNull()
@@ -94,7 +152,9 @@ class MainViewModel : ViewModel() {
         val newPane = if (activeTab != null) {
             EditorPaneState(
                 id = 1,
-                tabs = listOf(activeTab.copy(isModified = false)),
+                // Keep the dirty flag: the in-memory buffer is seeded from the source
+                // pane (including unsaved edits), so the new pane is not "clean".
+                tabs = listOf(activeTab.copy()),
                 activeTabId = activeTab.id,
                 activeLanguage = sourcePane.activeLanguage
             )
@@ -109,9 +169,26 @@ class MainViewModel : ViewModel() {
     fun closeSplitPane(paneId: Int) {
         val current = _panes.value
         if (current.size <= 1) return
-        val remaining = current.filterNot { it.id == paneId }
+        // Pane 0 is the primary slot the single-pane UI renders into, so collapsing a
+        // split always removes the secondary pane and keeps editor ids stable.
+        val targetId = if (paneId == 0) (current.firstOrNull { it.id != 0 }?.id ?: return) else paneId
+        val closing = current.firstOrNull { it.id == targetId } ?: return
+        val primary = current.firstOrNull { it.id == 0 } ?: current.first { it.id != targetId }
+
+        // Move the closing pane's tabs into the primary pane instead of dropping them,
+        // so collapsing a split can never silently discard unsaved work.
+        val mergedTabs = primary.tabs + closing.tabs.filter { tab -> primary.tabs.none { existing -> existing.id == tab.id } }
+        val mergedPrimary = primary.copy(
+            tabs = mergedTabs,
+            activeTabId = primary.activeTabId.ifEmpty { closing.activeTabId },
+            activeLanguage = if (primary.activeTabId.isEmpty()) closing.activeLanguage else primary.activeLanguage
+        )
+
+        val remaining = current
+            .filterNot { it.id == targetId }
+            .map { if (it.id == primary.id) mergedPrimary else it }
         _panes.value = remaining
-        if (_activePaneId.value == paneId || remaining.none { it.id == _activePaneId.value }) {
+        if (_activePaneId.value == targetId || remaining.none { it.id == _activePaneId.value }) {
             _activePaneId.value = remaining.first().id
         }
         syncLegacyFlowsFromActivePane()
@@ -249,13 +326,15 @@ class MainViewModel : ViewModel() {
 
     private fun handleExternalFileModified(file: File) {
         val path = file.absolutePath
-        val matchingTab = _openTabs.value.find { it.id == path } ?: return
+        val isOpenInAnyPane = _panes.value.any { p -> p.tabs.any { it.id == path } }
+        if (!isOpenInAnyPane) return
 
         // 1. Origin tracking: Ignore if this file is actively being saved by Crest Editor
         if (inFlightSaves.contains(path)) return
 
         // 2. Dirty check: NEVER overwrite unsaved / dirty editor models
-        if (matchingTab.isModified) {
+        val dirtyInAnyPane = _panes.value.any { p -> p.tabs.any { it.id == path && it.isModified } }
+        if (dirtyInAnyPane) {
             _toastMessage.value = "External changes detected in ${file.name}. Keeping unsaved changes."
             return
         }
@@ -272,12 +351,11 @@ class MainViewModel : ViewModel() {
                 return@launch
             }
 
-            // 5. Update cache & synchronize with Monaco editor model
+            // 5. Update cache & synchronize with every pane showing this file
             lastSavedContentHashes[path] = diskContentHash
             lastSavedTimestamps[path] = file.lastModified()
-
-            val webView = MythicBridge.getActiveWebView()
-            MythicBridge.syncExternalContent(webView, path, diskContent)
+            notePaneContent(path, diskContent)
+            onContentSyncRequested?.invoke(path, diskContent, -1)
         }
     }
 
@@ -332,6 +410,19 @@ class MainViewModel : ViewModel() {
             val currentTabs = targetPane.tabs
             val existingTab = currentTabs.find { it.id == path }
 
+            // This WebView already holds the live buffer: never replace it with disk
+            // content, otherwise unsaved edits are lost when re-selecting a tab or
+            // when re-opening a file that is already loaded.
+            if (isPathLoaded(webView, path)) {
+                updatePane(targetPane.id) { pane ->
+                    pane.copy(activeTabId = path, activeLanguage = language)
+                }
+                withContext(Dispatchers.Main) {
+                    MythicBridge.openFile(webView, path, null, language, existingTab?.isModified == true)
+                }
+                return@launch
+            }
+
             // Read content on background thread (safely handles large/binary files)
             val readResult = WorkspaceManager.readFileContent(file)
             if (readResult.isFailure) {
@@ -339,32 +430,34 @@ class MainViewModel : ViewModel() {
                 _toastMessage.value = errorMsg
                 return@launch
             }
-            val content = readResult.getOrDefault("")
+            val diskContent = readResult.getOrDefault("")
 
-            lastSavedContentHashes[path] = content.hashCode()
-            lastSavedTimestamps[path] = file.lastModified()
+            // If any pane holds unsaved edits for this path, its in-memory copy is
+            // the source of truth. Fall back to disk only when nothing is dirty.
+            val dirtyElsewhere = _panes.value.any { p -> p.tabs.any { it.id == path && it.isModified } }
+            val content = if (dirtyElsewhere) latestContent[path] ?: diskContent else diskContent
 
-            if (existingTab != null) {
-                // Tab is ALREADY OPEN in this pane: switch active focus and ensure model has content if not loaded yet
-                updatePane(targetPane.id) { pane ->
-                    pane.copy(activeTabId = path, activeLanguage = language)
-                }
-                withContext(Dispatchers.Main) {
-                    MythicBridge.openFile(webView, path, content, language, existingTab.isModified)
-                }
-                return@launch
+            if (!dirtyElsewhere) {
+                lastSavedContentHashes[path] = diskContent.hashCode()
+                lastSavedTimestamps[path] = file.lastModified()
             }
 
             updatePane(targetPane.id) { pane ->
-                pane.copy(
-                    tabs = pane.tabs + CrestTabItem(id = path, title = file.name, isModified = false),
-                    activeTabId = path,
-                    activeLanguage = language
-                )
+                if (existingTab != null) {
+                    pane.copy(activeTabId = path, activeLanguage = language)
+                } else {
+                    pane.copy(
+                        tabs = pane.tabs + CrestTabItem(id = path, title = file.name, isModified = dirtyElsewhere),
+                        activeTabId = path,
+                        activeLanguage = language
+                    )
+                }
             }
 
             withContext(Dispatchers.Main) {
-                MythicBridge.openFile(webView, path, content, language, false)
+                notePaneContent(path, content)
+                MythicBridge.openFile(webView, path, content, language, (existingTab?.isModified ?: false) || dirtyElsewhere)
+                markPathLoaded(webView, path)
             }
         }
     }
@@ -377,10 +470,15 @@ class MainViewModel : ViewModel() {
             lastSavedContentHashes.remove(tabId)
             lastSavedTimestamps.remove(tabId)
             inFlightSaves.remove(tabId)
+            latestContent.remove(tabId)
+            syncedContentHashes.remove(tabId)
         }
         MythicBridge.closeFile(webView, tabId)
+        forgetPathLoaded(webView, tabId)
 
-        if (newTabs.isEmpty() && _panes.value.size > 1) {
+        if (newTabs.isEmpty() && _panes.value.size > 1 && paneId != 0) {
+            // Closing the secondary pane's last tab collapses the split; the primary
+            // pane (id 0) stays open even when empty so editor ids never shift.
             closeSplitPane(paneId)
             return
         }
@@ -427,37 +525,43 @@ class MainViewModel : ViewModel() {
         val paneId = pendingClosePaneId
         val pane = _panes.value.firstOrNull { it.id == paneId }
         _pendingCloseTab.value = null
+        if (!MythicBridge.isEditorReady(webView)) {
+            _toastMessage.value = "Editor is still loading, please retry"
+            return
+        }
+
         if (pane?.activeTabId == tab.id) {
+            // The live buffer is the one on screen: read it directly.
             MythicBridge.getContent(webView) { content ->
-                viewModelScope.launch {
-                    val targetFile = File(tab.id)
-                    val writeResult = WorkspaceManager.writeFileContent(targetFile, content)
-                    withContext(Dispatchers.Main) {
-                        writeResult.onSuccess {
-                            lastSavedContentHashes[tab.id] = content.hashCode()
-                            lastSavedTimestamps[tab.id] = targetFile.lastModified()
-                            closeTab(tab.id, webView, paneId)
-                        }.onFailure { ex ->
-                            _toastMessage.value = "Save failed: ${ex.localizedMessage}"
-                        }
-                    }
-                }
+                persistAndCloseTab(tab.id, content, webView, paneId)
             }
         } else {
-            openFile(File(tab.id), webView, paneId)
-            MythicBridge.getContent(webView) { content ->
-                viewModelScope.launch {
-                    val targetFile = File(tab.id)
-                    val writeResult = WorkspaceManager.writeFileContent(targetFile, content)
-                    withContext(Dispatchers.Main) {
-                        writeResult.onSuccess {
-                            lastSavedContentHashes[tab.id] = content.hashCode()
-                            lastSavedTimestamps[tab.id] = targetFile.lastModified()
-                            closeTab(tab.id, webView, paneId)
-                        }.onFailure { ex ->
-                            _toastMessage.value = "Save failed: ${ex.localizedMessage}"
-                        }
-                    }
+            // Background tab: the WebView still shows another file, so reading it would
+            // save the WRONG content. Its buffer was captured when we left the tab.
+            val cached = latestContent[tab.id]
+            if (cached != null) {
+                persistAndCloseTab(tab.id, cached, webView, paneId)
+            } else {
+                openFile(File(tab.id), webView, paneId)
+                MythicBridge.getContent(webView) { content ->
+                    persistAndCloseTab(tab.id, content, webView, paneId)
+                }
+            }
+        }
+    }
+
+    private fun persistAndCloseTab(path: String, content: String, webView: WebView?, paneId: Int) {
+        viewModelScope.launch {
+            val targetFile = File(path)
+            val writeResult = WorkspaceManager.writeFileContent(targetFile, content)
+            withContext(Dispatchers.Main) {
+                writeResult.onSuccess {
+                    lastSavedContentHashes[path] = content.hashCode()
+                    lastSavedTimestamps[path] = targetFile.lastModified()
+                    notePaneContent(path, content)
+                    closeTab(path, webView, paneId)
+                }.onFailure { ex ->
+                    _toastMessage.value = "Save failed: ${ex.localizedMessage}"
                 }
             }
         }
@@ -469,9 +573,16 @@ class MainViewModel : ViewModel() {
         if (currentActive.isEmpty()) return
 
         val activeTab = pane.tabs.find { it.id == currentActive } ?: return
-        if (activeTab.isModified == isModified) return // ALREADY MATCHES: Avoid recomposition storm on every keystroke!
+        // Avoid a recomposition storm on every keystroke: skip only when every pane
+        // that has this file open already agrees on the dirty flag.
+        val alreadyConsistent = _panes.value.all { p ->
+            p.tabs.filter { it.id == currentActive }.all { it.isModified == isModified }
+        }
+        if (alreadyConsistent) return
 
-        updatePane(paneId) { p ->
+        // Dirty state belongs to the file, not to a single pane: the same document
+        // may be open in both split panes, and saving clears it everywhere.
+        updateAllPanes { p ->
             p.copy(
                 tabs = p.tabs.map { tab ->
                     if (tab.id == currentActive) tab.copy(isModified = isModified) else tab
@@ -563,13 +674,14 @@ class MainViewModel : ViewModel() {
         if (activeId.isEmpty()) return
         val activeTab = _openTabs.value.find { it.id == activeId } ?: return
         if (!activeTab.isModified) return
+        if (!MythicBridge.isEditorReady(webView)) return
 
         MythicBridge.getContent(webView) { content ->
             saveContent(context, activeId, content)
         }
     }
 
-    fun saveContent(context: Context, filePath: String, content: String) {
+    fun saveContent(context: Context, filePath: String, content: String, sourcePaneId: Int = _activePaneId.value) {
         inFlightSaves.add(filePath)
         viewModelScope.launch {
             val targetFile = File(filePath)
@@ -579,6 +691,11 @@ class MainViewModel : ViewModel() {
                 lastSavedContentHashes[filePath] = content.hashCode()
                 lastSavedTimestamps[filePath] = targetFile.lastModified()
                 inFlightSaves.remove(filePath)
+
+                // Disk and memory are now identical: refresh the canonical copy and
+                // push it to every other pane so no pane keeps stale text.
+                notePaneContent(filePath, content)
+                onContentSyncRequested?.invoke(filePath, content, sourcePaneId)
 
                 updateAllPanes { pane ->
                     pane.copy(
@@ -613,6 +730,10 @@ class MainViewModel : ViewModel() {
     fun requestSave(context: Context, webView: WebView?) {
         val currentActive = _activeTabId.value
         if (currentActive.isEmpty()) return
+        if (!MythicBridge.isEditorReady(webView)) {
+            _toastMessage.value = "Editor is still loading, please retry"
+            return
+        }
 
         MythicBridge.getContent(webView) { content ->
             saveContent(context, currentActive, content)
