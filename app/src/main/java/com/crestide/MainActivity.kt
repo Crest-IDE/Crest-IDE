@@ -9,13 +9,14 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.material3.*
 import com.crestide.icons.CrestIcons
@@ -35,7 +36,6 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -50,10 +50,14 @@ import com.crestide.core.permission.StoragePermissionHelper
 import com.crestide.core.platform.KeyboardHelper
 import com.crestide.core.settings.SettingsManager
 import com.crestide.editor.CrestEditorScreen
+import com.crestide.editor.EditorSurfaceLifecycle
 import com.crestide.editor.MythicBridge
 import com.crestide.runtime.RootfsManager
 import com.crestide.runtime.TerminalSessionManager
 import com.crestide.ui.EditorPaneState
+import com.crestide.ui.AdoptionPlan
+import com.crestide.ui.PaneKeyRouting
+import com.crestide.ui.SplitSash
 import com.crestide.ui.MainViewModel
 import com.crestide.ui.TerminalScreen
 import com.crestide.ui.ExtensionsScreen
@@ -115,12 +119,16 @@ class MainActivity : ComponentActivity() {
     private lateinit var rootfsManager: RootfsManager
     private lateinit var settingsManager: SettingsManager
     private var webView: WebView? = null
-    private val paneWebViews = mutableMapOf<Int, WebView?>()
+    /**
+     * The live editor surface per pane id.
+     *
+     * Compose's `mutableStateMapOf` because it is written from one pane's effects and
+     * read by another's (theme pushes, key routing, adoption). A plain map offered no
+     * guarantee that a reader saw a registration that already happened, which made a
+     * freshly reopened split intermittently route commands to the wrong pane.
+     */
+    private val paneWebViews = mutableStateMapOf<Int, WebView?>()
     private var onToggleCommandPalette: ((initialQuery: String) -> Unit)? = null
-
-    // Last known split state, read by teardown code that runs after composition.
-    @Volatile
-    private var latestPaneCount: Int = 1
 
     /**
      * Native canvas colour for every editor surface. Kept current from the active
@@ -285,12 +293,16 @@ class MainActivity : ComponentActivity() {
             // Only re-push theme tokens when the theme itself changes. Newly created
             // panes receive them from their bridge's onEditorReady callback, so keying
             // this on `panes` only added bridge traffic on every tab/split change.
-            LaunchedEffect(activeTheme) {
+            LaunchedEffect(activeTheme, paneWebViews.size) {
                 // Live preview changes the theme on every arrow key and each push costs
                 // a JS eval per pane, so settle briefly first. A new preview cancels
                 // this effect, which keeps the WebView tone in step with the Compose UI.
                 kotlinx.coroutines.delay(40)
                 val cssVars = activeTheme.mythicCssVarsJson()
+                // `paneWebViews.size` is part of the key: a surface that only becomes a
+                // pane *after* the theme was last pushed (a split opening, or the warm
+                // instance being adopted) booted with default tokens and kept them —
+                // that is the "secondary pane shows the default theme" report.
                 paneWebViews.values.filterNotNull().forEach { wv ->
                     MythicBridge.applyThemeCssVars(wv, cssVars)
                 }
@@ -377,6 +389,9 @@ class MainActivity : ComponentActivity() {
                 }
 
                 DisposableEffect(viewModel) {
+                    // Pane-targeted model operations resolve their surface here instead of
+                    // falling back to whichever pane happens to be focused.
+                    viewModel.webViewForPane = { id -> paneWebViews[id] }
                     viewModel.onContentSyncRequested = { path, content, sourcePaneId ->
                         viewModel.panes.value.forEach { paneState ->
                             if (paneState.id != sourcePaneId && paneState.tabs.any { it.id == path }) {
@@ -386,7 +401,10 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                     }
-                    onDispose { viewModel.onContentSyncRequested = null }
+                    onDispose {
+                        viewModel.onContentSyncRequested = null
+                        viewModel.webViewForPane = null
+                    }
                 }
 
                 val hideKeyboardForSidebar = {
@@ -414,9 +432,15 @@ class MainActivity : ComponentActivity() {
                 val activeLanguage by viewModel.activeLanguage.collectAsState()
 
                 LaunchedEffect(activePaneId, panes) {
-                    val activeWv = paneWebViews[activePaneId] ?: paneWebViews[0]
-                    webView = activeWv
-                    MythicBridge.setActiveWebView(activeWv)
+                    // Route to the *focused* pane only. The old `?: paneWebViews[0]`
+                    // fallback meant that while the secondary pane's WebView was not
+                    // registered yet, every key press and editor command was sent to
+                    // pane 0 — the "arrow keys move the other pane's cursor" bug.
+                    val activeWv = PaneKeyRouting.target(activePaneId) { paneWebViews[it] }
+                    if (activeWv != null) {
+                        webView = activeWv
+                        MythicBridge.setActiveWebView(activeWv)
+                    }
                 }
                 val showTerminal by viewModel.showTerminal.collectAsState()
                 val showSettings by viewModel.showSettings.collectAsState()
@@ -681,6 +705,21 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
+                // The soft keyboard follows the *Android view* focus, not our own
+                // "active pane" bookkeeping. When the focused pane changes (a tab tap,
+                // the pane's own onEditorFocus, or a split opening) hand real focus to
+                // that pane's WebView; otherwise it keeps typing into the pane that was
+                // focused last, which is how arrow keys landed in the primary editor
+                // while the secondary one looked selected.
+                LaunchedEffect(activePaneId, activeFocus) {
+                    if (activeFocus != ActiveFocus.MONACO) return@LaunchedEffect
+                    val target = PaneKeyRouting.target(activePaneId) { paneWebViews[it] }
+                        ?: return@LaunchedEffect
+                    if (!target.hasFocus()) {
+                        target.requestFocus()
+                    }
+                }
+
                 Box(modifier = Modifier.fillMaxSize()) {
                     ModalNavigationDrawer(
                         drawerState = drawerState,
@@ -785,14 +824,25 @@ class MainActivity : ComponentActivity() {
                                             }
                                         }
                                     },
+                                    // The top bar is outside both panes, so it must resolve the
+                                    // focused pane's surface; the captured `webView` can lag one
+                                    // recomposition behind a focus change (saving/undoing the other
+                                    // pane was the visible symptom).
                                     onSaveClick = {
-                                        viewModel.requestSave(context, webView)
+                                        viewModel.requestSave(
+                                            context,
+                                            PaneKeyRouting.target(activePaneId) { paneWebViews[it] } ?: webView
+                                        )
                                     },
                                     onUndoClick = {
-                                        MythicBridge.undo(webView)
+                                        MythicBridge.undo(
+                                            PaneKeyRouting.target(activePaneId) { paneWebViews[it] } ?: webView
+                                        )
                                     },
                                     onRedoClick = {
-                                        MythicBridge.redo(webView)
+                                        MythicBridge.redo(
+                                            PaneKeyRouting.target(activePaneId) { paneWebViews[it] } ?: webView
+                                        )
                                     },
                                     onExtensionsClick = {
                                         viewModel.setShowExtensions(true)
@@ -927,20 +977,54 @@ class MainActivity : ComponentActivity() {
                                                 // surface became the live pane (and vice versa).
                                                 val isLive = asLivePane
                                                 val paneId = livePane.id
+                                                // Read inside the bridge callbacks, which are installed once on
+                                                // the WebView's JS interface and therefore outlive this
+                                                // composition: they must see the *current* mode, not the one the
+                                                // surface was created with.
+                                                val isLiveState = rememberUpdatedState(asLivePane)
+                                                val paneIdState = rememberUpdatedState(livePane.id)
 
                                                 var prewarmState by remember { mutableStateOf(SecondaryPrewarmState.IDLE) }
                                                 var editorBooted by remember { mutableStateOf(false) }
                                                 var bootContent by remember { mutableStateOf<String?>(null) }
                                                 var ghostTimedOut by remember { mutableStateOf(false) }
+                                                // The surface's WebView, in both modes. `onWebViewCreated` only
+                                                // runs once (it lives in the WebView's own `remember`), so this is
+                                                // the only reliable handle after the surface is moved onto screen.
+                                                var surfaceWebView by remember { mutableStateOf<WebView?>(null) }
 
-                                                val paneBridge = remember(isLive, paneId) {
+                                                // Deliberately remembers no keys: the JS interface
+                                                // (`addJavascriptInterface`) is installed once, when the WebView
+                                                // is created, so JS keeps calling *this* instance forever. Keying
+                                                // the bridge on the mode meant parking -> live swapped in a bridge
+                                                // the WebView never bound, which silently dropped saves, dirty
+                                                // tracking and content sync for an adopted split pane.
+                                                val paneBridge = remember {
                                                     MythicBridge(
                                                         context = context.applicationContext,
                                                         onReadyCallback = {
                                                             // Readiness is signalled last, after any queued file has been
                                                             // mounted into the buffer.
-                                                            if (isLive) {
+                                                            if (isLiveState.value) {
                                                                 editorBooted = true
+                                                                // A lazily created pane (no warm instance: watchdog
+                                                                // expired, first split) boots the editor runtime with
+                                                                // *default* settings/theme. Push the real ones, exactly
+                                                                // like the parked surface's boot does.
+                                                                surfaceWebView?.let { wv ->
+                                                                    runCatching {
+                                                                        MythicBridge.applySettings(
+                                                                            wv,
+                                                                            settingsManager.getSettingsJsonObject()
+                                                                        )
+                                                                        MythicBridge.applyThemeCssVars(
+                                                                            wv,
+                                                                            extensionSystem.themeRegistry
+                                                                                .resolve(currentThemeIdState.value)
+                                                                                .mythicCssVarsJson()
+                                                                        )
+                                                                    }
+                                                                }
                                                             } else {
                                                                 // Mirrored on the (stable) slot: adoption is driven from
                                                                 // outside this scope.
@@ -953,19 +1037,22 @@ class MainActivity : ComponentActivity() {
                                                         },
                                                         onContentChangedCallback = { _ ->
                                                             // Only the live pane reports edits; the parked one must not.
-                                                            if (isLive) {
-                                                                if (viewModel.activePaneId.value == paneId) {
-                                                                    viewModel.markActiveTabModified(true, paneId)
+                                                            if (isLiveState.value) {
+                                                                val currentPaneId = paneIdState.value
+                                                                if (viewModel.activePaneId.value == currentPaneId) {
+                                                                    viewModel.markActiveTabModified(true, currentPaneId)
                                                                 }
-                                                                schedulePaneContentSync(paneId)
+                                                                schedulePaneContentSync(currentPaneId)
                                                             }
                                                         },
                                                         onSaveRequestedCallback = { content ->
-                                                            if (isLive) {
+                                                            if (isLiveState.value) {
+                                                                val currentPaneId = paneIdState.value
                                                                 val path = viewModel.panes.value
-                                                                    .firstOrNull { it.id == paneId }?.activeTabId.orEmpty()
+                                                                    .firstOrNull { it.id == currentPaneId }
+                                                                    ?.activeTabId.orEmpty()
                                                                 if (path.isNotEmpty()) {
-                                                                    viewModel.saveContent(context, path, content, paneId)
+                                                                    viewModel.saveContent(context, path, content, currentPaneId)
                                                                 }
                                                             }
                                                         }
@@ -977,7 +1064,11 @@ class MainActivity : ComponentActivity() {
                                                     // synchronously from its own `remember`, so a SideEffect would install
                                                     // this one composition too late.
                                                     slot.onWebViewCreated = { wv ->
+                                                        // Republished by every (re)appearance of the parking slot, so
+                                                        // adoption never holds an instance that was disposed and
+                                                        // recreated in between.
                                                         slot.webView = wv
+                                                        surfaceWebView = wv
                                                         // A surface parked after an earlier split is still booted: keep its
                                                         // readiness instead of demoting it (that would re-boot on Split).
                                                         val next = SecondaryPrewarmState.afterSurfaceCreated(slot.ready)
@@ -1017,12 +1108,17 @@ class MainActivity : ComponentActivity() {
                                                             // A fresh surface has an empty buffer, so any loaded-path
                                                             // bookkeeping for it is stale.
                                                             viewModel.forgetAllPathsLoaded(wv)
-                                                            if (isLive) {
+                                                            surfaceWebView = wv
+                                                            if (isLiveState.value) {
                                                                 paneWebViews[paneId] = wv
                                                                 if (viewModel.activePaneId.value == paneId) {
                                                                     webView = wv
                                                                     MythicBridge.setActiveWebView(wv)
                                                                 }
+                                                                // Binding the instance marks the bridge ready for JS,
+                                                                // which flushes the file queued below instead of
+                                                                // leaving it in `pendingOpenFiles` until the next
+                                                                // `onEditorReady` (that only ever fires once).
                                                                 paneBridge.setWebView(wv)
                                                                 val path = livePane.activeTabId
                                                                 if (path.isNotEmpty()) {
@@ -1040,9 +1136,10 @@ class MainActivity : ComponentActivity() {
                                                         bridge = paneBridge,
                                                         backgroundColor = editorBackgroundColor,
                                                         onEditorFocus = {
-                                                            if (isLive) {
-                                                                viewModel.setActivePane(paneId)
-                                                                paneWebViews[paneId]?.let { focused ->
+                                                            if (isLiveState.value) {
+                                                                val currentPaneId = paneIdState.value
+                                                                viewModel.setActivePane(currentPaneId)
+                                                                paneWebViews[currentPaneId]?.let { focused ->
                                                                     webView = focused
                                                                     MythicBridge.setActiveWebView(focused)
                                                                 }
@@ -1052,16 +1149,54 @@ class MainActivity : ComponentActivity() {
                                                         onWebViewDestroyed = { destroyed ->
                                                             // Exactly-once cleanup: the registry entry and the warm slot are
                                                             // dropped here, whichever mode this surface was in.
-                                                            if (paneWebViews[paneId] === destroyed) {
-                                                                paneWebViews.remove(paneId)
-                                                            }
+                                                            paneWebViews.entries
+                                                                .filter { it.value === destroyed }
+                                                                .forEach { paneWebViews.remove(it.key) }
                                                             if (slot.webView === destroyed) {
                                                                 slot.forget(destroyed)
+                                                            }
+                                                            if (surfaceWebView === destroyed) {
+                                                                surfaceWebView = null
                                                             }
                                                         }
                                                     )
 
                                                     if (isLive) {
+                                                        // Re-register whenever the surface becomes the live pane.
+                                                        //
+                                                        // `onWebViewCreated` fires exactly once per WebView, so it
+                                                        // cannot do this for a surface that was created while
+                                                        // parked (the common case: pre-warmed) or that was already
+                                                        // live before this composition. Without it, reopening a
+                                                        // split left `paneWebViews[1]` empty, so nothing could
+                                                        // open its file, sync its theme or route keys to it — the
+                                                        // pane came up blank until the user tapped it.
+                                                        LaunchedEffect(isLive, paneId) {
+                                                            if (!isLive) return@LaunchedEffect
+                                                            val wv = surfaceWebView ?: return@LaunchedEffect
+                                                            paneWebViews[paneId] = wv
+                                                            paneBridge.setWebView(wv)
+                                                            if (viewModel.activePaneId.value == paneId) {
+                                                                webView = wv
+                                                                MythicBridge.setActiveWebView(wv)
+                                                            }
+                                                            // Only mount when this surface does not already hold
+                                                            // the file. This is the blank-pane guard: remounting a
+                                                            // surface that already shows the buffer resets it, and
+                                                            // mounting one that was never re-created leaves it
+                                                            // empty. `openFile` re-reads disk (or the dirty
+                                                            // canonical copy) when the mount is genuinely needed.
+                                                            val path = viewModel.panes.value
+                                                                .firstOrNull { it.id == paneId }?.activeTabId.orEmpty()
+                                                            if (AdoptionPlan.mustMountOnActivation(
+                                                                    path,
+                                                                    viewModel.isBufferShowing(wv, path)
+                                                                )
+                                                            ) {
+                                                                viewModel.openFile(File(path), wv, paneId)
+                                                            }
+                                                        }
+
                                                         // Read from the model, never from the parameter: those
                                                         // two branches draw opaque placeholders over the editor,
                                                         // and acting on a stale pane value blanks the whole pane
@@ -1106,14 +1241,15 @@ class MainActivity : ComponentActivity() {
                                         val splitActive = panes.size > 1
                                         LaunchedEffect(splitActive) {
                                             if (!splitActive) {
-                                                // Collapsed: whatever got promoted has been merged back
-                                                // into pane 0 and the split's surface is disposed by
-                                                // composition. Forget the instance so the next Split
-                                                // parks a fresh, warm one instead of adopting a WebView
-                                                // that no longer exists.
-                                                secondaryPrewarm.webView = null
-                                                secondaryPrewarm.ready = false
-                                                secondaryPrewarm.state = SecondaryPrewarmState.IDLE
+                                                // Collapsed: the merged-in tabs now live in pane 0, and
+                                                // the split surface is moved straight back into the
+                                                // parking slot — it is *not* necessarily destroyed.
+                                                //
+                                                // Forgetting it here (as this used to) threw away a
+                                                // perfectly warm, still-alive WebView and forced the
+                                                // next Split to boot a new one, which is what made a
+                                                // reopened split come up blank. Only
+                                                // `onWebViewDestroyed` drops the instance now.
                                                 return@LaunchedEffect
                                             }
                                             val pane = viewModel.panes.value.firstOrNull { it.id != 0 }
@@ -1122,13 +1258,29 @@ class MainActivity : ComponentActivity() {
                                             // (the parked surface is disposed/moved while this effect
                                             // runs), so poll briefly instead of racing it.
                                             var polled: WebView? = secondaryPrewarm.warmWebView()
+                                                ?.takeUnless { EditorSurfaceLifecycle.isDestroyed(it) }
                                             var attempt = 0
                                             while (polled == null && attempt < 20) {
                                                 attempt++
                                                 kotlinx.coroutines.delay(50)
                                                 polled = secondaryPrewarm.warmWebView()
+                                                    ?.takeUnless { EditorSurfaceLifecycle.isDestroyed(it) }
                                             }
-                                            val adopted = polled
+                                            // Handle the instance the parking slot publishes a frame
+                                            // later too: adoption used to miss it entirely and nothing
+                                            // ever applied settings/theme to the pane that got it.
+                                            var adopted = polled
+                                            var waited = 0
+                                            while (adopted == null && waited < 20) {
+                                                waited++
+                                                kotlinx.coroutines.delay(50)
+                                                // Pane registration is the signal the live surface
+                                                // published itself; do not require `ready` here, or a
+                                                // warning-free but slow boot never receives the settings
+                                                // and theme pushes and shows the default theme.
+                                                adopted = (paneWebViews[pane.id] ?: secondaryPrewarm.webView)
+                                                    ?.takeUnless { EditorSurfaceLifecycle.isDestroyed(it) }
+                                            }
                                             if (adopted != null) {
                                                 // Push everything a fresh pane would have been given,
                                                 // *before* the layout shows it: settings, theme tokens and
@@ -1144,19 +1296,25 @@ class MainActivity : ComponentActivity() {
                                                         .resolve(themeId).mythicCssVarsJson()
                                                 )
                                                 val path = pane.activeTabId
-                                                if (path.isNotEmpty()) {
-                                                    val canonical = viewModel.cachedContent(path)
-                                                    if (viewModel.isBufferShowing(adopted, path) && canonical != null) {
-                                                        // Already on this file: only make its buffer match
-                                                        // the canonical one (never disk, that would drop
-                                                        // unsaved edits made in pane 0).
-                                                        MythicBridge.syncExternalContent(adopted, path, canonical)
-                                                    } else {
-                                                        // Showing something else, or nothing yet: mount the
-                                                        // file properly instead of replacing a foreign
-                                                        // buffer behind the editor's back.
+                                                val canonical = viewModel.cachedContent(path)
+                                                when (
+                                                    AdoptionPlan.plan(
+                                                        path = path,
+                                                        isBufferShowing = viewModel.isBufferShowing(adopted, path),
+                                                        hasCanonicalContent = canonical != null
+                                                    )
+                                                ) {
+                                                    AdoptionPlan.Step.Nothing -> Unit
+                                                    // Already on this file: only make its buffer match the
+                                                    // canonical one (never disk, that would drop unsaved
+                                                    // edits made in pane 0).
+                                                    AdoptionPlan.Step.SyncExistingBuffer ->
+                                                        MythicBridge.syncExternalContent(adopted, path, canonical!!)
+                                                    // Showing something else, or nothing yet: mount the file
+                                                    // properly instead of replacing a foreign buffer behind
+                                                    // the editor's back.
+                                                    AdoptionPlan.Step.OpenFile ->
                                                         viewModel.openFile(File(path), adopted, pane.id)
-                                                    }
                                                 }
                                                 // Nothing is hidden any more: resume the runtime that
                                                 // was idled while parked.
@@ -1167,8 +1325,14 @@ class MainActivity : ComponentActivity() {
                                             // routed to the pane the user just opened.
                                             (adopted ?: paneWebViews[pane.id])?.let { target ->
                                                 paneWebViews[pane.id] = target
-                                                webView = target
-                                                MythicBridge.setActiveWebView(target)
+                                                // Only steal focus when the split really focuses this
+                                                // pane. Blindly activating it here sent every key press
+                                                // of a freshly opened split to the secondary pane even
+                                                // when pane 0 kept the focus ring.
+                                                if (viewModel.activePaneId.value == pane.id) {
+                                                    webView = target
+                                                    MythicBridge.setActiveWebView(target)
+                                                }
                                             }
                                         }
 
@@ -1222,78 +1386,18 @@ class MainActivity : ComponentActivity() {
                                             var isSashDragging by remember { mutableStateOf(false) }
                                             val density = LocalDensity.current
                                             val isSideBySide = LocalConfiguration.current.screenWidthDp >= 600
-                                            val totalAxisPx = (if (isSideBySide) splitAreaSize.width
-                                                else splitAreaSize.height).toFloat().coerceAtLeast(1f)
-                                            // Keep both panes usable instead of a fixed 25% clamp:
-                                            // on a phone 25% is barely three lines of code.
+                                            // Read through State objects inside the gesture handler: keying
+                                            // pointerInput on the measured size restarted the detector on the
+                                            // first layout pass and cancelled every drag that just began.
+                                            val totalAxisPxState = rememberUpdatedState(
+                                                (if (isSideBySide) splitAreaSize.width else splitAreaSize.height)
+                                                    .toFloat()
+                                            )
                                             val minPanePx = with(density) { 140.dp.toPx() }
-                                            val minFraction = (minPanePx / totalAxisPx).coerceIn(0.12f, 0.4f)
-                                            val maxFraction = 1f - minFraction
 
                                                 @Composable
                                                 fun RenderSplitPane(pane: com.crestide.ui.EditorPaneState, paneModifier: Modifier) {
                                                     val isPaneActive = pane.id == activePaneId
-                                                    // Generation of the surface whose editor has finished
-                                                    // booting; drives the split splash ghost below.
-                                                    var editorReadyGeneration by remember { mutableStateOf(-1) }
-                                                    val paneBridge = if (pane.id == 0) {
-                                                        mythicBridge
-                                                    } else {
-                                                        remember(pane.id) {
-                                                            MythicBridge(
-                                                                context = context.applicationContext,
-                                                                onReadyCallback = {
-                                                                    val pwv = paneWebViews[pane.id]
-                                                                    MythicBridge.applySettings(pwv, settingsManager.getSettingsJsonObject())
-                                                                    val currentThemeId = currentThemeIdState.value
-                                                                    MythicBridge.applyThemeCssVars(
-                                                                        pwv,
-                                                                        extensionSystem.themeRegistry.resolve(currentThemeId).mythicCssVarsJson()
-                                                                    )
-                                                                    val currentPane = viewModel.panes.value.firstOrNull { it.id == pane.id }
-                                                                    val activePath = currentPane?.activeTabId.orEmpty()
-                                                                    if (activePath.isNotEmpty()) {
-                                                                        viewModel.openFile(File(activePath), pwv, pane.id)
-                                                                    }
-                                                                    // Reveal the real surface: it now holds a mounted
-                                                                    // editor, so the ghost can fade away onto it.
-                                                                    editorReadyGeneration = currentPane?.editorGeneration ?: 0
-                                                                },
-                                                                onContentChangedCallback = { _ ->
-                                                                    // Background panes only fire here as echo of a
-                                                                    // programmatic sync, so they must not report edits.
-                                                                    if (activePaneId == pane.id) {
-                                                                        viewModel.markActiveTabModified(true, pane.id)
-                                                                    }
-                                                                    schedulePaneContentSync(pane.id)
-                                                                },
-                                                                onSaveRequestedCallback = { content ->
-                                                                    val currentPane = viewModel.panes.value.firstOrNull { it.id == pane.id }
-                                                                    val activePath = currentPane?.activeTabId.orEmpty()
-                                                                    if (activePath.isNotEmpty()) {
-                                                                        viewModel.saveContent(context, activePath, content, pane.id)
-                                                                    }
-                                                                }
-                                                            )
-                                                        }
-                                                    }
-
-                                                    DisposableEffect(pane.id) {
-                                                        onDispose {
-                                                            if (pane.id != 0) {
-                                                                // CrestEditorScreen owns and destroys its
-                                                                // own WebView; this only drops the registry
-                                                                // entry so a destroyed instance can never be
-                                                                // focused or read again. Staying split means
-                                                                // this pane is merely re-keyed (new surface),
-                                                                // not torn down.
-                                                                if (latestPaneCount <= 1) {
-                                                                    paneWebViews.remove(pane.id)
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-
                                                     Column(
                                                         // No accent ring: VS Code separates groups with
                                                         // `editorGroup.border` on the sash and dims the
@@ -1346,107 +1450,116 @@ class MainActivity : ComponentActivity() {
                                                     .fillMaxSize()
                                                     .onSizeChanged { splitAreaSize = it }
                                             ) {
-                                                // VS Code's sash: a thin `editorGroup.border` seam that
-                                                // only turns accent-coloured while being dragged. The drag
-                                                // detector is axis-aware so vertical editor scrolling that
-                                                // starts near the seam is not hijacked.
-                                                val sashDragModifier = Modifier
-                                                    .then(
-                                                        if (isSideBySide) {
-                                                            Modifier.pointerInput(totalAxisPx, minFraction, maxFraction) {
-                                                                detectHorizontalDragGestures(
-                                                                    onDragStart = { isSashDragging = true },
-                                                                    onDragEnd = { isSashDragging = false },
-                                                                    onDragCancel = { isSashDragging = false }
-                                                                ) { change, dragAmount ->
-                                                                    change.consume()
-                                                                    splitFraction = (splitFraction + dragAmount / totalAxisPx)
-                                                                        .coerceIn(minFraction, maxFraction)
+                                                // VS Code's sash. It owns a real 12 dp slot *between* the
+                                                // panes instead of being an invisible strip overlaid on
+                                                // them: the editor panes are real Android WebViews, so an
+                                                // overlay never received the touch at all — that was why
+                                                // dragging the divider did nothing.
+                                                val sashModifier = Modifier
+                                                    .pointerInput(isSideBySide) {
+                                                        var lastTapUpTime = 0L
+                                                        awaitEachGesture {
+                                                            val down = awaitFirstDown(requireUnconsumed = false)
+                                                            val bounds = SplitSash.fractionBounds(
+                                                                totalAxisPxState.value,
+                                                                minPanePx
+                                                            )
+                                                            // Not measured yet: never start a drag that
+                                                            // would be scaled by a 1 px axis.
+                                                            if (bounds != null) {
+                                                                val dragOrigin = down.position
+                                                                var dragging = false
+                                                                var up = false
+                                                                while (!up) {
+                                                                    val event = awaitPointerEvent()
+                                                                    val change = event.changes.firstOrNull {
+                                                                        it.id == down.id
+                                                                    } ?: break
+                                                                    if (change.changedToUpIgnoreConsumed()) {
+                                                                        up = true
+                                                                        continue
+                                                                    }
+                                                                    // Only the axis the sash moves along counts, so a
+                                                                    // slightly diagonal finger still resizes.
+                                                                    val delta = if (isSideBySide) {
+                                                                        change.positionChange().x
+                                                                    } else {
+                                                                        change.positionChange().y
+                                                                    }
+                                                                    if (!dragging) {
+                                                                        val travelled = if (isSideBySide) {
+                                                                            kotlin.math.abs(change.position.x - dragOrigin.x)
+                                                                        } else {
+                                                                            kotlin.math.abs(change.position.y - dragOrigin.y)
+                                                                        }
+                                                                        if (travelled > viewConfiguration.touchSlop) {
+                                                                            dragging = true
+                                                                            isSashDragging = true
+                                                                        }
+                                                                    }
+                                                                    if (dragging && delta != 0f) {
+                                                                        change.consume()
+                                                                        splitFraction = SplitSash.applyDrag(
+                                                                            splitFraction,
+                                                                            delta,
+                                                                            totalAxisPxState.value,
+                                                                            bounds
+                                                                        )
+                                                                    }
                                                                 }
-                                                            }
-                                                        } else {
-                                                            Modifier.pointerInput(totalAxisPx, minFraction, maxFraction) {
-                                                                detectVerticalDragGestures(
-                                                                    onDragStart = { isSashDragging = true },
-                                                                    onDragEnd = { isSashDragging = false },
-                                                                    onDragCancel = { isSashDragging = false }
-                                                                ) { change, dragAmount ->
-                                                                    change.consume()
-                                                                    splitFraction = (splitFraction + dragAmount / totalAxisPx)
-                                                                        .coerceIn(minFraction, maxFraction)
+                                                                if (dragging) {
+                                                                    isSashDragging = false
+                                                                } else {
+                                                                    // Double-tap resets 50/50, like VS Code.
+                                                                    val now = System.currentTimeMillis()
+                                                                    if (now - lastTapUpTime <= viewConfiguration.doubleTapTimeoutMillis) {
+                                                                        splitFraction = SplitSash.RESET_FRACTION
+                                                                        lastTapUpTime = 0L
+                                                                    } else {
+                                                                        lastTapUpTime = now
+                                                                    }
                                                                 }
                                                             }
                                                         }
-                                                    )
-                                                    // Double-tap resets 50/50, like VS Code's sash reset.
-                                                    .pointerInput(isSideBySide) {
-                                                        detectTapGestures(onDoubleTap = { splitFraction = 0.5f })
                                                     }
 
                                                 if (isSideBySide) {
-                                                    Box(modifier = Modifier.fillMaxSize()) {
-                                                        Row(modifier = Modifier.fillMaxSize()) {
-                                                            RenderSplitPane(
-                                                                pane = panes[0],
-                                                                paneModifier = Modifier.fillMaxHeight().weight(splitFraction)
-                                                            )
-                                                            RenderSplitPane(
-                                                                pane = panes[1],
-                                                                paneModifier = Modifier.fillMaxHeight().weight(1f - splitFraction)
-                                                            )
-                                                        }
-                                                        // Invisible 24dp hit area centred on the 1dp seam,
-                                                        // so the draggable area is finger-sized without adding
-                                                        // a fat gap between the panes.
-                                                        val seamCenterPx = (totalAxisPx * splitFraction) - with(density) { 12.dp.toPx() }
-                                                        Box(
-                                                            modifier = sashDragModifier
-                                                                .offset { IntOffset(seamCenterPx.roundToInt(), 0) }
-                                                                .fillMaxHeight()
-                                                                .width(24.dp),
-                                                            contentAlignment = Alignment.Center
-                                                        ) {
-                                                            Box(
-                                                                modifier = Modifier
-                                                                    .fillMaxHeight()
-                                                                    .width(if (isSashDragging) 3.dp else 1.dp)
-                                                                    .background(
-                                                                        if (isSashDragging) colors.sashHoverBorder
-                                                                        else colors.editorGroupBorder
-                                                                    )
-                                                            )
-                                                        }
+                                                    Row(modifier = Modifier.fillMaxSize()) {
+                                                        RenderSplitPane(
+                                                            pane = panes[0],
+                                                            paneModifier = Modifier.fillMaxHeight().weight(splitFraction)
+                                                        )
+                                                        SashSeam(
+                                                            modifier = sashModifier,
+                                                            thickness = Modifier.width(SplitSash.SASH_SIZE_DP.dp),
+                                                            lineThickness = if (isSashDragging) 3.dp else 1.dp,
+                                                            vertical = true,
+                                                            color = if (isSashDragging) colors.sashHoverBorder
+                                                            else colors.editorGroupBorder
+                                                        )
+                                                        RenderSplitPane(
+                                                            pane = panes[1],
+                                                            paneModifier = Modifier.fillMaxHeight().weight(1f - splitFraction)
+                                                        )
                                                     }
                                                 } else {
-                                                    Box(modifier = Modifier.fillMaxSize()) {
-                                                        Column(modifier = Modifier.fillMaxSize()) {
-                                                            RenderSplitPane(
-                                                                pane = panes[0],
-                                                                paneModifier = Modifier.fillMaxWidth().weight(splitFraction)
-                                                            )
-                                                            RenderSplitPane(
-                                                                pane = panes[1],
-                                                                paneModifier = Modifier.fillMaxWidth().weight(1f - splitFraction)
-                                                            )
-                                                        }
-                                                        val seamCenterPx = (totalAxisPx * splitFraction) - with(density) { 12.dp.toPx() }
-                                                        Box(
-                                                            modifier = sashDragModifier
-                                                                .offset { IntOffset(0, seamCenterPx.roundToInt()) }
-                                                                .fillMaxWidth()
-                                                                .height(24.dp),
-                                                            contentAlignment = Alignment.Center
-                                                        ) {
-                                                            Box(
-                                                                modifier = Modifier
-                                                                    .fillMaxWidth()
-                                                                    .height(if (isSashDragging) 3.dp else 1.dp)
-                                                                    .background(
-                                                                        if (isSashDragging) colors.sashHoverBorder
-                                                                        else colors.editorGroupBorder
-                                                                    )
-                                                            )
-                                                        }
+                                                    Column(modifier = Modifier.fillMaxSize()) {
+                                                        RenderSplitPane(
+                                                            pane = panes[0],
+                                                            paneModifier = Modifier.fillMaxWidth().weight(splitFraction)
+                                                        )
+                                                        SashSeam(
+                                                            modifier = sashModifier,
+                                                            thickness = Modifier.height(SplitSash.SASH_SIZE_DP.dp),
+                                                            lineThickness = if (isSashDragging) 3.dp else 1.dp,
+                                                            vertical = false,
+                                                            color = if (isSashDragging) colors.sashHoverBorder
+                                                            else colors.editorGroupBorder
+                                                        )
+                                                        RenderSplitPane(
+                                                            pane = panes[1],
+                                                            paneModifier = Modifier.fillMaxWidth().weight(1f - splitFraction)
+                                                        )
                                                     }
                                                 }
                                             }
@@ -1522,6 +1635,18 @@ class MainActivity : ComponentActivity() {
                                         }
                                     },
                                     onKeyClick = { key ->
+                                        // The extra-keys toolbar sits outside both panes, so the
+                                        // captured `webView` can lag behind the pane the user is
+                                        // typing in (focus changes while a surface is still being
+                                        // registered). Resolve the focused pane's surface first:
+                                        // otherwise arrow keys landed in pane 0 and moved the
+                                        // *primary* cursor while the secondary editor looked focused.
+                                        val keyTarget = PaneKeyRouting.target(
+                                            viewModel.activePaneId.value
+                                        ) { id -> paneWebViews[id] }
+                                            // Single-pane layouts keep their only surface in
+                                            // `webView`; the split never falls back across panes.
+                                            ?: webView
                                         val quickPickHandled = when (key) {
                                             "\u001b" -> QuickPickNavBridge.dispatch(android.view.KeyEvent.KEYCODE_ESCAPE)
                                             "\u001b[A" -> QuickPickNavBridge.dispatch(android.view.KeyEvent.KEYCODE_DPAD_UP)
@@ -1534,21 +1659,21 @@ class MainActivity : ComponentActivity() {
                                                 TerminalSessionManager.activeSession?.write(key)
                                             } else {
                                                 when (key) {
-                                                    "\u001b" -> MythicBridge.handleKey(webView, "ESCAPE", isCtrlActive, isAltActive)
-                                                    "\t" -> MythicBridge.handleKey(webView, "TAB", isCtrlActive, isAltActive)
-                                                    "\u001b[1~" -> MythicBridge.handleKey(webView, "HOME", isCtrlActive, isAltActive)
-                                                    "\u001b[4~" -> MythicBridge.handleKey(webView, "END", isCtrlActive, isAltActive)
-                                                    "\u001b[5~" -> MythicBridge.handleKey(webView, "PGUP", isCtrlActive, isAltActive)
-                                                    "\u001b[6~" -> MythicBridge.handleKey(webView, "PGDN", isCtrlActive, isAltActive)
-                                                    "\u001b[A" -> MythicBridge.handleKey(webView, "UP", isCtrlActive, isAltActive)
-                                                    "\u001b[B" -> MythicBridge.handleKey(webView, "DOWN", isCtrlActive, isAltActive)
-                                                    "\u001b[C" -> MythicBridge.handleKey(webView, "RIGHT", isCtrlActive, isAltActive)
-                                                    "\u001b[D" -> MythicBridge.handleKey(webView, "LEFT", isCtrlActive, isAltActive)
+                                                    "\u001b" -> MythicBridge.handleKey(keyTarget, "ESCAPE", isCtrlActive, isAltActive)
+                                                    "\t" -> MythicBridge.handleKey(keyTarget, "TAB", isCtrlActive, isAltActive)
+                                                    "\u001b[1~" -> MythicBridge.handleKey(keyTarget, "HOME", isCtrlActive, isAltActive)
+                                                    "\u001b[4~" -> MythicBridge.handleKey(keyTarget, "END", isCtrlActive, isAltActive)
+                                                    "\u001b[5~" -> MythicBridge.handleKey(keyTarget, "PGUP", isCtrlActive, isAltActive)
+                                                    "\u001b[6~" -> MythicBridge.handleKey(keyTarget, "PGDN", isCtrlActive, isAltActive)
+                                                    "\u001b[A" -> MythicBridge.handleKey(keyTarget, "UP", isCtrlActive, isAltActive)
+                                                    "\u001b[B" -> MythicBridge.handleKey(keyTarget, "DOWN", isCtrlActive, isAltActive)
+                                                    "\u001b[C" -> MythicBridge.handleKey(keyTarget, "RIGHT", isCtrlActive, isAltActive)
+                                                    "\u001b[D" -> MythicBridge.handleKey(keyTarget, "LEFT", isCtrlActive, isAltActive)
                                                     else -> {
                                                         if (isCtrlActive || isAltActive) {
-                                                            MythicBridge.handleKey(webView, key, isCtrlActive, isAltActive)
+                                                            MythicBridge.handleKey(keyTarget, key, isCtrlActive, isAltActive)
                                                         } else {
-                                                            MythicBridge.typeText(webView, key)
+                                                            MythicBridge.typeText(keyTarget, key)
                                                         }
                                                     }
                                                 }
@@ -1563,7 +1688,7 @@ class MainActivity : ComponentActivity() {
                                             isAltActive = false
                                             TerminalSessionManager.activeClient?.isAltActive = false
                                         }
-                                        MythicBridge.setModifiers(webView, isCtrlActive, isAltActive)
+                                        MythicBridge.setModifiers(keyTarget, isCtrlActive, isAltActive)
                                     }
                                 )
                                 CrestStatusBar(
@@ -1811,5 +1936,39 @@ private fun EmptyEditorPlaceholder(colors: com.crestide.ui.theme.CrestColors) {
                 fontSize = 12.sp
             )
         }
+    }
+}
+
+/**
+ * The split editor's draggable sash.
+ *
+ * It is a real sibling in the layout (inside the Row/Column between the two panes),
+ * not an overlay: the panes host Android WebViews, which are real platform views and
+ * consume touches before Compose's pointer input can see them, so an overlaid hit
+ * strip silently received nothing.
+ *
+ * The visible line is thin (`editorGroup.border`); the surrounding slot is the finger
+ * target. Nothing is drawn inside the slot, so the theme background shows through.
+ */
+@Composable
+private fun SashSeam(
+    modifier: Modifier,
+    thickness: Modifier,
+    lineThickness: androidx.compose.ui.unit.Dp,
+    vertical: Boolean,
+    color: androidx.compose.ui.graphics.Color
+) {
+    Box(
+        modifier = modifier
+            .then(thickness)
+            .then(if (vertical) Modifier.fillMaxHeight() else Modifier.fillMaxWidth()),
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .then(if (vertical) Modifier.fillMaxHeight().width(lineThickness)
+                else Modifier.fillMaxWidth().height(lineThickness))
+                .background(color)
+        )
     }
 }
