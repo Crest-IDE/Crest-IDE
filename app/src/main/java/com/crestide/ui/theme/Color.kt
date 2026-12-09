@@ -23,6 +23,7 @@ data class CrestColors(
 
     // Borders & dividers
     val border: Color = Color(0xFF333333),               // panel.border
+    val tabBorder: Color = Color(0xFF252526),            // tab.border / tab.divider
     val editorGroupBorder: Color = Color(0xFF444444),    // editorGroup.border
     val sashHoverBorder: Color = Color(0xFF007ACC),      // sash.hoverBorder (drag feedback only)
     val widgetBorder: Color = Color(0xFF383838),         // editorWidget.border
@@ -105,6 +106,7 @@ data class CrestColors(
                 tabActiveBg = pick("tab.activeBackground", "editor.background", fallback = bg),
                 tabInactiveBg = pick("tab.inactiveBackground", fallback = header),
                 border = pick("panel.border", "contrastBorder", fallback = base.border),
+                tabBorder = pick("tab.border", "tab.divider", fallback = base.tabBorder),
                 editorGroupBorder = pick("editorGroup.border", "panel.border", fallback = base.editorGroupBorder),
                 sashHoverBorder = pick("sash.hoverBorder", "focusBorder", fallback = base.sashHoverBorder),
                 widgetBorder = widgetBorder,
@@ -154,6 +156,7 @@ val LightCrestColors = CrestColors(
     tabActiveBg = Color(0xFFFFFFFF),
     tabInactiveBg = Color(0xFFECECEC),
     border = Color(0xFFE5E5E5),
+    tabBorder = Color(0xFFF3F3F3),
     editorGroupBorder = Color(0xFFE7E7E7),
     sashHoverBorder = Color(0xFF0090F1),
     widgetBorder = Color(0xFFC8C8C8),

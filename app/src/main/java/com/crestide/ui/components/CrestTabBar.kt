@@ -132,7 +132,7 @@ fun CrestTabBar(
                 modifier = Modifier
                     .width(1.dp)
                     .fillMaxHeight()
-                    .background(colors.border)
+                    .background(colors.tabBorder)
             )
         }
         }
