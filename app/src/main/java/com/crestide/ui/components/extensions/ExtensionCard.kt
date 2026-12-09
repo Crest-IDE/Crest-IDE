@@ -1,30 +1,34 @@
 package com.crestide.ui.components.extensions
 
 import android.graphics.BitmapFactory
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
-import com.crestide.icons.CrestIcons
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -38,14 +42,16 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.crestide.core.extensions.model.ExtensionState
 import com.crestide.core.extensions.model.InstalledExtension
+import com.crestide.icons.CrestIcons
 import com.crestide.ui.theme.LocalCrestColors
 import java.io.File
 
 /**
- * Port of Zed's `ExtensionCard` (`crates/extensions_ui/src/components/extension_card.rs`).
- * Fixed 110.dp minimum height, 12.dp padding, 3-row layout with title/chips/actions,
- * truncated description, and author/metadata footer.
+ * Dense, mobile-first extension card with desktop-editor visual hierarchy:
+ * 42dp icon column, non-truncated title + compact action button, concise description
+ * or expandable manifest error, and low-emphasis metadata + subtle category badges.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ExtensionCard(
     extension: InstalledExtension,
@@ -55,21 +61,24 @@ fun ExtensionCard(
     val colors = LocalCrestColors.current
     val manifest = extension.manifest
     val shape = RoundedCornerShape(6.dp)
-    val features = buildList {
-        if (manifest.contributes.commands.isNotEmpty()) add("Commands")
-        if (manifest.contributes.languages.isNotEmpty()) add("Languages")
-        if (manifest.contributes.themes.isNotEmpty()) add("Themes")
+    val categories = remember(manifest) {
+        buildList {
+            if (manifest.contributes.themes.isNotEmpty()) add("Themes")
+            if (manifest.contributes.languages.isNotEmpty()) add("Languages")
+            if (manifest.contributes.commands.isNotEmpty()) add("Commands")
+        }
     }
+    val hasError = extension.state == ExtensionState.ERROR
+    var errorExpanded by remember(extension.id, extension.errorMessage) { mutableStateOf(false) }
 
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .defaultMinSize(minHeight = 110.dp)
             .clip(shape)
             .background(colors.surface.copy(alpha = 0.65f))
-            .border(1.dp, colors.border, shape)
-            .padding(12.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+            .border(1.dp, if (hasError) colors.accentRed.copy(alpha = 0.45f) else colors.border, shape)
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.Top
     ) {
         ExtensionIcon(
@@ -80,125 +89,184 @@ fun ExtensionCard(
 
         Column(
             modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-        // Row 1: Name, version, status/feature chips + action button
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
+            // Header: Full-width title + version, paired with compact action button
             Row(
-                modifier = Modifier.weight(1f),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = manifest.name,
-                    color = colors.textActive,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false)
-                )
-                Text(
-                    text = "v${manifest.version}",
-                    color = colors.textSecondary,
-                    fontSize = 12.sp,
-                    maxLines = 1
-                )
-                features.take(2).forEach { feature ->
-                    FeatureChip(label = feature)
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = manifest.name,
+                        color = colors.textActive,
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    Text(
+                        text = "v${manifest.version}",
+                        color = colors.textMuted,
+                        fontSize = 11.sp,
+                        maxLines = 1
+                    )
+                }
+
+                val toggleLabel = if (extension.isEnabled) "Disable" else "Enable"
+                OutlinedButton(
+                    onClick = { onToggleEnabled(extension) },
+                    modifier = Modifier.height(24.dp),
+                    shape = RoundedCornerShape(4.dp),
+                    border = BorderStroke(
+                        1.dp,
+                        if (extension.isEnabled) colors.border else colors.accentPrimary
+                    ),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = Color.Transparent,
+                        contentColor = if (extension.isEnabled) colors.textPrimary else colors.accentPrimary
+                    ),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                ) {
+                    Text(
+                        text = toggleLabel,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium
+                    )
                 }
             }
 
-            Spacer(modifier = Modifier.width(8.dp))
-
-            val toggleLabel = if (extension.isEnabled) "Disable" else "Enable"
-            OutlinedButton(
-                onClick = { onToggleEnabled(extension) },
-                modifier = Modifier.height(26.dp),
-                shape = RoundedCornerShape(4.dp),
-                border = BorderStroke(
-                    1.dp,
-                    if (extension.isEnabled) colors.border else colors.accentPrimary
-                ),
-                colors = ButtonDefaults.outlinedButtonColors(
-                    containerColor = Color.Transparent,
-                    contentColor = if (extension.isEnabled) colors.textPrimary else colors.accentPrimary
-                ),
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
-            ) {
-                Text(
-                    text = toggleLabel,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Medium
+            // Body: Compact expandable manifest error OR concise description
+            if (hasError) {
+                CompactManifestError(
+                    errorMessage = extension.errorMessage ?: "Invalid extension manifest.",
+                    expanded = errorExpanded,
+                    onToggleExpand = { errorExpanded = !errorExpanded }
                 )
-            }
-        }
-
-        // Row 2: Description + capability count
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            val descText = extension.errorMessage?.takeIf { extension.state == ExtensionState.ERROR }
-                ?: manifest.description.ifBlank { "No description provided." }
-            Text(
-                text = descText,
-                color = if (extension.state == ExtensionState.ERROR) colors.accentRed else colors.textPrimary,
-                fontSize = 12.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
-            )
-
-            if (manifest.capabilities.isNotEmpty()) {
-                Spacer(modifier = Modifier.width(8.dp))
+            } else {
                 Text(
-                    text = "${manifest.capabilities.size} cap(s)",
-                    color = colors.textSecondary,
-                    fontSize = 11.sp
-                )
-            }
-        }
-
-        // Row 3: Publisher/author + extension ID
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                modifier = Modifier.weight(1f)
-            ) {
-                Icon(
-                    imageVector = CrestIcons.Person,
-                    contentDescription = null,
-                    tint = colors.textSecondary,
-                    modifier = Modifier.size(12.dp)
-                )
-                Text(
-                    text = manifest.publisher.ifBlank { "Local Extension" },
-                    color = colors.textSecondary,
+                    text = manifest.description.ifBlank { "No description provided." },
+                    color = colors.textPrimary.copy(alpha = 0.85f),
                     fontSize = 12.sp,
-                    maxLines = 1,
+                    lineHeight = 16.sp,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
             }
 
+            // Footer: Low-emphasis publisher/ID metadata + subtle category badges
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Text(
+                        text = manifest.publisher.ifBlank { "Local" },
+                        color = colors.textSecondary,
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "•",
+                        color = colors.textMuted,
+                        fontSize = 10.sp
+                    )
+                    Text(
+                        text = extension.id,
+                        color = colors.textMuted,
+                        fontSize = 10.5.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                }
+
+                if (categories.isNotEmpty()) {
+                    Spacer(modifier = Modifier.size(6.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        categories.forEach { category ->
+                            CategoryBadge(label = category)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CompactManifestError(
+    errorMessage: String,
+    expanded: Boolean,
+    onToggleExpand: () -> Unit
+) {
+    val colors = LocalCrestColors.current
+    val errorBg = colors.accentRed.copy(alpha = 0.10f)
+    val errorBorder = colors.accentRed.copy(alpha = 0.35f)
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(4.dp))
+            .background(errorBg)
+            .border(1.dp, errorBorder, RoundedCornerShape(4.dp))
+            .clickable { onToggleExpand() }
+            .padding(horizontal = 7.dp, vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Icon(
+                imageVector = CrestIcons.Warning,
+                contentDescription = "Manifest Error",
+                tint = colors.accentRed,
+                modifier = Modifier.size(12.dp)
+            )
             Text(
-                text = extension.id,
-                color = colors.textSecondary,
+                text = "Manifest error",
+                color = colors.accentRed,
                 fontSize = 11.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier.weight(1f)
+            )
+            Text(
+                text = if (expanded) "Hide" else "Details",
+                color = colors.textSecondary,
+                fontSize = 10.5.sp
+            )
+            Icon(
+                imageVector = if (expanded) CrestIcons.ChevronDown else CrestIcons.ChevronRight,
+                contentDescription = null,
+                tint = colors.textSecondary,
+                modifier = Modifier.size(12.dp)
             )
         }
+
+        AnimatedVisibility(visible = expanded) {
+            Text(
+                text = errorMessage,
+                color = colors.textPrimary,
+                fontSize = 11.sp,
+                lineHeight = 15.sp
+            )
         }
     }
 }
@@ -225,10 +293,10 @@ private fun ExtensionIcon(
     val iconShape = RoundedCornerShape(6.dp)
     Box(
         modifier = Modifier
-            .size(36.dp)
+            .size(42.dp)
             .clip(iconShape)
             .background(colors.inputBg)
-            .border(1.dp, colors.border, iconShape),
+            .border(1.dp, colors.border.copy(alpha = 0.7f), iconShape),
         contentAlignment = Alignment.Center
     ) {
         if (iconBitmap != null) {
@@ -237,7 +305,7 @@ private fun ExtensionIcon(
                 contentDescription = contentDescription,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
-                    .size(36.dp)
+                    .size(42.dp)
                     .clip(iconShape)
             )
         } else {
@@ -245,25 +313,27 @@ private fun ExtensionIcon(
                 imageVector = CrestIcons.Blocks,
                 contentDescription = contentDescription,
                 tint = colors.textSecondary,
-                modifier = Modifier.size(18.dp)
+                modifier = Modifier.size(20.dp)
             )
         }
     }
 }
 
 @Composable
-private fun FeatureChip(label: String) {
+private fun CategoryBadge(label: String) {
     val colors = LocalCrestColors.current
     Box(
         modifier = Modifier
-            .clip(RoundedCornerShape(4.dp))
-            .border(1.dp, colors.border, RoundedCornerShape(4.dp))
+            .clip(RoundedCornerShape(3.dp))
+            .background(colors.inputBg.copy(alpha = 0.75f))
+            .border(1.dp, colors.border.copy(alpha = 0.6f), RoundedCornerShape(3.dp))
             .padding(horizontal = 5.dp, vertical = 1.dp)
     ) {
         Text(
             text = label,
             color = colors.textSecondary,
-            fontSize = 10.sp
+            fontSize = 9.5.sp,
+            fontWeight = FontWeight.Medium
         )
     }
 }
