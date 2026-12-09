@@ -64,12 +64,20 @@ class MythicBridge(
         }
     }
 
-    fun setWebView(wv: WebView?) {
+    /**
+     * Binds this bridge to [wv].
+     *
+     * [setActive] must be false for a surface that is booted but not yet shown (a
+     * pre-warmed secondary editor): it needs the binding to receive its readiness
+     * callback, but must never become the process-wide active WebView, otherwise
+     * editor commands would be routed to the hidden instance.
+     */
+    fun setWebView(wv: WebView?, setActive: Boolean = true) {
         if (this.webView != wv) {
             this.webView?.let { readyWebViews.remove(it) }
         }
         this.webView = wv
-        activeWebView = WeakReference(wv)
+        if (setActive) activeWebView = WeakReference(wv)
         extensionTransport?.attachWebView(wv)
     }
 

@@ -1,5 +1,6 @@
-package com.crestide.ui.components
+package com.crestide.ui
 
+import com.crestide.ui.components.ThemePreview
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue

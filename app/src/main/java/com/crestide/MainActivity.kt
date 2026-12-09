@@ -18,7 +18,10 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.material3.*
 import com.crestide.icons.CrestIcons
 import androidx.compose.runtime.*
+import androidx.compose.runtime.key
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
@@ -28,6 +31,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -35,6 +39,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.isAtLeast
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.crestide.core.commands.CommandItem
 import com.crestide.core.commands.CommandRegistry
@@ -67,6 +72,43 @@ import kotlin.math.roundToInt
 
 enum class ActiveFocus { NONE, MONACO, TERMINAL }
 
+/**
+ * Warm-up status of the idle secondary editor surface (see
+ * [MainActivity.SecondaryPrewarmSlot]). Drives when Split may reveal it.
+ */
+internal enum class SecondaryPrewarmState {
+    /** Nothing warmed yet (or warming disabled). */
+    IDLE,
+
+    /** WebView created and loading the editor runtime. */
+    BOOTING,
+
+    /** Editor runtime signalled readiness; the instance may be adopted. */
+    READY,
+
+    /** Warm-up failed or timed out; Split falls back to lazy creation. */
+    FAILED;
+
+    companion object {
+        /**
+         * Status after a surface reports its WebView.
+         *
+         * A surface that was parked once already (it was promoted into a split and
+         * later parked again) is still booted, so it stays [READY]; a fresh instance
+         * starts [BOOTING] and waits for the runtime's readiness signal.
+         */
+        fun afterSurfaceCreated(alreadyReady: Boolean): SecondaryPrewarmState =
+            if (alreadyReady) READY else BOOTING
+
+        /**
+         * Status after the warm-up watchdog fires. Only a surface that never reported
+         * readiness is demoted: a booted one must not lose its warm instance.
+         */
+        fun afterWatchdog(current: SecondaryPrewarmState): SecondaryPrewarmState =
+            if (current == BOOTING) FAILED else current
+    }
+}
+
 class MainActivity : ComponentActivity() {
 
     private lateinit var rootfsManager: RootfsManager
@@ -74,6 +116,94 @@ class MainActivity : ComponentActivity() {
     private var webView: WebView? = null
     private val paneWebViews = mutableMapOf<Int, WebView?>()
     private var onToggleCommandPalette: ((initialQuery: String) -> Unit)? = null
+
+    // Last known split state, read by teardown code that runs after composition.
+    @Volatile
+    private var latestPaneCount: Int = 1
+
+    /**
+     * Native canvas colour for every editor surface. Kept current from the active
+     * theme so the very first frame of a freshly created WebView (before the HTML
+     * paints) is the theme background instead of the platform's black default.
+     */
+    @Volatile
+    private var editorBackgroundColor: Int = 0xFF1E1E1E.toInt()
+
+    /**
+     * Idle pre-warmed secondary editor surface.
+     *
+     * Set only while the app is *not* split: a single, invisible WebView that keeps
+     * the composition slot the split will later move it into, so activating Split
+     * does not have to boot the editor engine. It is parked off-screen (zero alpha,
+     * not drawn) and has never been registered as a pane.
+     *
+     * The slot holds the composable's callbacks, the observable warm-up status and
+     * the warmed instance once (and only once) ready.
+     */
+    private class SecondaryPrewarmSlot {
+        /** Created-callback published by the parked surface; the warm instance lands here. */
+        var onWebViewCreated: ((WebView) -> Unit)? = null
+
+        /** The parked instance, set/cleared by the surface that owns it. Never a pane yet. */
+        var webView: WebView? = null
+
+        /** Warm-up status of that instance (written from the UI thread only). */
+        var state: SecondaryPrewarmState = SecondaryPrewarmState.IDLE
+
+        /** True once the runtime signalled readiness for [webView]. */
+        @Volatile
+        var ready: Boolean = false
+
+        /** Instance [startBoot] already ran for, so settings are never applied twice. */
+        private var bootedFor: WebView? = null
+
+        /**
+         * Applies the settings a normal pane receives on creation and seeds the
+         * runtime with the canonical buffer, so adopting it later is a no-op
+         * transfer rather than a cold mount. Never makes it the active WebView.
+         */
+        fun startBoot(settingsManager: SettingsManager, viewModel: MainViewModel) {
+            val wv = webView ?: return
+            if (bootedFor === wv) return
+            bootedFor = wv
+            runCatching {
+                MythicBridge.applySettings(wv, settingsManager.getSettingsJsonObject())
+                val pane = viewModel.panes.value.firstOrNull { it.id == 0 } ?: return@runCatching
+                val path = pane.activeTabId
+                if (path.isNotEmpty()) {
+                    viewModel.cachedContent(path)?.let { canonical ->
+                        MythicBridge.syncExternalContent(wv, path, canonical)
+                    }
+                }
+            }
+        }
+
+        /** Drops a destroyed instance so it is never adopted or booted again. */
+        fun forget(destroyed: WebView) {
+            if (webView === destroyed) webView = null
+            if (bootedFor === destroyed) bootedFor = null
+            ready = false
+            state = SecondaryPrewarmState.IDLE
+        }
+
+        /** True when the warm instance may be handed to the split pane right now. */
+        val isAdoptable: Boolean
+            get() = webView != null && ready && state == SecondaryPrewarmState.READY
+
+        /**
+         * The warmed instance, but only once its runtime signalled readiness. Anything
+         * else (still booting, failed, watchdog expired) returns null so the caller
+         * falls back to creating the pane lazily.
+         */
+        fun warmWebView(): WebView? = if (isAdoptable) webView else null
+    }
+
+    /**
+     * Placeholder handed to the parked surface: it needs the pane id its live
+     * counterpart will use, but no pane state exists yet (Split creates it).
+     */
+    private val secondaryParkedPane = EditorPaneState(id = 1)
+    private val secondaryPrewarm = SecondaryPrewarmSlot()
 
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
         if (event.action == android.view.KeyEvent.ACTION_DOWN) {
@@ -100,9 +230,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        // Editor surfaces destroy themselves when they leave composition; anything
+        // still registered here is torn down through the same guarded path so no
+        // WebView is ever destroyed twice.
         paneWebViews.values.filterNotNull().distinct().forEach { wv ->
-            wv.stopLoading()
-            wv.destroy()
+            com.crestide.editor.EditorSurfaceLifecycle.destroy(wv)
         }
         paneWebViews.clear()
         webView = null
@@ -146,6 +278,11 @@ class MainActivity : ComponentActivity() {
             // Read from newly created panes' bridge callbacks, which are captured once,
             // so they must see the *current* theme (including a live preview).
             val currentThemeIdState = rememberUpdatedState(activeThemeId)
+
+            // Always paint new editor surfaces in the active theme's background.
+            SideEffect {
+                editorBackgroundColor = androidx.compose.ui.graphics.toArgb(activeTheme.colors.background)
+            }
 
             val panes by viewModel.panes.collectAsState()
 
@@ -711,6 +848,9 @@ class MainActivity : ComponentActivity() {
                                                 Box(modifier = Modifier.fillMaxSize()) {
                                                     CrestEditorScreen(
                                                         onWebViewCreated = { wv ->
+                                                            // A fresh surface has an empty buffer, so any
+                                                            // loaded-path bookkeeping for this pane is stale.
+                                                            viewModel.forgetAllPathsLoaded(wv)
                                                             paneWebViews[0] = wv
                                                             if (viewModel.activePaneId.value == 0) {
                                                                 webView = wv
@@ -723,7 +863,7 @@ class MainActivity : ComponentActivity() {
                                                             }
                                                         },
                                                         bridge = mythicBridge,
-                                                        backgroundColor = settingsManager.getThemeBackgroundColor(),
+                                                        backgroundColor = editorBackgroundColor,
                                                         onEditorFocus = {
                                                             viewModel.setActivePane(0)
                                                             paneWebViews[0]?.let { focused ->
@@ -764,18 +904,299 @@ class MainActivity : ComponentActivity() {
                                             }
                                         }
 
-                                        // Declared outside the split branch so the divider position
-                                        // survives collapsing and re-opening the split.
-                                        var splitFraction by rememberSaveable { mutableStateOf(0.5f) }
-                                        var isSashDragging by remember { mutableStateOf(false) }
+                                        // --- Secondary editor surface (Option A) --------
+                                        // Exactly one secondary WebView exists at any time: the pre-warmed surface and
+                                        // the live split pane are the *same* composable, created once into this slot and
+                                        // then moved by movable content (the pattern pane 0 uses above). In single mode
+                                        // it is parked: created and booted, but never registered as a pane, never the
+                                        // active WebView and never composited (zero alpha), so it costs no drawing.
+                                        // Split moves the already booted instance on-screen instead of creating one; if
+                                        // nothing is warm the same composable simply creates it there (lazy fallback).
+                                        //
+                                        // Everything below is per surface *instance*: the bridge, the WebView and the
+                                        // boot flags are deliberately not keyed on the pane generation, because adopting
+                                        // a parked surface must not dispose the warmed instance. A new split starts with
+                                        // a disposed surface, which Compose recreates naturally.
+                                        val secondaryPaneEditor = remember {
+                                            movableContentOf<Boolean, EditorPaneState> { asLivePane, livePane ->
+                                                val slot = secondaryPrewarm
+                                                // Mode is part of the surface identity: the bridge below is keyed
+                                                // on it, so parked callbacks can never report edits/saves after the
+                                                // surface became the live pane (and vice versa).
+                                                val isLive = asLivePane
+                                                val paneId = livePane.id
+
+                                                var prewarmState by remember { mutableStateOf(SecondaryPrewarmState.IDLE) }
+                                                var editorBooted by remember { mutableStateOf(false) }
+                                                var bootContent by remember { mutableStateOf<String?>(null) }
+                                                var ghostTimedOut by remember { mutableStateOf(false) }
+
+                                                val paneBridge = remember(isLive, paneId) {
+                                                    MythicBridge(
+                                                        context = context.applicationContext,
+                                                        onReadyCallback = {
+                                                            // Readiness is signalled last, after any queued file has been
+                                                            // mounted into the buffer.
+                                                            if (isLive) {
+                                                                editorBooted = true
+                                                            } else {
+                                                                // Mirrored on the (stable) slot: adoption is driven from
+                                                                // outside this scope.
+                                                                slot.ready = true
+                                                                prewarmState = SecondaryPrewarmState.READY
+                                                                // Booted and hidden: stop its animation/timer work until
+                                                                // Split adopts it, so an idle warm surface costs no CPU.
+                                                                slot.webView?.onPause()
+                                                            }
+                                                        },
+                                                        onContentChangedCallback = { _ ->
+                                                            // Only the live pane reports edits; the parked one must not.
+                                                            if (isLive) {
+                                                                if (viewModel.activePaneId.value == paneId) {
+                                                                    viewModel.markActiveTabModified(true, paneId)
+                                                                }
+                                                                schedulePaneContentSync(paneId)
+                                                            }
+                                                        },
+                                                        onSaveRequestedCallback = { content ->
+                                                            if (isLive) {
+                                                                val path = viewModel.panes.value
+                                                                    .firstOrNull { it.id == paneId }?.activeTabId.orEmpty()
+                                                                if (path.isNotEmpty()) {
+                                                                    viewModel.saveContent(context, path, content, paneId)
+                                                                }
+                                                            }
+                                                        }
+                                                    )
+                                                }
+
+                                                if (!isLive) {
+                                                    // Published during composition: the editor below reports its WebView
+                                                    // synchronously from its own `remember`, so a SideEffect would install
+                                                    // this one composition too late.
+                                                    slot.onWebViewCreated = { wv ->
+                                                        slot.webView = wv
+                                                        // A surface parked after an earlier split is still booted: keep its
+                                                        // readiness instead of demoting it (that would re-boot on Split).
+                                                        val next = SecondaryPrewarmState.afterSurfaceCreated(slot.ready)
+                                                        slot.state = next
+                                                        prewarmState = next
+                                                        viewModel.forgetAllPathsLoaded(wv)
+                                                        // Background binding only: the parked surface must not steal the
+                                                        // process-wide active WebView.
+                                                        paneBridge.setWebView(wv, setActive = false)
+                                                    }
+                                                    // Warm-up watchdog: never leave Split waiting on a surface that cannot
+                                                    // boot, it creates the editor live instead.
+                                                    LaunchedEffect(Unit) {
+                                                        kotlinx.coroutines.delay(8000)
+                                                        prewarmState = SecondaryPrewarmState.afterWatchdog(prewarmState)
+                                                    }
+                                                    LaunchedEffect(prewarmState) {
+                                                        slot.state = prewarmState
+                                                    }
+                                                }
+
+                                                Box(
+                                                    modifier = Modifier
+                                                        .fillMaxSize()
+                                                        .then(
+                                                            if (isLive) Modifier
+                                                            else Modifier.graphicsLayer {
+                                                                // Parked, not drawn: zero alpha keeps the paused surface
+                                                                // out of composition, so it costs no GPU time while idle.
+                                                                alpha = 0f
+                                                                translationX = -100_000f
+                                                            }
+                                                        )
+                                                ) {
+                                                    CrestEditorScreen(
+                                                        onWebViewCreated = { wv ->
+                                                            // A fresh surface has an empty buffer, so any loaded-path
+                                                            // bookkeeping for it is stale.
+                                                            viewModel.forgetAllPathsLoaded(wv)
+                                                            if (isLive) {
+                                                                paneWebViews[paneId] = wv
+                                                                if (viewModel.activePaneId.value == paneId) {
+                                                                    webView = wv
+                                                                    MythicBridge.setActiveWebView(wv)
+                                                                }
+                                                                paneBridge.setWebView(wv)
+                                                                val path = livePane.activeTabId
+                                                                if (path.isNotEmpty()) {
+                                                                    bootContent = viewModel.cachedContent(path) ?: bootContent
+                                                                    viewModel.openFile(File(path), wv, paneId)
+                                                                }
+                                                            } else {
+                                                                // Hidden: never becomes the active WebView and never gets a
+                                                                // pane registry entry.
+                                                                slot.onWebViewCreated?.invoke(wv)
+                                                                // Boot it exactly like a fresh pane would.
+                                                                slot.startBoot(settingsManager, viewModel)
+                                                            }
+                                                        },
+                                                        bridge = paneBridge,
+                                                        backgroundColor = editorBackgroundColor,
+                                                        onEditorFocus = {
+                                                            if (isLive) {
+                                                                viewModel.setActivePane(paneId)
+                                                                paneWebViews[paneId]?.let { focused ->
+                                                                    webView = focused
+                                                                    MythicBridge.setActiveWebView(focused)
+                                                                }
+                                                                activeFocus = ActiveFocus.MONACO
+                                                            }
+                                                        },
+                                                        onWebViewDestroyed = { destroyed ->
+                                                            // Exactly-once cleanup: the registry entry and the warm slot are
+                                                            // dropped here, whichever mode this surface was in.
+                                                            if (paneWebViews[paneId] === destroyed) {
+                                                                paneWebViews.remove(paneId)
+                                                            }
+                                                            if (slot.webView === destroyed) {
+                                                                slot.forget(destroyed)
+                                                            }
+                                                        }
+                                                    )
+
+                                                    if (isLive) {
+                                                        // Adopted-while-warm surfaces need no ghost: their editor
+                                                        // is already mounted and painted.
+                                                        val editorReady = editorBooted || slot.isAdoptable
+                                                        // Deliberately a plain `if`: the cover must exist on the
+                                                        // very first frame and is removed only once the real
+                                                        // editor is mounted beneath it.
+                                                        if (livePane.tabs.isNotEmpty() && !editorReady && !ghostTimedOut) {
+                                                            SplitSplashCover(
+                                                                colors = colors,
+                                                                seedContent = bootContent
+                                                            )
+                                                        }
+                                                        if (livePane.tabs.isEmpty()) {
+                                                            EmptyEditorPlaceholder(colors)
+                                                        }
+                                                    }
+                                                }
+
+                                                if (isLive) {
+                                                    LaunchedEffect(Unit) {
+                                                        ghostTimedOut = false
+                                                        // Hard cap: a ghost must never outlive a slow or failed boot.
+                                                        kotlinx.coroutines.delay(1500)
+                                                        ghostTimedOut = true
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        // --- Adopt the pre-warmed instance on Split ----------
+                                        // A warm surface is moved into the split layout by the very
+                                        // same composable, so nothing needs re-registering except the
+                                        // pane/active bookkeeping. Settings, theme tokens and the
+                                        // canonical buffer are pushed here, before the layout reveals
+                                        // the pane, so it never appears stale.
+                                        val splitActive = panes.size > 1
+                                        LaunchedEffect(splitActive) {
+                                            if (!splitActive) {
+                                                // Collapsed: whatever got promoted has been merged back
+                                                // into pane 0 and the split's surface is disposed by
+                                                // composition. Forget the instance so the next Split
+                                                // parks a fresh, warm one instead of adopting a WebView
+                                                // that no longer exists.
+                                                secondaryPrewarm.webView = null
+                                                secondaryPrewarm.ready = false
+                                                secondaryPrewarm.state = SecondaryPrewarmState.IDLE
+                                                return@LaunchedEffect
+                                            }
+                                            val pane = viewModel.panes.value.firstOrNull { it.id != 0 }
+                                                ?: return@LaunchedEffect
+                                            // A warm instance may land a few frames after the split
+                                            // (the parked surface is disposed/moved while this effect
+                                            // runs), so poll briefly instead of racing it.
+                                            var polled: WebView? = secondaryPrewarm.warmWebView()
+                                            var attempt = 0
+                                            while (polled == null && attempt < 20) {
+                                                attempt++
+                                                kotlinx.coroutines.delay(50)
+                                                polled = secondaryPrewarm.warmWebView()
+                                            }
+                                            val adopted = polled
+                                            if (adopted != null) {
+                                                // Push everything a fresh pane would have been given,
+                                                // *before* the layout shows it: settings, theme tokens and
+                                                // the canonical buffer of the tab it displays.
+                                                MythicBridge.applySettings(
+                                                    adopted,
+                                                    settingsManager.getSettingsJsonObject()
+                                                )
+                                                val themeId = currentThemeIdState.value
+                                                MythicBridge.applyThemeCssVars(
+                                                    adopted,
+                                                    extensionSystem.themeRegistry
+                                                        .resolve(themeId).mythicCssVarsJson()
+                                                )
+                                                val path = pane.activeTabId
+                                                if (path.isNotEmpty()) {
+                                                    // Canonical content, never disk content: that would
+                                                    // drop unsaved edits made in pane 0.
+                                                    viewModel.cachedContent(path)?.let { canonical ->
+                                                        MythicBridge.syncExternalContent(adopted, path, canonical)
+                                                    }
+                                                    viewModel.markPathLoaded(adopted, path)
+                                                }
+                                                // Nothing is hidden any more: resume the runtime that
+                                                // was idled while parked.
+                                                adopted.onResume()
+                                            }
+                                            // The surface registers itself as the pane's WebView when it
+                                            // is created (or adopted); this only makes sure commands are
+                                            // routed to the pane the user just opened.
+                                            (adopted ?: paneWebViews[pane.id])?.let { target ->
+                                                paneWebViews[pane.id] = target
+                                                webView = target
+                                                MythicBridge.setActiveWebView(target)
+                                            }
+                                        }
+
+                                        // Warming starts only once the app is actually visible: no editor
+                                        // boot happens for a screen the user never sees. It is remembered
+                                        // for the rest of this composition so a short background trip does
+                                        // not throw the warmed instance away (destroying it is what makes
+                                        // the next Split boot again).
+                                        var hasBeenResumed by remember { mutableStateOf(false) }
+                                        LaunchedEffect(lifecycleOwner) {
+                                            lifecycleOwner.lifecycle.currentStateFlow.collect { state ->
+                                                if (state.isAtLeast(Lifecycle.State.RESUMED)) {
+                                                    hasBeenResumed = true
+                                                }
+                                            }
+                                        }
 
                                         if (panes.size <= 1) {
-                                            val primaryPane = panes.firstOrNull()
-                                                ?: EditorPaneState(id = 0)
-                                            primaryPaneEditor(
-                                                primaryPane,
-                                                !showTerminal && primaryPane.tabs.isEmpty()
-                                            )
+                                            // Single mode: primary editor plus, parked beside it,
+                                            // the idle secondary surface.
+                                            Box(modifier = Modifier.fillMaxSize()) {
+                                                val primaryPane = panes.firstOrNull()
+                                                    ?: EditorPaneState(id = 0)
+                                                primaryPaneEditor(
+                                                    primaryPane,
+                                                    !showTerminal && primaryPane.tabs.isEmpty()
+                                                )
+                                                if (hasBeenResumed && primaryPane.tabs.isNotEmpty()) {
+                                                    // The parked slot stays composed for as long as this
+                                                    // layout is single-paned, so the warmed WebView is never
+                                                    // destroyed by a terminal/settings overlay, by the
+                                                    // Activity pausing, or by a recomposition. It is not
+                                                    // drawn: the surface parks itself at zero alpha.
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .fillMaxSize()
+                                                            .clearAndSetSemantics { }
+                                                    ) {
+                                                        secondaryPaneEditor(false, secondaryParkedPane)
+                                                    }
+                                                }
+                                            }
                                         } else {
                                             // A plain Box (not BoxWithConstraints) keeps pane 0's
                                             // movable editor inside the same composition as the
@@ -796,6 +1217,9 @@ class MainActivity : ComponentActivity() {
                                                 @Composable
                                                 fun RenderSplitPane(pane: com.crestide.ui.EditorPaneState, paneModifier: Modifier) {
                                                     val isPaneActive = pane.id == activePaneId
+                                                    // Generation of the surface whose editor has finished
+                                                    // booting; drives the split splash ghost below.
+                                                    var editorReadyGeneration by remember { mutableStateOf(-1) }
                                                     val paneBridge = if (pane.id == 0) {
                                                         mythicBridge
                                                     } else {
@@ -815,6 +1239,9 @@ class MainActivity : ComponentActivity() {
                                                                     if (activePath.isNotEmpty()) {
                                                                         viewModel.openFile(File(activePath), pwv, pane.id)
                                                                     }
+                                                                    // Reveal the real surface: it now holds a mounted
+                                                                    // editor, so the ghost can fade away onto it.
+                                                                    editorReadyGeneration = currentPane?.editorGeneration ?: 0
                                                                 },
                                                                 onContentChangedCallback = { _ ->
                                                                     // Background panes only fire here as echo of a
@@ -838,9 +1265,14 @@ class MainActivity : ComponentActivity() {
                                                     DisposableEffect(pane.id) {
                                                         onDispose {
                                                             if (pane.id != 0) {
-                                                                paneWebViews.remove(pane.id)?.let { oldWv ->
-                                                                    oldWv.stopLoading()
-                                                                    oldWv.destroy()
+                                                                // CrestEditorScreen owns and destroys its
+                                                                // own WebView; this only drops the registry
+                                                                // entry so a destroyed instance can never be
+                                                                // focused or read again. Staying split means
+                                                                // this pane is merely re-keyed (new surface),
+                                                                // not torn down.
+                                                                if (latestPaneCount <= 1) {
+                                                                    paneWebViews.remove(pane.id)
                                                                 }
                                                             }
                                                         }
@@ -884,33 +1316,10 @@ class MainActivity : ComponentActivity() {
                                                                 // building a second WebView for the same file.
                                                                 primaryPaneEditor(pane, pane.tabs.isEmpty())
                                                             } else {
-                                                                CrestEditorScreen(
-                                                                    onWebViewCreated = { wv ->
-                                                                        paneWebViews[pane.id] = wv
-                                                                        if (activePaneId == pane.id) {
-                                                                            webView = wv
-                                                                            MythicBridge.setActiveWebView(wv)
-                                                                        }
-                                                                        paneBridge.setWebView(wv)
-                                                                        if (pane.activeTabId.isNotEmpty()) {
-                                                                            viewModel.openFile(File(pane.activeTabId), wv, pane.id)
-                                                                        }
-                                                                    },
-                                                                    bridge = paneBridge,
-                                                                    backgroundColor = settingsManager.getThemeBackgroundColor(),
-                                                                    onEditorFocus = {
-                                                                        viewModel.setActivePane(pane.id)
-                                                                        paneWebViews[pane.id]?.let { focused ->
-                                                                            webView = focused
-                                                                            MythicBridge.setActiveWebView(focused)
-                                                                        }
-                                                                        activeFocus = ActiveFocus.MONACO
-                                                                    }
-                                                                )
-
-                                                                if (pane.tabs.isEmpty()) {
-                                                                    EmptyEditorPlaceholder(colors)
-                                                                }
+                                                                // Same slot the parked surface lives in: when a
+                                                                // warm instance exists it is moved here and
+                                                                // already booted, otherwise it is created now.
+                                                                secondaryPaneEditor(true, pane)
                                                             }
                                                         }
                                                     }
@@ -1281,7 +1690,82 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+/**
+ * Opaque, theme-coloured stand-in shown over a pane's editor between the moment its
+ * WebView is created and the moment the editor inside it reports readiness.
+ *
+ * It is the fix for the split "black splash": a fresh WebView paints the platform's
+ * default (black) canvas on its first frame, before our HTML/background colour lands.
+ * Covering that window with the editor background plus the first screenful of the
+ * file being mounted makes the split appear instantly and then resolve into the real
+ * editor with no visible flash.
+ */
 @Composable
+private fun SplitSplashCover(
+    colors: com.crestide.ui.theme.CrestColors,
+    seedContent: String?
+) {
+    val previewLines = remember(seedContent) {
+        buildSplashPreviewLines(seedContent)
+    }
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(colors.background)
+    ) {
+        Row(modifier = Modifier.fillMaxSize().padding(top = 6.dp)) {
+            // Gutter, mirroring the editor's line-number column.
+            Column(
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .width(34.dp)
+                    .padding(end = 6.dp),
+                horizontalAlignment = Alignment.End
+            ) {
+                previewLines.indices.forEach { index ->
+                    Text(
+                        text = "${index + 1}",
+                        color = colors.textSecondary.copy(alpha = 0.45f),
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace,
+                        maxLines = 1
+                    )
+                }
+            }
+            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                previewLines.forEach { line ->
+                    Text(
+                        text = line.ifEmpty { " " },
+                        color = colors.textPrimary.copy(alpha = 0.85f),
+                        fontSize = 11.5.sp,
+                        fontFamily = FontFamily.Monospace,
+                        maxLines = 1,
+                        overflow = TextOverflow.Clip,
+                        softWrap = false
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Builds the placeholder lines for [SplitSplashCover]: the head of the file the new
+ * pane is about to mount, roughly a screenful. Blank lines are preserved and very
+ * long lines clipped so the ghost has the same shape as the editor replacing it.
+ */
+internal fun buildSplashPreviewLines(
+    content: String?,
+    maxLines: Int = 24
+): List<String> {
+    if (content.isNullOrEmpty()) return emptyList()
+    val lines = content.lineSequence()
+        .take(maxLines)
+        .map { line -> if (line.length > 160) line.substring(0, 160) else line }
+        .toList()
+    return if (lines.size == 1 && lines[0].isEmpty()) emptyList() else lines
+}
+
 private fun EmptyEditorPlaceholder(colors: com.crestide.ui.theme.CrestColors) {
     Box(
         modifier = Modifier
