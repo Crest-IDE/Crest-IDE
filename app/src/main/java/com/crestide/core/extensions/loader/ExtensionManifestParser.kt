@@ -33,6 +33,9 @@ object ExtensionManifestParser {
         val version = root.optString("version").trim()
         require(version.isNotEmpty()) { "Extension 'version' is required" }
 
+        val icon = root.optString("icon").trim().takeIf { it.isNotEmpty() }
+        if (icon != null) validateRelativePath(icon, "icon")
+
         val main = root.optString("main").trim().takeIf { it.isNotEmpty() }
         if (main != null) validateRelativePath(main, "main")
 
@@ -47,6 +50,7 @@ object ExtensionManifestParser {
             version = version,
             publisher = root.optString("publisher").trim(),
             description = root.optString("description").trim(),
+            icon = icon,
             main = main,
             activationEvents = activationEvents,
             capabilities = capabilities,

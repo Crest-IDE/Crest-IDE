@@ -11,6 +11,7 @@ data class ExtensionManifest(
     val version: String,
     val publisher: String = "",
     val description: String = "",
+    val icon: String? = null,
     val main: String? = null,
     val activationEvents: List<String> = emptyList(),
     val capabilities: Set<ExtensionCapability> = emptySet(),

@@ -1,9 +1,10 @@
 package com.crestide.ui.components.extensions
 
+import android.graphics.BitmapFactory
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,10 +24,14 @@ import com.crestide.icons.CrestIcons
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -34,6 +39,7 @@ import androidx.compose.ui.unit.sp
 import com.crestide.core.extensions.model.ExtensionState
 import com.crestide.core.extensions.model.InstalledExtension
 import com.crestide.ui.theme.LocalCrestColors
+import java.io.File
 
 /**
  * Port of Zed's `ExtensionCard` (`crates/extensions_ui/src/components/extension_card.rs`).
@@ -55,7 +61,7 @@ fun ExtensionCard(
         if (manifest.contributes.themes.isNotEmpty()) add("Themes")
     }
 
-    Column(
+    Row(
         modifier = modifier
             .fillMaxWidth()
             .defaultMinSize(minHeight = 110.dp)
@@ -63,8 +69,19 @@ fun ExtensionCard(
             .background(colors.surface.copy(alpha = 0.65f))
             .border(1.dp, colors.border, shape)
             .padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.Top
     ) {
+        ExtensionIcon(
+            rootDir = extension.rootDir,
+            iconPath = manifest.icon,
+            contentDescription = manifest.name
+        )
+
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
         // Row 1: Name, version, status/feature chips + action button
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -180,6 +197,55 @@ fun ExtensionCard(
                 fontSize = 11.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
+            )
+        }
+        }
+    }
+}
+
+@Composable
+private fun ExtensionIcon(
+    rootDir: File,
+    iconPath: String?,
+    contentDescription: String
+) {
+    val colors = LocalCrestColors.current
+    val iconBitmap: ImageBitmap? = remember(rootDir, iconPath) {
+        if (iconPath.isNullOrBlank()) return@remember null
+        runCatching {
+            val rootCanonical = rootDir.canonicalFile
+            val iconFile = File(rootCanonical, iconPath).canonicalFile
+            if (!iconFile.toPath().startsWith(rootCanonical.toPath()) || !iconFile.isFile) {
+                return@runCatching null
+            }
+            BitmapFactory.decodeFile(iconFile.absolutePath)?.asImageBitmap()
+        }.getOrNull()
+    }
+
+    val iconShape = RoundedCornerShape(6.dp)
+    Box(
+        modifier = Modifier
+            .size(36.dp)
+            .clip(iconShape)
+            .background(colors.inputBg)
+            .border(1.dp, colors.border, iconShape),
+        contentAlignment = Alignment.Center
+    ) {
+        if (iconBitmap != null) {
+            Image(
+                bitmap = iconBitmap,
+                contentDescription = contentDescription,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(iconShape)
+            )
+        } else {
+            Icon(
+                imageVector = CrestIcons.Blocks,
+                contentDescription = contentDescription,
+                tint = colors.textSecondary,
+                modifier = Modifier.size(18.dp)
             )
         }
     }
