@@ -30,7 +30,13 @@ data class EditorPaneState(
     val id: Int,
     val tabs: List<CrestTabItem> = emptyList(),
     val activeTabId: String = "",
-    val activeLanguage: String = "-"
+    val activeLanguage: String = "-",
+    /**
+     * Bumped every time this pane slot gets a fresh editor surface (i.e. each split).
+     * The UI keys its secondary WebView on it so a collapse followed by another split
+     * can never resurrect the previous, already destroyed WebView instance.
+     */
+    val editorGeneration: Int = 0
 )
 
 class MainViewModel : ViewModel() {
@@ -70,6 +76,9 @@ class MainViewModel : ViewModel() {
     /** Hash of the last content we pushed to other panes, used to ignore echo events. */
     private val syncedContentHashes = ConcurrentHashMap<String, Int>()
 
+    /** Monotonic token handed to each new secondary pane surface. */
+    private var editorGenerationCounter = 0
+
     /** Paths currently loaded into each WebView so re-selecting a tab never re-reads disk. */
     private val loadedPathsByWebView: MutableMap<WebView, MutableSet<String>> =
         Collections.synchronizedMap(WeakHashMap<WebView, MutableSet<String>>())
@@ -81,6 +90,20 @@ class MainViewModel : ViewModel() {
         if (webView == null) return false
         return synchronized(loadedPathsByWebView) {
             loadedPathsByWebView[webView]?.contains(path) == true
+        }
+    }
+
+    /**
+     * Drops the loaded-path bookkeeping for a freshly created surface.
+     *
+     * A new WebView starts with an empty buffer, but the identity-keyed map could
+     * still hold entries for a previously destroyed instance, which would make
+     * `openFile` skip loading content and leave the pane blank.
+     */
+    fun forgetAllPathsLoaded(webView: WebView?) {
+        if (webView == null) return
+        synchronized(loadedPathsByWebView) {
+            loadedPathsByWebView.remove(webView)
         }
     }
 
@@ -149,6 +172,9 @@ class MainViewModel : ViewModel() {
         }
         val sourcePane = current.firstOrNull { it.id == _activePaneId.value } ?: current.first()
         val activeTab = sourcePane.tabs.find { it.id == sourcePane.activeTabId }
+        // A fresh generation forces a brand-new editor surface for this split, so a
+        // WebView destroyed by a previous collapse can never be reused by mistake.
+        val generation = ++editorGenerationCounter
         val newPane = if (activeTab != null) {
             EditorPaneState(
                 id = 1,
@@ -156,10 +182,11 @@ class MainViewModel : ViewModel() {
                 // pane (including unsaved edits), so the new pane is not "clean".
                 tabs = listOf(activeTab.copy()),
                 activeTabId = activeTab.id,
-                activeLanguage = sourcePane.activeLanguage
+                activeLanguage = sourcePane.activeLanguage,
+                editorGeneration = generation
             )
         } else {
-            EditorPaneState(id = 1)
+            EditorPaneState(id = 1, editorGeneration = generation)
         }
         _panes.value = current + newPane
         _activePaneId.value = 1

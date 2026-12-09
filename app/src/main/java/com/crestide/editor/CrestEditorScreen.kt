@@ -31,7 +31,9 @@ fun CrestEditorScreen(
     onWebViewCreated: (WebView) -> Unit,
     bridge: Any,
     backgroundColor: Int = 0xFF1E1E1E.toInt(),
-    onEditorFocus: () -> Unit = {}
+    onEditorFocus: () -> Unit = {},
+    /** Invoked once the WebView leaves composition and has been fully destroyed. */
+    onWebViewDestroyed: (WebView) -> Unit = {}
 ) {
     val context = LocalContext.current
     val currentOnEditorFocus by rememberUpdatedState(onEditorFocus)
@@ -126,9 +128,13 @@ fun CrestEditorScreen(
         webView.setBackgroundColor(backgroundColor)
     }
 
+    // The surface owns its WebView: destroy it as soon as it leaves composition.
+    // Leaving it alive kept a whole editor engine plus its GPU surface allocated,
+    // which is what made collapsing a split feel heavy and re-splitting flash.
     DisposableEffect(Unit) {
         onDispose {
-            webView.stopLoading()
+            onWebViewDestroyed(webView)
+            EditorSurfaceLifecycle.destroy(webView)
         }
     }
 

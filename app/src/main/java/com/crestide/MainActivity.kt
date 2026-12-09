@@ -18,7 +18,10 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.material3.*
 import com.crestide.icons.CrestIcons
 import androidx.compose.runtime.*
+import androidx.compose.runtime.key
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
@@ -75,6 +78,18 @@ class MainActivity : ComponentActivity() {
     private val paneWebViews = mutableMapOf<Int, WebView?>()
     private var onToggleCommandPalette: ((initialQuery: String) -> Unit)? = null
 
+    // Last known split state, read by teardown code that runs after composition.
+    @Volatile
+    private var latestPaneCount: Int = 1
+
+    /**
+     * Native canvas colour for every editor surface. Kept current from the active
+     * theme so the very first frame of a freshly created WebView (before the HTML
+     * paints) is the theme background instead of the platform's black default.
+     */
+    @Volatile
+    private var editorBackgroundColor: Int = 0xFF1E1E1E.toInt()
+
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
         if (event.action == android.view.KeyEvent.ACTION_DOWN) {
             if (QuickPickNavBridge.dispatch(event.keyCode)) {
@@ -100,9 +115,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        // Editor surfaces destroy themselves when they leave composition; anything
+        // still registered here is torn down through the same guarded path so no
+        // WebView is ever destroyed twice.
         paneWebViews.values.filterNotNull().distinct().forEach { wv ->
-            wv.stopLoading()
-            wv.destroy()
+            com.crestide.editor.EditorSurfaceLifecycle.destroy(wv)
         }
         paneWebViews.clear()
         webView = null
@@ -146,6 +163,11 @@ class MainActivity : ComponentActivity() {
             // Read from newly created panes' bridge callbacks, which are captured once,
             // so they must see the *current* theme (including a live preview).
             val currentThemeIdState = rememberUpdatedState(activeThemeId)
+
+            // Always paint new editor surfaces in the active theme's background.
+            SideEffect {
+                editorBackgroundColor = androidx.compose.ui.graphics.toArgb(activeTheme.colors.background)
+            }
 
             val panes by viewModel.panes.collectAsState()
 
@@ -711,6 +733,9 @@ class MainActivity : ComponentActivity() {
                                                 Box(modifier = Modifier.fillMaxSize()) {
                                                     CrestEditorScreen(
                                                         onWebViewCreated = { wv ->
+                                                            // A fresh surface has an empty buffer, so any
+                                                            // loaded-path bookkeeping for this pane is stale.
+                                                            viewModel.forgetAllPathsLoaded(wv)
                                                             paneWebViews[0] = wv
                                                             if (viewModel.activePaneId.value == 0) {
                                                                 webView = wv
@@ -723,7 +748,7 @@ class MainActivity : ComponentActivity() {
                                                             }
                                                         },
                                                         bridge = mythicBridge,
-                                                        backgroundColor = settingsManager.getThemeBackgroundColor(),
+                                                        backgroundColor = editorBackgroundColor,
                                                         onEditorFocus = {
                                                             viewModel.setActivePane(0)
                                                             paneWebViews[0]?.let { focused ->
@@ -769,6 +794,10 @@ class MainActivity : ComponentActivity() {
                                         var splitFraction by rememberSaveable { mutableStateOf(0.5f) }
                                         var isSashDragging by remember { mutableStateOf(false) }
 
+                                        // Read by the teardown below, which can run after this
+                                        // composition has already been replaced.
+                                        SideEffect { latestPaneCount = panes.size }
+
                                         if (panes.size <= 1) {
                                             val primaryPane = panes.firstOrNull()
                                                 ?: EditorPaneState(id = 0)
@@ -796,6 +825,9 @@ class MainActivity : ComponentActivity() {
                                                 @Composable
                                                 fun RenderSplitPane(pane: com.crestide.ui.EditorPaneState, paneModifier: Modifier) {
                                                     val isPaneActive = pane.id == activePaneId
+                                                    // Generation of the surface whose editor has finished
+                                                    // booting; drives the split splash ghost below.
+                                                    var editorReadyGeneration by remember { mutableStateOf(-1) }
                                                     val paneBridge = if (pane.id == 0) {
                                                         mythicBridge
                                                     } else {
@@ -815,6 +847,9 @@ class MainActivity : ComponentActivity() {
                                                                     if (activePath.isNotEmpty()) {
                                                                         viewModel.openFile(File(activePath), pwv, pane.id)
                                                                     }
+                                                                    // Reveal the real surface: it now holds a mounted
+                                                                    // editor, so the ghost can fade away onto it.
+                                                                    editorReadyGeneration = currentPane?.editorGeneration ?: 0
                                                                 },
                                                                 onContentChangedCallback = { _ ->
                                                                     // Background panes only fire here as echo of a
@@ -838,9 +873,14 @@ class MainActivity : ComponentActivity() {
                                                     DisposableEffect(pane.id) {
                                                         onDispose {
                                                             if (pane.id != 0) {
-                                                                paneWebViews.remove(pane.id)?.let { oldWv ->
-                                                                    oldWv.stopLoading()
-                                                                    oldWv.destroy()
+                                                                // CrestEditorScreen owns and destroys its
+                                                                // own WebView; this only drops the registry
+                                                                // entry so a destroyed instance can never be
+                                                                // focused or read again. Staying split means
+                                                                // this pane is merely re-keyed (new surface),
+                                                                // not torn down.
+                                                                if (latestPaneCount <= 1) {
+                                                                    paneWebViews.remove(pane.id)
                                                                 }
                                                             }
                                                         }
@@ -884,32 +924,82 @@ class MainActivity : ComponentActivity() {
                                                                 // building a second WebView for the same file.
                                                                 primaryPaneEditor(pane, pane.tabs.isEmpty())
                                                             } else {
-                                                                CrestEditorScreen(
-                                                                    onWebViewCreated = { wv ->
-                                                                        paneWebViews[pane.id] = wv
-                                                                        if (activePaneId == pane.id) {
-                                                                            webView = wv
-                                                                            MythicBridge.setActiveWebView(wv)
-                                                                        }
-                                                                        paneBridge.setWebView(wv)
-                                                                        if (pane.activeTabId.isNotEmpty()) {
-                                                                            viewModel.openFile(File(pane.activeTabId), wv, pane.id)
-                                                                        }
-                                                                    },
-                                                                    bridge = paneBridge,
-                                                                    backgroundColor = settingsManager.getThemeBackgroundColor(),
-                                                                    onEditorFocus = {
-                                                                        viewModel.setActivePane(pane.id)
-                                                                        paneWebViews[pane.id]?.let { focused ->
-                                                                            webView = focused
-                                                                            MythicBridge.setActiveWebView(focused)
-                                                                        }
-                                                                        activeFocus = ActiveFocus.MONACO
-                                                                    }
-                                                                )
+                                                                // Content the ghost cover shows while the new
+                                                                // surface boots. A fresh WebView has no buffer
+                                                                // yet, so this mirrors what its editor is about
+                                                                // to mount (the same cached buffer, not disk).
+                                                                var bootContent by remember(pane.editorGeneration) {
+                                                                    mutableStateOf<String?>(null)
+                                                                }
+                                                                // The freshly created surface paints its own
+                                                                // background (and later the real buffer) only a
+                                                                // moment after layout. Until the editor inside it
+                                                                // signals readiness, the pane is covered by an
+                                                                // opaque theme-coloured ghost showing the very
+                                                                // content the editor is about to mount, so the
+                                                                // native canvas is never caught mid-creation.
+                                                                var ghostTimedOut by remember(pane.editorGeneration) {
+                                                                    mutableStateOf(false)
+                                                                }
+                                                                LaunchedEffect(pane.editorGeneration) {
+                                                                    // Hard cap: a ghost must never outlive a slow
+                                                                    // or failed editor boot.
+                                                                    kotlinx.coroutines.delay(1500)
+                                                                    ghostTimedOut = true
+                                                                }
 
-                                                                if (pane.tabs.isEmpty()) {
-                                                                    EmptyEditorPlaceholder(colors)
+                                                                key(pane.editorGeneration) {
+                                                                    CrestEditorScreen(
+                                                                        onWebViewCreated = { wv ->
+                                                                            // A fresh surface has an empty buffer, so any
+                                                                            // loaded-path bookkeeping for this pane is stale.
+                                                                            viewModel.forgetAllPathsLoaded(wv)
+                                                                            paneWebViews[pane.id] = wv
+                                                                            if (viewModel.activePaneId.value == pane.id) {
+                                                                                webView = wv
+                                                                                MythicBridge.setActiveWebView(wv)
+                                                                            }
+                                                                            paneBridge.setWebView(wv)
+                                                                            val path = pane.activeTabId
+                                                                            if (path.isNotEmpty()) {
+                                                                                // Keep the exact content the editor mounts so the
+                                                                                // ghost shows the same text while it boots.
+                                                                                bootContent = viewModel.cachedContent(path) ?: bootContent
+                                                                                viewModel.openFile(File(path), wv, pane.id)
+                                                                            }
+                                                                        },
+                                                                        bridge = paneBridge,
+                                                                        backgroundColor = editorBackgroundColor,
+                                                                        onEditorFocus = {
+                                                                            viewModel.setActivePane(pane.id)
+                                                                            paneWebViews[pane.id]?.let { focused ->
+                                                                                webView = focused
+                                                                                MythicBridge.setActiveWebView(focused)
+                                                                            }
+                                                                            activeFocus = ActiveFocus.MONACO
+                                                                        },
+                                                                        onWebViewDestroyed = { destroyed ->
+                                                                            if (paneWebViews[pane.id] === destroyed) {
+                                                                                paneWebViews.remove(pane.id)
+                                                                            }
+                                                                        }
+                                                                    )
+
+                                                                    val editorReady = editorReadyGeneration == pane.editorGeneration
+                                                                    // Deliberately a plain `if`: the cover must be present on the
+                                                                    // very first frame (before the WebView paints anything), and it
+                                                                    // is removed only once the real editor is already mounted
+                                                                    // underneath, so removing it cannot flash.
+                                                                    if (pane.tabs.isNotEmpty() && !editorReady && !ghostTimedOut) {
+                                                                        SplitSplashCover(
+                                                                            colors = colors,
+                                                                            seedContent = bootContent
+                                                                        )
+                                                                    }
+
+                                                                    if (pane.tabs.isEmpty()) {
+                                                                        EmptyEditorPlaceholder(colors)
+                                                                    }
                                                                 }
                                                             }
                                                         }
@@ -1281,7 +1371,82 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+/**
+ * Opaque, theme-coloured stand-in shown over a pane's editor between the moment its
+ * WebView is created and the moment the editor inside it reports readiness.
+ *
+ * It is the fix for the split "black splash": a fresh WebView paints the platform's
+ * default (black) canvas on its first frame, before our HTML/background colour lands.
+ * Covering that window with the editor background plus the first screenful of the
+ * file being mounted makes the split appear instantly and then resolve into the real
+ * editor with no visible flash.
+ */
 @Composable
+private fun SplitSplashCover(
+    colors: com.crestide.ui.theme.CrestColors,
+    seedContent: String?
+) {
+    val previewLines = remember(seedContent) {
+        buildSplashPreviewLines(seedContent)
+    }
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(colors.background)
+    ) {
+        Row(modifier = Modifier.fillMaxSize().padding(top = 6.dp)) {
+            // Gutter, mirroring the editor's line-number column.
+            Column(
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .width(34.dp)
+                    .padding(end = 6.dp),
+                horizontalAlignment = Alignment.End
+            ) {
+                previewLines.indices.forEach { index ->
+                    Text(
+                        text = "${index + 1}",
+                        color = colors.textSecondary.copy(alpha = 0.45f),
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace,
+                        maxLines = 1
+                    )
+                }
+            }
+            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                previewLines.forEach { line ->
+                    Text(
+                        text = line.ifEmpty { " " },
+                        color = colors.textPrimary.copy(alpha = 0.85f),
+                        fontSize = 11.5.sp,
+                        fontFamily = FontFamily.Monospace,
+                        maxLines = 1,
+                        overflow = TextOverflow.Clip,
+                        softWrap = false
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Builds the placeholder lines for [SplitSplashCover]: the head of the file the new
+ * pane is about to mount, roughly a screenful. Blank lines are preserved and very
+ * long lines clipped so the ghost has the same shape as the editor replacing it.
+ */
+internal fun buildSplashPreviewLines(
+    content: String?,
+    maxLines: Int = 24
+): List<String> {
+    if (content.isNullOrEmpty()) return emptyList()
+    val lines = content.lineSequence()
+        .take(maxLines)
+        .map { line -> if (line.length > 160) line.substring(0, 160) else line }
+        .toList()
+    return if (lines.size == 1 && lines[0].isEmpty()) emptyList() else lines
+}
+
 private fun EmptyEditorPlaceholder(colors: com.crestide.ui.theme.CrestColors) {
     Box(
         modifier = Modifier
