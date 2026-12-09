@@ -127,6 +127,8 @@ class MainActivity : ComponentActivity() {
                 extensionSystem.themeRegistry.resolve(activeThemeId)
             }
 
+            val panes by viewModel.panes.collectAsState()
+
             LaunchedEffect(activeTheme, panes) {
                 val cssVars = activeTheme.mythicCssVarsJson()
                 paneWebViews.values.filterNotNull().forEach { wv ->
@@ -161,7 +163,6 @@ class MainActivity : ComponentActivity() {
 
                 val fileTreeItems by viewModel.fileTreeItems.collectAsState()
                 val fileClipboard by viewModel.fileClipboard.collectAsState()
-                val panes by viewModel.panes.collectAsState()
                 val activePaneId by viewModel.activePaneId.collectAsState()
                 val openTabs by viewModel.openTabs.collectAsState()
                 val activeTabId by viewModel.activeTabId.collectAsState()
