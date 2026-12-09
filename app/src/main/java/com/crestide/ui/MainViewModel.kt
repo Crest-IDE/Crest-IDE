@@ -24,12 +24,25 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 
+data class EditorPaneState(
+    val id: Int,
+    val tabs: List<CrestTabItem> = emptyList(),
+    val activeTabId: String = "",
+    val activeLanguage: String = "-"
+)
+
 class MainViewModel : ViewModel() {
 
     val projectFileIndex = ProjectFileIndex()
 
     private val _fileTreeItems = MutableStateFlow<List<FileTreeItem>>(emptyList())
     val fileTreeItems: StateFlow<List<FileTreeItem>> = _fileTreeItems.asStateFlow()
+
+    private val _panes = MutableStateFlow(listOf(EditorPaneState(id = 0)))
+    val panes: StateFlow<List<EditorPaneState>> = _panes.asStateFlow()
+
+    private val _activePaneId = MutableStateFlow(0)
+    val activePaneId: StateFlow<Int> = _activePaneId.asStateFlow()
 
     private val _openTabs = MutableStateFlow<List<CrestTabItem>>(emptyList())
     val openTabs: StateFlow<List<CrestTabItem>> = _openTabs.asStateFlow()
@@ -39,6 +52,70 @@ class MainViewModel : ViewModel() {
 
     private val _activeLanguage = MutableStateFlow("javascript")
     val activeLanguage: StateFlow<String> = _activeLanguage.asStateFlow()
+
+    private fun syncLegacyFlowsFromActivePane() {
+        val activePane = _panes.value.firstOrNull { it.id == _activePaneId.value } ?: _panes.value.firstOrNull()
+        if (activePane != null) {
+            _openTabs.value = activePane.tabs
+            _activeTabId.value = activePane.activeTabId
+            _activeLanguage.value = activePane.activeLanguage
+        }
+    }
+
+    private fun updatePane(paneId: Int, transform: (EditorPaneState) -> EditorPaneState) {
+        _panes.value = _panes.value.map { if (it.id == paneId) transform(it) else it }
+        syncLegacyFlowsFromActivePane()
+    }
+
+    private fun updateAllPanes(transform: (EditorPaneState) -> EditorPaneState) {
+        _panes.value = _panes.value.map(transform)
+        syncLegacyFlowsFromActivePane()
+    }
+
+    fun setActivePane(paneId: Int) {
+        if (_panes.value.any { it.id == paneId } && _activePaneId.value != paneId) {
+            _activePaneId.value = paneId
+            syncLegacyFlowsFromActivePane()
+        }
+    }
+
+    fun splitEditor() {
+        val current = _panes.value
+        if (current.size >= 2) {
+            // Toggle focus to the secondary pane if already split
+            val other = current.firstOrNull { it.id != _activePaneId.value }
+            if (other != null) {
+                setActivePane(other.id)
+            }
+            return
+        }
+        val sourcePane = current.firstOrNull { it.id == _activePaneId.value } ?: current.first()
+        val activeTab = sourcePane.tabs.find { it.id == sourcePane.activeTabId }
+        val newPane = if (activeTab != null) {
+            EditorPaneState(
+                id = 1,
+                tabs = listOf(activeTab.copy(isModified = false)),
+                activeTabId = activeTab.id,
+                activeLanguage = sourcePane.activeLanguage
+            )
+        } else {
+            EditorPaneState(id = 1)
+        }
+        _panes.value = current + newPane
+        _activePaneId.value = 1
+        syncLegacyFlowsFromActivePane()
+    }
+
+    fun closeSplitPane(paneId: Int) {
+        val current = _panes.value
+        if (current.size <= 1) return
+        val remaining = current.filterNot { it.id == paneId }
+        _panes.value = remaining
+        if (_activePaneId.value == paneId || remaining.none { it.id == _activePaneId.value }) {
+            _activePaneId.value = remaining.first().id
+        }
+        syncLegacyFlowsFromActivePane()
+    }
 
     private val _showTerminal = MutableStateFlow(false)
     val showTerminal: StateFlow<Boolean> = _showTerminal.asStateFlow()
@@ -153,13 +230,17 @@ class MainViewModel : ViewModel() {
         val path = file.absolutePath
         val dirPrefix = path + File.separator
         var marked = false
-        _openTabs.value = _openTabs.value.map { tab ->
-            if (tab.id == path || tab.id.startsWith(dirPrefix)) {
-                marked = true
-                tab.copy(isOrphaned = true)
-            } else {
-                tab
-            }
+        updateAllPanes { pane ->
+            pane.copy(
+                tabs = pane.tabs.map { tab ->
+                    if (tab.id == path || tab.id.startsWith(dirPrefix)) {
+                        marked = true
+                        tab.copy(isOrphaned = true)
+                    } else {
+                        tab
+                    }
+                }
+            )
         }
         if (marked) {
             _toastMessage.value = "${file.name} (deleted from disk)"
@@ -239,13 +320,16 @@ class MainViewModel : ViewModel() {
         }
     }
 
-    fun openFile(file: File, webView: WebView?) {
+    private var pendingClosePaneId: Int = 0
+
+    fun openFile(file: File, webView: WebView?, paneId: Int = _activePaneId.value) {
         if (file.isDirectory) return
 
         viewModelScope.launch(Dispatchers.IO) {
             val path = file.absolutePath
             val language = WorkspaceManager.detectLanguage(file.name)
-            val currentTabs = _openTabs.value
+            val targetPane = _panes.value.firstOrNull { it.id == paneId } ?: _panes.value.first()
+            val currentTabs = targetPane.tabs
             val existingTab = currentTabs.find { it.id == path }
 
             // Read content on background thread (safely handles large/binary files)
@@ -261,18 +345,23 @@ class MainViewModel : ViewModel() {
             lastSavedTimestamps[path] = file.lastModified()
 
             if (existingTab != null) {
-                // Tab is ALREADY OPEN: switch active focus and ensure model has content if not loaded yet
-                _activeTabId.value = path
-                _activeLanguage.value = language
+                // Tab is ALREADY OPEN in this pane: switch active focus and ensure model has content if not loaded yet
+                updatePane(targetPane.id) { pane ->
+                    pane.copy(activeTabId = path, activeLanguage = language)
+                }
                 withContext(Dispatchers.Main) {
                     MythicBridge.openFile(webView, path, content, language, existingTab.isModified)
                 }
                 return@launch
             }
 
-            _openTabs.value = currentTabs + CrestTabItem(id = path, title = file.name, isModified = false)
-            _activeTabId.value = path
-            _activeLanguage.value = language
+            updatePane(targetPane.id) { pane ->
+                pane.copy(
+                    tabs = pane.tabs + CrestTabItem(id = path, title = file.name, isModified = false),
+                    activeTabId = path,
+                    activeLanguage = language
+                )
+            }
 
             withContext(Dispatchers.Main) {
                 MythicBridge.openFile(webView, path, content, language, false)
@@ -280,33 +369,45 @@ class MainViewModel : ViewModel() {
         }
     }
 
-    fun closeTab(tabId: String, webView: WebView?) {
-        val currentTabs = _openTabs.value
-        val newTabs = currentTabs.filterNot { it.id == tabId }
-        _openTabs.value = newTabs
-        lastSavedContentHashes.remove(tabId)
-        lastSavedTimestamps.remove(tabId)
-        inFlightSaves.remove(tabId)
+    fun closeTab(tabId: String, webView: WebView?, paneId: Int = _activePaneId.value) {
+        val targetPane = _panes.value.firstOrNull { it.id == paneId } ?: return
+        val newTabs = targetPane.tabs.filterNot { it.id == tabId }
+
+        if (_panes.value.all { p -> p.id == paneId || p.tabs.none { it.id == tabId } }) {
+            lastSavedContentHashes.remove(tabId)
+            lastSavedTimestamps.remove(tabId)
+            inFlightSaves.remove(tabId)
+        }
         MythicBridge.closeFile(webView, tabId)
 
-        if (_activeTabId.value == tabId) {
+        if (newTabs.isEmpty() && _panes.value.size > 1) {
+            closeSplitPane(paneId)
+            return
+        }
+
+        if (targetPane.activeTabId == tabId) {
             if (newTabs.isNotEmpty()) {
-                val nextTabFile = File(newTabs.last().id)
-                openFile(nextTabFile, webView)
+                updatePane(paneId) { it.copy(tabs = newTabs) }
+                openFile(File(newTabs.last().id), webView, paneId)
             } else {
-                _activeTabId.value = ""
-                _activeLanguage.value = "-"
+                updatePane(paneId) {
+                    it.copy(tabs = emptyList(), activeTabId = "", activeLanguage = "-")
+                }
                 MythicBridge.clearEditor(webView)
             }
+        } else {
+            updatePane(paneId) { it.copy(tabs = newTabs) }
         }
     }
 
-    fun requestCloseTab(tabId: String, webView: WebView?) {
-        val tab = _openTabs.value.find { it.id == tabId } ?: return
+    fun requestCloseTab(tabId: String, webView: WebView?, paneId: Int = _activePaneId.value) {
+        val pane = _panes.value.firstOrNull { it.id == paneId } ?: return
+        val tab = pane.tabs.find { it.id == tabId } ?: return
         if (tab.isModified) {
+            pendingClosePaneId = paneId
             _pendingCloseTab.value = tab
         } else {
-            closeTab(tabId, webView)
+            closeTab(tabId, webView, paneId)
         }
     }
 
@@ -316,14 +417,17 @@ class MainViewModel : ViewModel() {
 
     fun discardAndCloseTab(webView: WebView?) {
         val tab = _pendingCloseTab.value ?: return
+        val paneId = pendingClosePaneId
         _pendingCloseTab.value = null
-        closeTab(tab.id, webView)
+        closeTab(tab.id, webView, paneId)
     }
 
     fun saveAndCloseTab(context: Context, webView: WebView?) {
         val tab = _pendingCloseTab.value ?: return
+        val paneId = pendingClosePaneId
+        val pane = _panes.value.firstOrNull { it.id == paneId }
         _pendingCloseTab.value = null
-        if (_activeTabId.value == tab.id) {
+        if (pane?.activeTabId == tab.id) {
             MythicBridge.getContent(webView) { content ->
                 viewModelScope.launch {
                     val targetFile = File(tab.id)
@@ -332,7 +436,7 @@ class MainViewModel : ViewModel() {
                         writeResult.onSuccess {
                             lastSavedContentHashes[tab.id] = content.hashCode()
                             lastSavedTimestamps[tab.id] = targetFile.lastModified()
-                            closeTab(tab.id, webView)
+                            closeTab(tab.id, webView, paneId)
                         }.onFailure { ex ->
                             _toastMessage.value = "Save failed: ${ex.localizedMessage}"
                         }
@@ -340,7 +444,7 @@ class MainViewModel : ViewModel() {
                 }
             }
         } else {
-            openFile(File(tab.id), webView)
+            openFile(File(tab.id), webView, paneId)
             MythicBridge.getContent(webView) { content ->
                 viewModelScope.launch {
                     val targetFile = File(tab.id)
@@ -349,7 +453,7 @@ class MainViewModel : ViewModel() {
                         writeResult.onSuccess {
                             lastSavedContentHashes[tab.id] = content.hashCode()
                             lastSavedTimestamps[tab.id] = targetFile.lastModified()
-                            closeTab(tab.id, webView)
+                            closeTab(tab.id, webView, paneId)
                         }.onFailure { ex ->
                             _toastMessage.value = "Save failed: ${ex.localizedMessage}"
                         }
@@ -359,20 +463,20 @@ class MainViewModel : ViewModel() {
         }
     }
 
-    fun markActiveTabModified(isModified: Boolean) {
-        val currentActive = _activeTabId.value
+    fun markActiveTabModified(isModified: Boolean, paneId: Int = _activePaneId.value) {
+        val pane = _panes.value.firstOrNull { it.id == paneId } ?: return
+        val currentActive = pane.activeTabId
         if (currentActive.isEmpty()) return
 
-        val currentTabs = _openTabs.value
-        val activeTab = currentTabs.find { it.id == currentActive } ?: return
+        val activeTab = pane.tabs.find { it.id == currentActive } ?: return
         if (activeTab.isModified == isModified) return // ALREADY MATCHES: Avoid recomposition storm on every keystroke!
 
-        _openTabs.value = currentTabs.map { tab ->
-            if (tab.id == currentActive) {
-                tab.copy(isModified = isModified)
-            } else {
-                tab
-            }
+        updatePane(paneId) { p ->
+            p.copy(
+                tabs = p.tabs.map { tab ->
+                    if (tab.id == currentActive) tab.copy(isModified = isModified) else tab
+                }
+            )
         }
 
         // Trigger auto-save if newly dirty and mode is afterDelay
@@ -476,8 +580,12 @@ class MainViewModel : ViewModel() {
                 lastSavedTimestamps[filePath] = targetFile.lastModified()
                 inFlightSaves.remove(filePath)
 
-                _openTabs.value = _openTabs.value.map { tab ->
-                    if (tab.id == filePath) tab.copy(isModified = false, isOrphaned = false) else tab
+                updateAllPanes { pane ->
+                    pane.copy(
+                        tabs = pane.tabs.map { tab ->
+                            if (tab.id == filePath) tab.copy(isModified = false, isOrphaned = false) else tab
+                        }
+                    )
                 }
 
                 // Sync live SettingsManager state if settings.json was saved in Mythic Editor
@@ -712,34 +820,39 @@ class MainViewModel : ViewModel() {
         if (oldFile.isDirectory) {
             val oldPrefix = oldFile.absolutePath + File.separator
             val newPrefix = newFile.absolutePath + File.separator
-            _openTabs.value = _openTabs.value.map { tab ->
-                if (tab.id.startsWith(oldPrefix)) {
-                    val rel = tab.id.removePrefix(oldPrefix)
-                    val newChildPath = newPrefix + rel
-                    val childLang = WorkspaceManager.detectLanguage(tab.title)
-                    MythicBridge.renameModel(webView, tab.id, newChildPath, childLang)
-                    tab.copy(id = newChildPath)
-                } else {
-                    tab
-                }
-            }
-            if (_activeTabId.value.startsWith(oldPrefix)) {
-                _activeTabId.value = newPrefix + _activeTabId.value.removePrefix(oldPrefix)
+            updateAllPanes { pane ->
+                pane.copy(
+                    tabs = pane.tabs.map { tab ->
+                        if (tab.id.startsWith(oldPrefix)) {
+                            val rel = tab.id.removePrefix(oldPrefix)
+                            val newChildPath = newPrefix + rel
+                            val childLang = WorkspaceManager.detectLanguage(tab.title)
+                            MythicBridge.renameModel(webView, tab.id, newChildPath, childLang)
+                            tab.copy(id = newChildPath)
+                        } else {
+                            tab
+                        }
+                    },
+                    activeTabId = if (pane.activeTabId.startsWith(oldPrefix)) {
+                        newPrefix + pane.activeTabId.removePrefix(oldPrefix)
+                    } else {
+                        pane.activeTabId
+                    }
+                )
             }
         } else {
-            // Update open tabs
-            _openTabs.value = _openTabs.value.map { tab ->
-                if (tab.id == oldPath) {
-                    tab.copy(id = newPath, title = newFile.name, isOrphaned = false)
-                } else {
-                    tab
-                }
-            }
-
-            // Update active tab if it was the renamed file
-            if (_activeTabId.value == oldPath) {
-                _activeTabId.value = newPath
-                _activeLanguage.value = newLanguage
+            updateAllPanes { pane ->
+                pane.copy(
+                    tabs = pane.tabs.map { tab ->
+                        if (tab.id == oldPath) {
+                            tab.copy(id = newPath, title = newFile.name, isOrphaned = false)
+                        } else {
+                            tab
+                        }
+                    },
+                    activeTabId = if (pane.activeTabId == oldPath) newPath else pane.activeTabId,
+                    activeLanguage = if (pane.activeTabId == oldPath) newLanguage else pane.activeLanguage
+                )
             }
 
             // Update Monaco Editor Model URI & Content

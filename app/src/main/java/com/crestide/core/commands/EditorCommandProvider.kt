@@ -86,6 +86,21 @@ object EditorCommandProvider {
                 viewModel.setShowTerminal(!viewModel.showTerminal.value)
             },
             CommandItem(
+                id = "workbench.action.splitEditor",
+                title = "View: Split Editor",
+                category = "View"
+            ) {
+                viewModel.splitEditor()
+            },
+            CommandItem(
+                id = "workbench.action.closeSplitEditor",
+                title = "View: Close Split Editor",
+                category = "View"
+            ) {
+                val activeId = viewModel.activePaneId.value
+                viewModel.closeSplitPane(activeId)
+            },
+            CommandItem(
                 id = "workbench.action.openSettings",
                 title = "Preferences: Open Settings (UI)",
                 category = "Preferences",

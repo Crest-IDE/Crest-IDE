@@ -37,7 +37,9 @@ fun CrestTabBar(
     ),
     activeTabId: String = "1",
     onTabSelect: (String) -> Unit = {},
-    onTabClose: (String) -> Unit = {}
+    onTabClose: (String) -> Unit = {},
+    onSplitClick: (() -> Unit)? = null,
+    onCloseSplitClick: (() -> Unit)? = null
 ) {
     val colors = LocalCrestColors.current
 
@@ -45,10 +47,16 @@ fun CrestTabBar(
         modifier = Modifier
             .fillMaxWidth()
             .height(36.dp)
-            .background(colors.surfaceHeader)
-            .horizontalScroll(rememberScrollState()),
+            .background(colors.surfaceHeader),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxHeight()
+                .horizontalScroll(rememberScrollState()),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
         tabs.forEach { tab ->
             val isActive = tab.id == activeTabId
             val bgColor = if (isActive) colors.tabActiveBg else colors.tabInactiveBg
@@ -107,6 +115,45 @@ fun CrestTabBar(
             }
 
             Spacer(modifier = Modifier.width(1.dp))
+        }
+        }
+
+        if (onSplitClick != null || onCloseSplitClick != null) {
+            Row(
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .background(colors.surfaceHeader)
+                    .padding(horizontal = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                if (onSplitClick != null) {
+                    IconButton(
+                        onClick = onSplitClick,
+                        modifier = Modifier.size(28.dp)
+                    ) {
+                        Icon(
+                            imageVector = CrestIcons.Split,
+                            contentDescription = "Split Editor",
+                            tint = colors.textSecondary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+                if (onCloseSplitClick != null) {
+                    IconButton(
+                        onClick = onCloseSplitClick,
+                        modifier = Modifier.size(28.dp)
+                    ) {
+                        Icon(
+                            imageVector = CrestIcons.Close,
+                            contentDescription = "Close Split Pane",
+                            tint = colors.textSecondary,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
+                }
+            }
         }
     }
 }

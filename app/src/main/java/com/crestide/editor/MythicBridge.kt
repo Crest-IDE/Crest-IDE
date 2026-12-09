@@ -11,6 +11,8 @@ import com.crestide.core.platform.KeyboardHelper
 import org.json.JSONObject
 import org.json.JSONTokener
 import java.lang.ref.WeakReference
+import java.util.Collections
+import java.util.WeakHashMap
 
 /**
  * Native Android <-> Mythic Editor Bridge
@@ -56,14 +58,15 @@ class MythicBridge(
 
     fun setLanguageFeaturesHandler(handler: LanguageFeaturesRpcHandler?) {
         this.languageFeaturesHandler = handler
-        if (isEditorReady) {
-            webView?.post { handler?.reapplyAllToEditor() }
+        val wv = webView
+        if (wv != null && readyWebViews.contains(wv)) {
+            wv.post { handler?.reapplyAllToEditor() }
         }
     }
 
     fun setWebView(wv: WebView?) {
         if (this.webView != wv) {
-            isEditorReady = false
+            this.webView?.let { readyWebViews.remove(it) }
         }
         this.webView = wv
         activeWebView = WeakReference(wv)
@@ -253,14 +256,17 @@ class MythicBridge(
     @JavascriptInterface
     fun onEditorReady(infoJson: String) {
         Log.i(TAG, "Mythic Editor READY: $infoJson")
-        isEditorReady = true
-        webView?.post {
-            pendingOpenFile?.let { pending ->
-                pendingOpenFile = null
-                openFile(webView, pending.path, pending.content, pending.languageId, pending.isModified)
+        val wv = webView
+        if (wv != null) {
+            readyWebViews.add(wv)
+            isEditorReady = true
+            wv.post {
+                pendingOpenFiles.remove(wv)?.let { pending ->
+                    openFile(wv, pending.path, pending.content, pending.languageId, pending.isModified)
+                }
+                languageFeaturesHandler?.reapplyAllToEditor()
+                onReadyCallback?.invoke()
             }
-            languageFeaturesHandler?.reapplyAllToEditor()
-            onReadyCallback?.invoke()
         }
     }
 
@@ -290,12 +296,12 @@ class MythicBridge(
     companion object {
         private var activeWebView: WeakReference<WebView>? = null
 
+        private val readyWebViews = Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap<WebView, Boolean>()))
+        private val pendingOpenFiles = Collections.synchronizedMap(WeakHashMap<WebView, PendingFile>())
+
         @Volatile
         var isEditorReady: Boolean = false
             internal set
-
-        @Volatile
-        private var pendingOpenFile: PendingFile? = null
 
         data class PendingFile(
             val path: String,
@@ -305,6 +311,10 @@ class MythicBridge(
         )
 
         fun getActiveWebView(): WebView? = activeWebView?.get()
+
+        fun setActiveWebView(wv: WebView?) {
+            activeWebView = WeakReference(wv)
+        }
 
         fun registerCompletionProvider(
             webView: WebView?,
@@ -392,21 +402,19 @@ class MythicBridge(
         }
 
         fun openFile(webView: WebView?, path: String, content: String?, languageId: String, isModified: Boolean = false) {
-            val target = webView ?: activeWebView?.get()
-            if (!isEditorReady || target == null) {
-                pendingOpenFile = PendingFile(path, content, languageId, isModified)
+            val target = webView ?: activeWebView?.get() ?: return
+            if (!readyWebViews.contains(target)) {
+                pendingOpenFiles[target] = PendingFile(path, content, languageId, isModified)
             }
-            target?.let { wv ->
-                wv.post {
-                    val contentArg = if (content != null) JSONObject.quote(content) else "null"
-                    val jsCode = "if (window.CrestEditorAPI && window.CrestEditorAPI.openFile) { " +
-                            "window.CrestEditorAPI.openFile(" +
-                            JSONObject.quote(path) + ", " +
-                            contentArg + ", " +
-                            JSONObject.quote(languageId) + ", " +
-                            isModified + "); }"
-                    wv.evaluateJavascript(jsCode, null)
-                }
+            target.post {
+                val contentArg = if (content != null) JSONObject.quote(content) else "null"
+                val jsCode = "if (window.CrestEditorAPI && window.CrestEditorAPI.openFile) { " +
+                        "window.CrestEditorAPI.openFile(" +
+                        JSONObject.quote(path) + ", " +
+                        contentArg + ", " +
+                        JSONObject.quote(languageId) + ", " +
+                        isModified + "); }"
+                target.evaluateJavascript(jsCode, null)
             }
         }
 

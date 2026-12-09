@@ -9,7 +9,10 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.material3.*
 import com.crestide.icons.CrestIcons
 import androidx.compose.runtime.*
@@ -58,6 +61,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var rootfsManager: RootfsManager
     private lateinit var settingsManager: SettingsManager
     private var webView: WebView? = null
+    private val paneWebViews = mutableMapOf<Int, WebView?>()
     private var onToggleCommandPalette: ((initialQuery: String) -> Unit)? = null
 
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
@@ -85,10 +89,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
-        webView?.let {
-            it.stopLoading()
-            it.destroy()
+        paneWebViews.values.filterNotNull().distinct().forEach { wv ->
+            wv.stopLoading()
+            wv.destroy()
         }
+        paneWebViews.clear()
         webView = null
     }
 
@@ -122,8 +127,11 @@ class MainActivity : ComponentActivity() {
                 extensionSystem.themeRegistry.resolve(activeThemeId)
             }
 
-            LaunchedEffect(activeTheme) {
-                MythicBridge.applyThemeCssVars(webView, activeTheme.mythicCssVarsJson())
+            LaunchedEffect(activeTheme, panes) {
+                val cssVars = activeTheme.mythicCssVarsJson()
+                paneWebViews.values.filterNotNull().forEach { wv ->
+                    MythicBridge.applyThemeCssVars(wv, cssVars)
+                }
             }
 
             CrestTheme(colors = activeTheme.colors) {
@@ -153,9 +161,17 @@ class MainActivity : ComponentActivity() {
 
                 val fileTreeItems by viewModel.fileTreeItems.collectAsState()
                 val fileClipboard by viewModel.fileClipboard.collectAsState()
+                val panes by viewModel.panes.collectAsState()
+                val activePaneId by viewModel.activePaneId.collectAsState()
                 val openTabs by viewModel.openTabs.collectAsState()
                 val activeTabId by viewModel.activeTabId.collectAsState()
                 val activeLanguage by viewModel.activeLanguage.collectAsState()
+
+                LaunchedEffect(activePaneId, panes) {
+                    val activeWv = paneWebViews[activePaneId] ?: paneWebViews[0]
+                    webView = activeWv
+                    MythicBridge.setActiveWebView(activeWv)
+                }
                 val showTerminal by viewModel.showTerminal.collectAsState()
                 val showSettings by viewModel.showSettings.collectAsState()
                 val showExtensions by viewModel.showExtensions.collectAsState()
@@ -343,7 +359,10 @@ class MainActivity : ComponentActivity() {
 
                 DisposableEffect(settingsManager, webView) {
                     val listener: (String, Any) -> Unit = { key, _ ->
-                        MythicBridge.applySettings(webView, settingsManager.getSettingsJsonObject())
+                        val settingsJson = settingsManager.getSettingsJsonObject()
+                        paneWebViews.values.filterNotNull().forEach { wv ->
+                            MythicBridge.applySettings(wv, settingsJson)
+                        }
                         if (key == SettingsManager.KEY_FILES_SHOW_HIDDEN ||
                             key == SettingsManager.KEY_FILES_EXCLUDE
                         ) {
@@ -528,16 +547,19 @@ class MainActivity : ComponentActivity() {
                                         onToggleCommandPalette?.invoke("")
                                     }
                                 )
-                                if (!showTerminal || !isTerminalMaximized) {
+                                if ((!showTerminal || !isTerminalMaximized) && panes.size == 1) {
                                     CrestTabBar(
                                         tabs = openTabs,
                                         activeTabId = activeTabId,
                                         onTabSelect = { tabId ->
                                             activeFocus = ActiveFocus.MONACO
-                                            viewModel.openFile(File(tabId), webView)
+                                            viewModel.openFile(File(tabId), webView, activePaneId)
                                         },
                                         onTabClose = { tabId ->
-                                            viewModel.requestCloseTab(tabId, webView)
+                                            viewModel.requestCloseTab(tabId, webView, activePaneId)
+                                        },
+                                        onSplitClick = {
+                                            viewModel.splitEditor()
                                         }
                                     )
                                 }
@@ -556,50 +578,190 @@ class MainActivity : ComponentActivity() {
                                     terminalFocused = activeFocus == ActiveFocus.TERMINAL,
                                     modifier = Modifier.fillMaxSize(),
                                     editor = {
-                                        Box(modifier = Modifier.fillMaxSize()) {
-                                            CrestEditorScreen(
-                                                onWebViewCreated = { wv ->
-                                                    webView = wv
-                                                    mythicBridge.setWebView(wv)
-                                                    if (activeTabId.isNotEmpty()) {
-                                                        viewModel.openFile(File(activeTabId), wv)
+                                        if (panes.size <= 1) {
+                                            val primaryPane = panes.firstOrNull()
+                                            Box(modifier = Modifier.fillMaxSize()) {
+                                                CrestEditorScreen(
+                                                    onWebViewCreated = { wv ->
+                                                        paneWebViews[0] = wv
+                                                        if (activePaneId == 0) {
+                                                            webView = wv
+                                                            MythicBridge.setActiveWebView(wv)
+                                                        }
+                                                        mythicBridge.setWebView(wv)
+                                                        val targetPath = primaryPane?.activeTabId ?: activeTabId
+                                                        if (targetPath.isNotEmpty()) {
+                                                            viewModel.openFile(File(targetPath), wv, 0)
+                                                        }
+                                                    },
+                                                    bridge = mythicBridge,
+                                                    backgroundColor = settingsManager.getThemeBackgroundColor(),
+                                                    onEditorFocus = {
+                                                        viewModel.setActivePane(0)
+                                                        activeFocus = ActiveFocus.MONACO
                                                     }
-                                                },
-                                                bridge = mythicBridge,
-                                                backgroundColor = settingsManager.getThemeBackgroundColor(),
-                                                onEditorFocus = { activeFocus = ActiveFocus.MONACO }
-                                            )
+                                                )
 
-                                            if (!showTerminal && openTabs.isEmpty()) {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .background(colors.background),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                            Icon(
-                                                imageVector = CrestIcons.Code,
-                                                contentDescription = null,
-                                                tint = colors.textSecondary,
-                                                modifier = Modifier.size(48.dp)
-                                            )
-                                            Spacer(modifier = Modifier.height(12.dp))
-                                            Text(
-                                                text = "No Open Files",
-                                                color = colors.textSecondary,
-                                                fontSize = 16.sp,
-                                                fontWeight = FontWeight.Medium
-                                            )
-                                            Spacer(modifier = Modifier.height(6.dp))
-                                            Text(
-                                                text = "Select a file from the menu drawer to start editing",
-                                                color = colors.textSecondary.copy(alpha = 0.7f),
-                                                fontSize = 12.sp
-                                            )
-                                        }
-                                    }
-                                }
+                                                if (!showTerminal && openTabs.isEmpty()) {
+                                                    EmptyEditorPlaceholder(colors)
+                                                }
+                                            }
+                                        } else {
+                                            var splitFraction by remember { mutableFloatStateOf(0.5f) }
+                                            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                                                val isSideBySide = maxWidth >= 600.dp
+                                                val totalAxisPx = with(androidx.compose.ui.platform.LocalDensity.current) {
+                                                    (if (isSideBySide) maxWidth else maxHeight).toPx().coerceAtLeast(1f)
+                                                }
+
+                                                @Composable
+                                                fun RenderSplitPane(pane: com.crestide.ui.EditorPaneState, paneModifier: Modifier) {
+                                                    val isPaneActive = pane.id == activePaneId
+                                                    val paneBridge = if (pane.id == 0) {
+                                                        mythicBridge
+                                                    } else {
+                                                        remember(pane.id) {
+                                                            MythicBridge(
+                                                                context = context.applicationContext,
+                                                                onReadyCallback = {
+                                                                    val pwv = paneWebViews[pane.id]
+                                                                    MythicBridge.applySettings(pwv, settingsManager.getSettingsJsonObject())
+                                                                    val currentThemeId = settingsManager.getOrDefault(SettingsManager.KEY_EDITOR_THEME, "vs-dark")
+                                                                    MythicBridge.applyThemeCssVars(
+                                                                        pwv,
+                                                                        extensionSystem.themeRegistry.resolve(currentThemeId).mythicCssVarsJson()
+                                                                    )
+                                                                    val currentPane = viewModel.panes.value.firstOrNull { it.id == pane.id }
+                                                                    val activePath = currentPane?.activeTabId.orEmpty()
+                                                                    if (activePath.isNotEmpty()) {
+                                                                        viewModel.openFile(File(activePath), pwv, pane.id)
+                                                                    }
+                                                                },
+                                                                onContentChangedCallback = { _ ->
+                                                                    viewModel.markActiveTabModified(true, pane.id)
+                                                                },
+                                                                onSaveRequestedCallback = { content ->
+                                                                    val currentPane = viewModel.panes.value.firstOrNull { it.id == pane.id }
+                                                                    val activePath = currentPane?.activeTabId.orEmpty()
+                                                                    if (activePath.isNotEmpty()) {
+                                                                        viewModel.saveContent(context, activePath, content)
+                                                                    }
+                                                                }
+                                                            )
+                                                        }
+                                                    }
+
+                                                    DisposableEffect(pane.id) {
+                                                        onDispose {
+                                                            if (pane.id != 0) {
+                                                                paneWebViews.remove(pane.id)?.let { oldWv ->
+                                                                    oldWv.stopLoading()
+                                                                    oldWv.destroy()
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+
+                                                    Column(
+                                                        modifier = paneModifier
+                                                            .border(
+                                                                width = if (isPaneActive) 1.dp else 0.dp,
+                                                                color = if (isPaneActive) colors.focusBorder else androidx.compose.ui.graphics.Color.Transparent
+                                                            )
+                                                    ) {
+                                                        CrestTabBar(
+                                                            tabs = pane.tabs,
+                                                            activeTabId = pane.activeTabId,
+                                                            onTabSelect = { tabId ->
+                                                                viewModel.setActivePane(pane.id)
+                                                                activeFocus = ActiveFocus.MONACO
+                                                                viewModel.openFile(File(tabId), paneWebViews[pane.id], pane.id)
+                                                            },
+                                                            onTabClose = { tabId ->
+                                                                viewModel.requestCloseTab(tabId, paneWebViews[pane.id], pane.id)
+                                                            },
+                                                            onSplitClick = if (pane.id == 0) {
+                                                                { viewModel.splitEditor() }
+                                                            } else null,
+                                                            onCloseSplitClick = {
+                                                                viewModel.closeSplitPane(pane.id)
+                                                            }
+                                                        )
+
+                                                        Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
+                                                            CrestEditorScreen(
+                                                                onWebViewCreated = { wv ->
+                                                                    paneWebViews[pane.id] = wv
+                                                                    if (activePaneId == pane.id) {
+                                                                        webView = wv
+                                                                        MythicBridge.setActiveWebView(wv)
+                                                                    }
+                                                                    paneBridge.setWebView(wv)
+                                                                    if (pane.activeTabId.isNotEmpty()) {
+                                                                        viewModel.openFile(File(pane.activeTabId), wv, pane.id)
+                                                                    }
+                                                                },
+                                                                bridge = paneBridge,
+                                                                backgroundColor = settingsManager.getThemeBackgroundColor(),
+                                                                onEditorFocus = {
+                                                                    viewModel.setActivePane(pane.id)
+                                                                    webView = paneWebViews[pane.id]
+                                                                    MythicBridge.setActiveWebView(webView)
+                                                                    activeFocus = ActiveFocus.MONACO
+                                                                }
+                                                            )
+
+                                                            if (pane.tabs.isEmpty()) {
+                                                                EmptyEditorPlaceholder(colors)
+                                                            }
+                                                        }
+                                                    }
+                                                }
+
+                                                val dividerModifier = Modifier
+                                                    .background(colors.border)
+                                                    .pointerInput(isSideBySide, totalAxisPx) {
+                                                        detectDragGestures { change, dragAmount ->
+                                                            change.consume()
+                                                            val delta = if (isSideBySide) dragAmount.x else dragAmount.y
+                                                            splitFraction = (splitFraction + delta / totalAxisPx).coerceIn(0.25f, 0.75f)
+                                                        }
+                                                    }
+
+                                                if (isSideBySide) {
+                                                    Row(modifier = Modifier.fillMaxSize()) {
+                                                        RenderSplitPane(
+                                                            pane = panes[0],
+                                                            paneModifier = Modifier.fillMaxHeight().weight(splitFraction)
+                                                        )
+                                                        Box(
+                                                            modifier = dividerModifier
+                                                                .fillMaxHeight()
+                                                                .width(4.dp)
+                                                        )
+                                                        RenderSplitPane(
+                                                            pane = panes[1],
+                                                            paneModifier = Modifier.fillMaxHeight().weight(1f - splitFraction)
+                                                        )
+                                                    }
+                                                } else {
+                                                    Column(modifier = Modifier.fillMaxSize()) {
+                                                        RenderSplitPane(
+                                                            pane = panes[0],
+                                                            paneModifier = Modifier.fillMaxWidth().weight(splitFraction)
+                                                        )
+                                                        Box(
+                                                            modifier = dividerModifier
+                                                                .fillMaxWidth()
+                                                                .height(4.dp)
+                                                        )
+                                                        RenderSplitPane(
+                                                            pane = panes[1],
+                                                            paneModifier = Modifier.fillMaxWidth().weight(1f - splitFraction)
+                                                        )
+                                                    }
+                                                }
+                                            }
                                         }
                                     },
                                     terminal = {
@@ -839,6 +1001,38 @@ class MainActivity : ComponentActivity() {
                 }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun EmptyEditorPlaceholder(colors: com.crestide.ui.theme.CrestColors) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(colors.background),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Icon(
+                imageVector = CrestIcons.Code,
+                contentDescription = null,
+                tint = colors.textSecondary,
+                modifier = Modifier.size(48.dp)
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+            Text(
+                text = "No Open Files",
+                color = colors.textSecondary,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Medium
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = "Select a file from the menu drawer to start editing",
+                color = colors.textSecondary.copy(alpha = 0.7f),
+                fontSize = 12.sp
+            )
         }
     }
 }
