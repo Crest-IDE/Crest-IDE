@@ -14,12 +14,14 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.material3.*
 import com.crestide.icons.CrestIcons
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -28,6 +30,7 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -44,6 +47,7 @@ import com.crestide.editor.CrestEditorScreen
 import com.crestide.editor.MythicBridge
 import com.crestide.runtime.RootfsManager
 import com.crestide.runtime.TerminalSessionManager
+import com.crestide.ui.EditorPaneState
 import com.crestide.ui.MainViewModel
 import com.crestide.ui.TerminalScreen
 import com.crestide.ui.ExtensionsScreen
@@ -136,7 +140,10 @@ class MainActivity : ComponentActivity() {
 
             val panes by viewModel.panes.collectAsState()
 
-            LaunchedEffect(activeTheme, panes) {
+            // Only re-push theme tokens when the theme itself changes. Newly created
+            // panes receive them from their bridge's onEditorReady callback, so keying
+            // this on `panes` only added bridge traffic on every tab/split change.
+            LaunchedEffect(activeTheme) {
                 val cssVars = activeTheme.mythicCssVarsJson()
                 paneWebViews.values.filterNotNull().forEach { wv ->
                     MythicBridge.applyThemeCssVars(wv, cssVars)
@@ -380,19 +387,25 @@ class MainActivity : ComponentActivity() {
                         context = context.applicationContext,
                         onReadyCallback = {
                             extensionSystem.transport.markReady()
-                            MythicBridge.applySettings(webView, settingsManager.getSettingsJsonObject())
+                            // This bridge belongs to pane 0 only. Use its own WebView
+                            // instead of the mutable "active pane" pointer, which may
+                            // already point at the secondary pane if the user split
+                            // before the initial editor finished booting.
+                            val paneZeroWv = paneWebViews[0] ?: webView
+                            MythicBridge.applySettings(paneZeroWv, settingsManager.getSettingsJsonObject())
                             val currentThemeId = settingsManager.getOrDefault(SettingsManager.KEY_EDITOR_THEME, "vs-dark")
                             MythicBridge.applyThemeCssVars(
-                                webView,
+                                paneZeroWv,
                                 extensionSystem.themeRegistry.resolve(currentThemeId).mythicCssVarsJson()
                             )
-                            val activePath = viewModel.activeTabId.value
+                            val paneZero = viewModel.panes.value.firstOrNull { it.id == 0 }
+                            val activePath = paneZero?.activeTabId.orEmpty()
                             if (activePath.isNotEmpty()) {
-                                viewModel.openFile(File(activePath), webView)
+                                viewModel.openFile(File(activePath), paneZeroWv, 0)
                             } else {
-                                val openTabs = viewModel.openTabs.value
-                                if (openTabs.isNotEmpty()) {
-                                    viewModel.openFile(File(openTabs.first().id), webView)
+                                val fallback = paneZero?.tabs?.firstOrNull()?.id.orEmpty()
+                                if (fallback.isNotEmpty()) {
+                                    viewModel.openFile(File(fallback), paneZeroWv, 0)
                                 }
                             }
                         },
@@ -674,51 +687,98 @@ class MainActivity : ComponentActivity() {
                                     terminalFocused = activeFocus == ActiveFocus.TERMINAL,
                                     modifier = Modifier.fillMaxSize(),
                                     editor = {
-                                        if (panes.size <= 1) {
-                                            val primaryPane = panes.firstOrNull()
-                                            Box(modifier = Modifier.fillMaxSize()) {
-                                                CrestEditorScreen(
-                                                    onWebViewCreated = { wv ->
-                                                        paneWebViews[0] = wv
-                                                        if (activePaneId == 0) {
-                                                            webView = wv
-                                                            MythicBridge.setActiveWebView(wv)
+                                        // Pane 0's editor is kept in movable content so that toggling
+                                        // between single and split moves the existing WebView between
+                                        // layouts instead of disposing it. Recreating it reloaded
+                                        // index.html and showed a blank/black WebView until Monaco
+                                        // finished booting (the split/unsplit "splash").
+                                        val primaryPaneEditor = remember {
+                                            movableContentOf<EditorPaneState, Boolean> { pane, showPlaceholder ->
+                                                val paneColors = LocalCrestColors.current
+                                                Box(modifier = Modifier.fillMaxSize()) {
+                                                    CrestEditorScreen(
+                                                        onWebViewCreated = { wv ->
+                                                            paneWebViews[0] = wv
+                                                            if (viewModel.activePaneId.value == 0) {
+                                                                webView = wv
+                                                                MythicBridge.setActiveWebView(wv)
+                                                            }
+                                                            mythicBridge.setWebView(wv)
+                                                            val targetPath = pane.activeTabId
+                                                            if (targetPath.isNotEmpty()) {
+                                                                viewModel.openFile(File(targetPath), wv, 0)
+                                                            }
+                                                        },
+                                                        bridge = mythicBridge,
+                                                        backgroundColor = settingsManager.getThemeBackgroundColor(),
+                                                        onEditorFocus = {
+                                                            viewModel.setActivePane(0)
+                                                            paneWebViews[0]?.let { focused ->
+                                                                webView = focused
+                                                                MythicBridge.setActiveWebView(focused)
+                                                            }
+                                                            activeFocus = ActiveFocus.MONACO
                                                         }
-                                                        mythicBridge.setWebView(wv)
-                                                        val targetPath = primaryPane?.activeTabId ?: activeTabId
-                                                        if (targetPath.isNotEmpty()) {
-                                                            viewModel.openFile(File(targetPath), wv, 0)
-                                                        }
-                                                    },
-                                                    bridge = mythicBridge,
-                                                    backgroundColor = settingsManager.getThemeBackgroundColor(),
-                                                    onEditorFocus = {
-                                                        viewModel.setActivePane(0)
-                                                        activeFocus = ActiveFocus.MONACO
-                                                    }
-                                                )
+                                                    )
 
-                                                if (!showTerminal && openTabs.isEmpty()) {
-                                                    EmptyEditorPlaceholder(colors)
+                                                    if (showPlaceholder) {
+                                                        EmptyEditorPlaceholder(paneColors)
+                                                    }
                                                 }
                                             }
-                                        } else {
-                                            // Survives rotation so a dragged split stays where the
-                                            // user left it (VS Code persists grid sizes the same way).
-                                            var splitFraction by rememberSaveable { mutableStateOf(0.5f) }
-                                            var isSashDragging by remember { mutableStateOf(false) }
-                                            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-                                                val density = LocalDensity.current
-                                                val isSideBySide = maxWidth >= 600.dp
-                                                val axisSize = if (isSideBySide) maxWidth else maxHeight
-                                                val totalAxisPx = with(density) {
-                                                    axisSize.toPx().coerceAtLeast(1f)
+                                        }
+
+                                        // The preserved pane-0 WebView never re-runs
+                                        // onWebViewCreated, so after a split collapses onto an
+                                        // empty pane 0 it must load the merged-in active tab itself.
+                                        val lastPaneCount = remember { mutableStateOf(panes.size) }
+                                        LaunchedEffect(panes.size) {
+                                            val wasSplit = lastPaneCount.value > 1
+                                            lastPaneCount.value = panes.size
+                                            if (wasSplit && panes.size <= 1) {
+                                                // closeSplitPane() merges the secondary pane's
+                                                // tabs into pane 0. If pane 0 had no active tab,
+                                                // its preserved WebView still has to open the tab
+                                                // that just became active.
+                                                val path = panes.firstOrNull { it.id == 0 }
+                                                    ?.activeTabId.orEmpty()
+                                                val paneZero = paneWebViews[0]
+                                                if (path.isNotEmpty() && paneZero != null &&
+                                                    !viewModel.isPathLoaded(paneZero, path)
+                                                ) {
+                                                    viewModel.openFile(File(path), paneZero, 0)
                                                 }
-                                                // Keep both panes usable instead of a fixed 25% clamp:
-                                                // on a phone 25% is barely three lines of code.
-                                                val minPanePx = with(density) { 140.dp.toPx() }
-                                                val minFraction = (minPanePx / totalAxisPx).coerceIn(0.12f, 0.4f)
-                                                val maxFraction = 1f - minFraction
+                                            }
+                                        }
+
+                                        // Declared outside the split branch so the divider position
+                                        // survives collapsing and re-opening the split.
+                                        var splitFraction by rememberSaveable { mutableStateOf(0.5f) }
+                                        var isSashDragging by remember { mutableStateOf(false) }
+
+                                        if (panes.size <= 1) {
+                                            val primaryPane = panes.firstOrNull()
+                                                ?: EditorPaneState(id = 0)
+                                            primaryPaneEditor(
+                                                primaryPane,
+                                                !showTerminal && primaryPane.tabs.isEmpty()
+                                            )
+                                        } else {
+                                            // A plain Box (not BoxWithConstraints) keeps pane 0's
+                                            // movable editor inside the same composition as the
+                                            // single-pane layout. BoxWithConstraints is a
+                                            // SubcomposeLayout, and moving movable content across
+                                            // that subcomposition boundary can drop its state.
+                                            var splitAreaSize by remember { mutableStateOf(IntSize.Zero) }
+                                            val density = LocalDensity.current
+                                            val isSideBySide = LocalConfiguration.current.screenWidthDp >= 600
+                                            val totalAxisPx = (if (isSideBySide) splitAreaSize.width
+                                                else splitAreaSize.height).toFloat().coerceAtLeast(1f)
+                                            // Keep both panes usable instead of a fixed 25% clamp:
+                                            // on a phone 25% is barely three lines of code.
+                                            val minPanePx = with(density) { 140.dp.toPx() }
+                                            val minFraction = (minPanePx / totalAxisPx).coerceIn(0.12f, 0.4f)
+                                            val maxFraction = 1f - minFraction
 
                                                 @Composable
                                                 fun RenderSplitPane(pane: com.crestide.ui.EditorPaneState, paneModifier: Modifier) {
@@ -806,35 +866,48 @@ class MainActivity : ComponentActivity() {
                                                         )
 
                                                         Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
-                                                            CrestEditorScreen(
-                                                                onWebViewCreated = { wv ->
-                                                                    paneWebViews[pane.id] = wv
-                                                                    if (activePaneId == pane.id) {
-                                                                        webView = wv
-                                                                        MythicBridge.setActiveWebView(wv)
+                                                            if (pane.id == 0) {
+                                                                // Reuse the movable pane-0 editor instead of
+                                                                // building a second WebView for the same file.
+                                                                primaryPaneEditor(pane, pane.tabs.isEmpty())
+                                                            } else {
+                                                                CrestEditorScreen(
+                                                                    onWebViewCreated = { wv ->
+                                                                        paneWebViews[pane.id] = wv
+                                                                        if (activePaneId == pane.id) {
+                                                                            webView = wv
+                                                                            MythicBridge.setActiveWebView(wv)
+                                                                        }
+                                                                        paneBridge.setWebView(wv)
+                                                                        if (pane.activeTabId.isNotEmpty()) {
+                                                                            viewModel.openFile(File(pane.activeTabId), wv, pane.id)
+                                                                        }
+                                                                    },
+                                                                    bridge = paneBridge,
+                                                                    backgroundColor = settingsManager.getThemeBackgroundColor(),
+                                                                    onEditorFocus = {
+                                                                        viewModel.setActivePane(pane.id)
+                                                                        paneWebViews[pane.id]?.let { focused ->
+                                                                            webView = focused
+                                                                            MythicBridge.setActiveWebView(focused)
+                                                                        }
+                                                                        activeFocus = ActiveFocus.MONACO
                                                                     }
-                                                                    paneBridge.setWebView(wv)
-                                                                    if (pane.activeTabId.isNotEmpty()) {
-                                                                        viewModel.openFile(File(pane.activeTabId), wv, pane.id)
-                                                                    }
-                                                                },
-                                                                bridge = paneBridge,
-                                                                backgroundColor = settingsManager.getThemeBackgroundColor(),
-                                                                onEditorFocus = {
-                                                                    viewModel.setActivePane(pane.id)
-                                                                    webView = paneWebViews[pane.id]
-                                                                    MythicBridge.setActiveWebView(webView)
-                                                                    activeFocus = ActiveFocus.MONACO
-                                                                }
-                                                            )
+                                                                )
 
-                                                            if (pane.tabs.isEmpty()) {
-                                                                EmptyEditorPlaceholder(colors)
+                                                                if (pane.tabs.isEmpty()) {
+                                                                    EmptyEditorPlaceholder(colors)
+                                                                }
                                                             }
                                                         }
                                                     }
                                                 }
 
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxSize()
+                                                    .onSizeChanged { splitAreaSize = it }
+                                            ) {
                                                 // VS Code's sash: a thin `editorGroup.border` seam that
                                                 // only turns accent-coloured while being dragged. The drag
                                                 // detector is axis-aware so vertical editor scrolling that

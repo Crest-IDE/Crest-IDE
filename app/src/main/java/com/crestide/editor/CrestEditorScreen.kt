@@ -13,6 +13,7 @@ import android.webkit.WebViewClient
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -117,6 +118,12 @@ fun CrestEditorScreen(
             loadUrl("file:///android_asset/editor/index.html")
             onWebViewCreated(this)
         }
+    }
+
+    // Keep the native WebView canvas in sync with the active theme so there is no
+    // stale pre-paint colour when the theme changes while the editor stays alive.
+    LaunchedEffect(backgroundColor) {
+        webView.setBackgroundColor(backgroundColor)
     }
 
     DisposableEffect(Unit) {
