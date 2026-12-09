@@ -119,26 +119,28 @@ fun ExtensionCard(
                     )
                 }
 
-                val toggleLabel = if (extension.isEnabled) "Disable" else "Enable"
-                OutlinedButton(
-                    onClick = { onToggleEnabled(extension) },
-                    modifier = Modifier.height(24.dp),
-                    shape = RoundedCornerShape(4.dp),
-                    border = BorderStroke(
-                        1.dp,
-                        if (extension.isEnabled) colors.border else colors.accentPrimary
-                    ),
-                    colors = ButtonDefaults.outlinedButtonColors(
-                        containerColor = Color.Transparent,
-                        contentColor = if (extension.isEnabled) colors.textPrimary else colors.accentPrimary
-                    ),
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
-                ) {
-                    Text(
-                        text = toggleLabel,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Medium
-                    )
+                if (!hasError) {
+                    val toggleLabel = if (extension.isEnabled) "Disable" else "Enable"
+                    OutlinedButton(
+                        onClick = { onToggleEnabled(extension) },
+                        modifier = Modifier.height(24.dp),
+                        shape = RoundedCornerShape(4.dp),
+                        border = BorderStroke(
+                            1.dp,
+                            if (extension.isEnabled) colors.border else colors.accentPrimary
+                        ),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = Color.Transparent,
+                            contentColor = if (extension.isEnabled) colors.textPrimary else colors.accentPrimary
+                        ),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                    ) {
+                        Text(
+                            text = toggleLabel,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
                 }
             }
 
