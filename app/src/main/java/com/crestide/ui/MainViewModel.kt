@@ -96,6 +96,20 @@ class MainViewModel : ViewModel() {
     /** Set by the UI: pushes canonical content into every other pane showing this path. */
     var onContentSyncRequested: ((path: String, content: String, sourcePaneId: Int) -> Unit)? = null
 
+    /**
+     * Set by the UI: the WebView currently hosting pane [id], if it exists.
+     *
+     * Pane-targeted operations must never fall back to the *active* surface: those
+     * two are different panes in a split, and routing a secondary-pane tab close
+     * into the primary WebView replaced the primary editor's buffer with the other
+     * pane's file (the "closing a split tab blanks the primary editor" bug).
+     */
+    var webViewForPane: ((id: Int) -> WebView?)? = null
+
+    /** The surface for [paneId], falling back to [explicit] only when it was passed in. */
+    private fun resolveWebView(explicit: WebView?, paneId: Int): WebView? =
+        explicit ?: webViewForPane?.invoke(paneId)
+
     fun isPathLoaded(webView: WebView?, path: String): Boolean {
         if (webView == null) return false
         return synchronized(loadedPathsByWebView) {
@@ -477,6 +491,9 @@ class MainViewModel : ViewModel() {
 
     fun openFile(file: File, webView: WebView?, paneId: Int = _activePaneId.value) {
         if (file.isDirectory) return
+        // Pane-scoped: a server-side fallback to the *active* WebView would mount the
+        // file into whichever pane happens to be focused, not the one that asked.
+        val webView = resolveWebView(webView, paneId)
 
         viewModelScope.launch(Dispatchers.IO) {
             val path = file.absolutePath
@@ -550,8 +567,12 @@ class MainViewModel : ViewModel() {
             latestContent.remove(tabId)
             syncedContentHashes.remove(tabId)
         }
-        MythicBridge.closeFile(webView, tabId)
-        forgetPathLoaded(webView, tabId)
+        // Resolved through this pane's own surface: passing `null` here used to make
+        // the bridge fall back to the *active* WebView, i.e. closing a tab in the
+        // secondary pane wrote into the primary editor's buffer.
+        val paneWebView = resolveWebView(webView, paneId)
+        MythicBridge.closeFile(paneWebView, tabId)
+        forgetPathLoaded(paneWebView, tabId)
 
         if (newTabs.isEmpty() && _panes.value.size > 1 && paneId != 0) {
             // Closing the secondary pane's last tab collapses the split; the primary
@@ -563,12 +584,13 @@ class MainViewModel : ViewModel() {
         if (targetPane.activeTabId == tabId) {
             if (newTabs.isNotEmpty()) {
                 updatePane(paneId) { it.copy(tabs = newTabs) }
-                openFile(File(newTabs.last().id), webView, paneId)
+                openFile(File(newTabs.last().id), paneWebView, paneId)
             } else {
                 updatePane(paneId) {
                     it.copy(tabs = emptyList(), activeTabId = "", activeLanguage = "-")
                 }
-                MythicBridge.clearEditor(webView)
+                // Only this pane's buffer is cleared; the other pane keeps its file.
+                MythicBridge.clearEditor(paneWebView)
             }
         } else {
             updatePane(paneId) { it.copy(tabs = newTabs) }
@@ -594,7 +616,9 @@ class MainViewModel : ViewModel() {
         val tab = _pendingCloseTab.value ?: return
         val paneId = pendingClosePaneId
         _pendingCloseTab.value = null
-        closeTab(tab.id, webView, paneId)
+        // `closeTab` resolves the pane's own surface; passing the active pane's
+        // WebView would let a secondary-tab close touch the primary editor.
+        closeTab(tab.id, null, paneId)
     }
 
     fun saveAndCloseTab(context: Context, webView: WebView?) {
@@ -602,26 +626,33 @@ class MainViewModel : ViewModel() {
         val paneId = pendingClosePaneId
         val pane = _panes.value.firstOrNull { it.id == paneId }
         _pendingCloseTab.value = null
-        if (!MythicBridge.isEditorReady(webView)) {
+        // The dialog is opened by whichever pane asked to close, so the passed-in
+        // surface belongs to the *active* pane, not necessarily to `paneId`. Reading
+        // it saved the wrong pane's buffer and then mounted the closed tab into that
+        // other pane. Only the owning pane may fall back to the passed-in surface;
+        // for any other pane that surface holds a different file.
+        val paneWebView = resolveWebView(null, paneId)
+            ?: webView.takeIf { paneId == _activePaneId.value }
+        if (!MythicBridge.isEditorReady(paneWebView)) {
             _toastMessage.value = "Editor is still loading, please retry"
             return
         }
 
         if (pane?.activeTabId == tab.id) {
             // The live buffer is the one on screen: read it directly.
-            MythicBridge.getContent(webView) { content ->
-                persistAndCloseTab(tab.id, content, webView, paneId)
+            MythicBridge.getContent(paneWebView) { content ->
+                persistAndCloseTab(tab.id, content, paneWebView, paneId)
             }
         } else {
             // Background tab: the WebView still shows another file, so reading it would
             // save the WRONG content. Its buffer was captured when we left the tab.
             val cached = latestContent[tab.id]
             if (cached != null) {
-                persistAndCloseTab(tab.id, cached, webView, paneId)
+                persistAndCloseTab(tab.id, cached, paneWebView, paneId)
             } else {
-                openFile(File(tab.id), webView, paneId)
-                MythicBridge.getContent(webView) { content ->
-                    persistAndCloseTab(tab.id, content, webView, paneId)
+                openFile(File(tab.id), paneWebView, paneId)
+                MythicBridge.getContent(paneWebView) { content ->
+                    persistAndCloseTab(tab.id, content, paneWebView, paneId)
                 }
             }
         }

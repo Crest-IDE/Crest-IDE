@@ -426,9 +426,19 @@ class MythicBridge(
             }
         }
 
+        /**
+         * Removes [path] from the buffer map of the pane's own WebView.
+         *
+         * Deliberately *not* falling back to `activeWebView`: closing a tab in one
+         * pane must never touch another pane's buffer (it used to blank the primary
+         * editor and, when the closed tab was that pane's current file, wipe the text
+         * on screen).
+         */
         fun closeFile(webView: WebView?, path: String) {
-            val target = webView ?: activeWebView?.get()
-            target?.let { wv ->
+            // A destroyed surface must never be touched again.
+            if (EditorSurfaceLifecycle.isDestroyed(webView)) return
+            val target = webView ?: return
+            target.let { wv ->
                 wv.post {
                     val jsCode = "if (window.CrestEditorAPI && window.CrestEditorAPI.closeFile) { " +
                             "window.CrestEditorAPI.closeFile(" +
@@ -496,7 +506,9 @@ class MythicBridge(
             }
         }
 
+        /** Clears this pane's buffer only; never falls back to another pane. */
         fun clearEditor(webView: WebView?) {
+            if (EditorSurfaceLifecycle.isDestroyed(webView)) return
             webView?.evaluateJavascript(
                 "if (window.CrestEditorAPI && window.CrestEditorAPI.clearEditor) { window.CrestEditorAPI.clearEditor(); }",
                 null
@@ -558,10 +570,14 @@ class MythicBridge(
         }
 
         fun handleKey(webView: WebView?, key: String, ctrl: Boolean = false, alt: Boolean = false) {
-            webView?.evaluateJavascript(
-                "if (window.CrestEditorAPI && window.CrestEditorAPI.handleKey) { window.CrestEditorAPI.handleKey(" +
-                    JSONObject.quote(key) + ", $ctrl, $alt); }", null
-            )
+            // Posted: every other editor command is, and an off-thread
+            // evaluateJavascript races the buffer mount on a booting surface.
+            webView?.post {
+                webView.evaluateJavascript(
+                    "if (window.CrestEditorAPI && window.CrestEditorAPI.handleKey) { window.CrestEditorAPI.handleKey(" +
+                        JSONObject.quote(key) + ", $ctrl, $alt); }", null
+                )
+            }
         }
 
         fun setModifiers(webView: WebView?, ctrl: Boolean, alt: Boolean) {
@@ -574,10 +590,12 @@ class MythicBridge(
         }
 
         fun typeText(webView: WebView?, text: String) {
-            webView?.evaluateJavascript(
-                "if (window.CrestEditorAPI && window.CrestEditorAPI.typeText) { window.CrestEditorAPI.typeText(" +
-                        JSONObject.quote(text) + "); }", null
-            )
+            webView?.post {
+                webView.evaluateJavascript(
+                    "if (window.CrestEditorAPI && window.CrestEditorAPI.typeText) { window.CrestEditorAPI.typeText(" +
+                            JSONObject.quote(text) + "); }", null
+                )
+            }
         }
 
         fun applySettings(webView: WebView?, settingsJson: JSONObject) {
