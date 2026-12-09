@@ -83,6 +83,16 @@ class MainViewModel : ViewModel() {
     private val loadedPathsByWebView: MutableMap<WebView, MutableSet<String>> =
         Collections.synchronizedMap(WeakHashMap<WebView, MutableSet<String>>())
 
+    /**
+     * Which path each WebView currently *displays* (its buffer).
+     *
+     * The loaded-path set above only says "this surface has seen this file at some
+     * point"; the editor buffer itself is single. Anything that injects content into
+     * a pane must therefore look at this, not at the set.
+     */
+    private val bufferPathByWebView: MutableMap<WebView, String> =
+        Collections.synchronizedMap(WeakHashMap<WebView, String>())
+
     /** Set by the UI: pushes canonical content into every other pane showing this path. */
     var onContentSyncRequested: ((path: String, content: String, sourcePaneId: Int) -> Unit)? = null
 
@@ -114,11 +124,49 @@ class MainViewModel : ViewModel() {
         }
     }
 
+    /**
+     * Records which buffer a WebView is displaying, so content can be injected into it
+     * without replacing whatever else it happens to hold.
+     */
+    fun markBufferPath(webView: WebView?, path: String) {
+        if (webView == null) return
+        synchronized(bufferPathByWebView) {
+            bufferPathByWebView[webView] = path
+        }
+    }
+
+    /** True when [webView] is currently displaying the buffer for [path]. */
+    fun isBufferShowing(webView: WebView?, path: String): Boolean {
+        if (webView == null || path.isEmpty()) return false
+        return synchronized(bufferPathByWebView) { bufferPathByWebView[webView] == path }
+    }
+
     private fun forgetPathLoaded(webView: WebView?, path: String) {
         if (webView == null) return
         synchronized(loadedPathsByWebView) {
             loadedPathsByWebView[webView]?.remove(path)
         }
+    }
+
+    /**
+     * True when [content] is empty for [filePath] even though the tab is not marked
+     * modified and a non-empty canonical copy (or a non-empty file on disk) exists.
+     *
+     * That combination is never a real edit: it means the WebView answered before its
+     * buffer was mounted (freshly created or just adopted surface), and treating it as
+     * content would truncate the file or blank the other pane.
+     */
+    fun isStaleEmptyBuffer(filePath: String, content: String): Boolean {
+        val tabModified = _panes.value.any { pane ->
+            pane.tabs.any { it.id == filePath && it.isModified }
+        }
+        val onDiskLength = runCatching { File(filePath).length() }.getOrNull()
+        return EmptyBufferGuard.isStaleEmpty(
+            content = content,
+            tabModified = tabModified,
+            canonicalContent = latestContent[filePath],
+            onDiskLength = onDiskLength
+        )
     }
 
     /** Records the canonical content for a path and remembers it to suppress echo broadcasts. */
@@ -446,6 +494,7 @@ class MainViewModel : ViewModel() {
                 }
                 withContext(Dispatchers.Main) {
                     MythicBridge.openFile(webView, path, null, language, existingTab?.isModified == true)
+                    markBufferPath(webView, path)
                 }
                 return@launch
             }
@@ -485,6 +534,7 @@ class MainViewModel : ViewModel() {
                 notePaneContent(path, content)
                 MythicBridge.openFile(webView, path, content, language, (existingTab?.isModified ?: false) || dirtyElsewhere)
                 markPathLoaded(webView, path)
+                markBufferPath(webView, path)
             }
         }
     }
@@ -709,6 +759,12 @@ class MainViewModel : ViewModel() {
     }
 
     fun saveContent(context: Context, filePath: String, content: String, sourcePaneId: Int = _activePaneId.value) {
+        if (isStaleEmptyBuffer(filePath, content)) {
+            // The editor reported an empty buffer for a file nobody emptied. Writing it
+            // would truncate the file, and every later reopen would show a blank pane.
+            _toastMessage.value = "Editor buffer not ready, save skipped"
+            return
+        }
         inFlightSaves.add(filePath)
         viewModelScope.launch {
             val targetFile = File(filePath)

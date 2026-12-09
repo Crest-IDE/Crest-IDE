@@ -470,6 +470,10 @@ class MythicBridge(
             webView != null && readyWebViews.contains(webView)
 
         fun getContent(webView: WebView?, callback: (String) -> Unit) {
+            // A surface that is already destroyed can still answer (with "") because
+            // evaluateJavascript completes on a dead view. Reporting that as content
+            // would truncate the file or blank the other pane, so it never answers.
+            if (EditorSurfaceLifecycle.isDestroyed(webView)) return
             webView?.let { wv ->
                 wv.evaluateJavascript("window.CrestEditorAPI ? window.CrestEditorAPI.getValue() : ''") { result ->
                     val decoded = try {
