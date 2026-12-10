@@ -22,8 +22,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.util.Collections
-import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentHashMap
 
 data class EditorPaneState(
@@ -79,19 +77,15 @@ class MainViewModel : ViewModel() {
     /** Monotonic token handed to each new secondary pane surface. */
     private var editorGenerationCounter = 0
 
-    /** Paths currently loaded into each WebView so re-selecting a tab never re-reads disk. */
-    private val loadedPathsByWebView: MutableMap<WebView, MutableSet<String>> =
-        Collections.synchronizedMap(WeakHashMap<WebView, MutableSet<String>>())
-
     /**
-     * Which path each WebView currently *displays* (its buffer).
-     *
-     * The loaded-path set above only says "this surface has seen this file at some
-     * point"; the editor buffer itself is single. Anything that injects content into
-     * a pane must therefore look at this, not at the set.
+     * Per-surface buffer bookkeeping (loaded paths + the path each surface's
+     * buffer currently displays). The loaded set only says "this surface has
+     * seen this file at some point"; the editor buffer itself is single, so
+     * anything that injects content into a pane must look at the showing
+     * entry, not at the set. See [SurfaceBufferState] for the invariant that
+     * tab close used to break.
      */
-    private val bufferPathByWebView: MutableMap<WebView, String> =
-        Collections.synchronizedMap(WeakHashMap<WebView, String>())
+    private val surfaceBuffers = SurfaceBufferState<WebView>()
 
     /** Set by the UI: pushes canonical content into every other pane showing this path. */
     var onContentSyncRequested: ((path: String, content: String, sourcePaneId: Int) -> Unit)? = null
@@ -112,30 +106,30 @@ class MainViewModel : ViewModel() {
 
     fun isPathLoaded(webView: WebView?, path: String): Boolean {
         if (webView == null) return false
-        return synchronized(loadedPathsByWebView) {
-            loadedPathsByWebView[webView]?.contains(path) == true
-        }
+        return surfaceBuffers.isLoaded(webView, path)
     }
 
     /**
-     * Drops the loaded-path bookkeeping for a freshly created surface.
+     * Drops all buffer bookkeeping for a freshly created surface.
      *
-     * A new WebView starts with an empty buffer, but the identity-keyed map could
-     * still hold entries for a previously destroyed instance, which would make
-     * `openFile` skip loading content and leave the pane blank.
+     * A new WebView starts with an empty buffer and no current file, so any
+     * loaded/showing entry for it is stale by definition; keeping it would
+     * make `openFile`/adoption skip mounting content and leave the pane blank.
      */
     fun forgetAllPathsLoaded(webView: WebView?) {
         if (webView == null) return
-        synchronized(loadedPathsByWebView) {
-            loadedPathsByWebView.remove(webView)
-        }
+        surfaceBuffers.onSurfaceCreated(webView)
+    }
+
+    /** Drops all buffer bookkeeping for a surface that was destroyed. */
+    fun forgetSurface(webView: WebView?) {
+        if (webView == null) return
+        surfaceBuffers.reset(webView)
     }
 
     fun markPathLoaded(webView: WebView?, path: String) {
         if (webView == null) return
-        synchronized(loadedPathsByWebView) {
-            loadedPathsByWebView.getOrPut(webView) { mutableSetOf() }.add(path)
-        }
+        surfaceBuffers.markLoaded(webView, path)
     }
 
     /**
@@ -144,22 +138,38 @@ class MainViewModel : ViewModel() {
      */
     fun markBufferPath(webView: WebView?, path: String) {
         if (webView == null) return
-        synchronized(bufferPathByWebView) {
-            bufferPathByWebView[webView] = path
-        }
+        surfaceBuffers.markShowing(webView, path)
     }
 
     /** True when [webView] is currently displaying the buffer for [path]. */
     fun isBufferShowing(webView: WebView?, path: String): Boolean {
         if (webView == null || path.isEmpty()) return false
-        return synchronized(bufferPathByWebView) { bufferPathByWebView[webView] == path }
+        return surfaceBuffers.isShowing(webView, path)
     }
 
-    private fun forgetPathLoaded(webView: WebView?, path: String) {
+    /**
+     * The JS buffer for [path] on [webView] was closed (`CrestEditorAPI.closeFile`):
+     * its model is deleted and, if it was current, the buffer is empty with no
+     * current file. Kotlin's belief must match, or a later split reopen trusts
+     * `isBufferShowing` and syncs canonical content into a surface that will
+     * not paint it — the blank secondary pane after a tab-icon close. Only
+     * this surface is touched; another pane showing the same path is unaffected.
+     */
+    fun forgetClosedBuffer(webView: WebView?, path: String) {
         if (webView == null) return
-        synchronized(loadedPathsByWebView) {
-            loadedPathsByWebView[webView]?.remove(path)
-        }
+        surfaceBuffers.onBufferClosed(webView, path)
+    }
+
+    /** `CrestEditorAPI.clearEditor()` was sent to [webView]: it now shows nothing. */
+    fun forgetClearedBuffer(webView: WebView?) {
+        if (webView == null) return
+        surfaceBuffers.onBufferCleared(webView)
+    }
+
+    /** `renameModel(oldPath, newPath)` was sent to [webView]: its belief follows. */
+    fun noteRenamedBuffer(webView: WebView?, oldPath: String, newPath: String) {
+        if (webView == null) return
+        surfaceBuffers.onPathRenamed(webView, oldPath, newPath)
     }
 
     /**
@@ -171,13 +181,38 @@ class MainViewModel : ViewModel() {
      * content would truncate the file or blank the other pane.
      */
     fun isStaleEmptyBuffer(filePath: String, content: String): Boolean {
-        val tabModified = _panes.value.any { pane ->
-            pane.tabs.any { it.id == filePath && it.isModified }
-        }
         val onDiskLength = runCatching { File(filePath).length() }.getOrNull()
         return EmptyBufferGuard.isStaleEmpty(
             content = content,
-            tabModified = tabModified,
+            tabModified = isTabModified(filePath),
+            canonicalContent = latestContent[filePath],
+            onDiskLength = onDiskLength
+        )
+    }
+
+    private fun isTabModified(filePath: String): Boolean =
+        _panes.value.any { pane -> pane.tabs.any { it.id == filePath && it.isModified } }
+
+    /**
+     * True when [content] reported by [surface] for [filePath] must not be
+     * accepted as an edit: the surface is not ready, is not recorded as
+     * displaying [filePath] (uninitialized, just closed/cleared, or showing a
+     * different file), or is a stale empty answer. See
+     * [EmptyBufferGuard.isUntrustedReport].
+     *
+     * With no surface to verify against, falls back to the stale-empty check
+     * only — background flows that legitimately have no live surface (e.g.
+     * content already captured in the canonical copy) keep working, while a
+     * blank answer for a file with content is still rejected.
+     */
+    fun isUntrustedBufferReport(filePath: String, content: String, surface: WebView?): Boolean {
+        if (surface == null) return isStaleEmptyBuffer(filePath, content)
+        val onDiskLength = runCatching { File(filePath).length() }.getOrNull()
+        return EmptyBufferGuard.isUntrustedReport(
+            content = content,
+            surfaceReady = MythicBridge.isEditorReady(surface),
+            surfaceShowsPath = isBufferShowing(surface, filePath),
+            tabModified = isTabModified(filePath),
             canonicalContent = latestContent[filePath],
             onDiskLength = onDiskLength
         )
@@ -572,18 +607,32 @@ class MainViewModel : ViewModel() {
         // secondary pane wrote into the primary editor's buffer.
         val paneWebView = resolveWebView(webView, paneId)
         MythicBridge.closeFile(paneWebView, tabId)
-        forgetPathLoaded(paneWebView, tabId)
+        // closeFile deleted this surface's model for tabId and, when it was the
+        // current file, left an empty buffer with no current file. Invalidate
+        // the showing/loaded belief for this surface only, so reopening the
+        // split remounts the file instead of syncing into an empty buffer
+        // (the separate split-close button never calls closeFile, which is
+        // why it kept working). Another pane's surface is not touched.
+        forgetClosedBuffer(paneWebView, tabId)
 
         if (newTabs.isEmpty() && _panes.value.size > 1 && paneId != 0) {
             // Closing the secondary pane's last tab collapses the split; the primary
             // pane (id 0) stays open even when empty so editor ids never shift.
+            // Remove the closed tab from the closing pane *first*: closeSplitPane
+            // merges the closing pane's remaining tabs into the primary, and
+            // merging before this update resurrected the just-closed tab there.
+            updatePane(paneId) {
+                it.copy(tabs = newTabs, activeTabId = "", activeLanguage = "-")
+            }
             closeSplitPane(paneId)
             return
         }
 
         if (targetPane.activeTabId == tabId) {
             if (newTabs.isNotEmpty()) {
-                updatePane(paneId) { it.copy(tabs = newTabs) }
+                updatePane(paneId) {
+                    it.copy(tabs = newTabs, activeTabId = newTabs.last().id)
+                }
                 openFile(File(newTabs.last().id), paneWebView, paneId)
             } else {
                 updatePane(paneId) {
@@ -591,6 +640,7 @@ class MainViewModel : ViewModel() {
                 }
                 // Only this pane's buffer is cleared; the other pane keeps its file.
                 MythicBridge.clearEditor(paneWebView)
+                forgetClearedBuffer(paneWebView)
             }
         } else {
             updatePane(paneId) { it.copy(tabs = newTabs) }
@@ -659,6 +709,15 @@ class MainViewModel : ViewModel() {
     }
 
     private fun persistAndCloseTab(path: String, content: String, webView: WebView?, paneId: Int) {
+        // Same guard as saveContent: a stale empty answer must never be written
+        // to disk (and the tab stays open). A modified tab emptied by the user
+        // still passes, as does a genuinely empty file. The showing-path gate
+        // is intentionally not applied here: the background-tab branch persists
+        // the canonical copy while the surface legitimately shows another file.
+        if (isStaleEmptyBuffer(path, content)) {
+            _toastMessage.value = "Editor buffer not ready, save skipped"
+            return
+        }
         viewModelScope.launch {
             val targetFile = File(path)
             val writeResult = WorkspaceManager.writeFileContent(targetFile, content)
@@ -783,6 +842,12 @@ class MainViewModel : ViewModel() {
         val activeTab = _openTabs.value.find { it.id == activeId } ?: return
         if (!activeTab.isModified) return
         if (!MythicBridge.isEditorReady(webView)) return
+        // Origin check on the surface actually being read: if it is not
+        // displaying the active file (still booting, tab just switched/closed,
+        // or a lagging cross-pane pointer), its buffer is not this file's
+        // content and must never be auto-saved over it. Skipped silently —
+        // the next edit/focus change retries.
+        if (webView != null && !isBufferShowing(webView, activeId)) return
 
         MythicBridge.getContent(webView) { content ->
             saveContent(context, activeId, content)
@@ -790,9 +855,15 @@ class MainViewModel : ViewModel() {
     }
 
     fun saveContent(context: Context, filePath: String, content: String, sourcePaneId: Int = _activePaneId.value) {
-        if (isStaleEmptyBuffer(filePath, content)) {
-            // The editor reported an empty buffer for a file nobody emptied. Writing it
-            // would truncate the file, and every later reopen would show a blank pane.
+        // Reject reports whose origin cannot be the live buffer for this path:
+        // a not-ready surface, one not currently displaying it (uninitialized,
+        // just closed/cleared by a tab close, or showing another file), or a
+        // stale empty answer. Writing any of those would truncate the file or
+        // save another file's buffer over this one, and every later reopen
+        // would show a blank pane. A ready surface showing a legitimately
+        // empty (or user-emptied, modified) file still passes.
+        val sourceSurface = webViewForPane?.invoke(sourcePaneId)
+        if (isUntrustedBufferReport(filePath, content, sourceSurface)) {
             _toastMessage.value = "Editor buffer not ready, save skipped"
             return
         }
@@ -846,6 +917,13 @@ class MainViewModel : ViewModel() {
         if (currentActive.isEmpty()) return
         if (!MythicBridge.isEditorReady(webView)) {
             _toastMessage.value = "Editor is still loading, please retry"
+            return
+        }
+        // The surface being read must actually display the active file;
+        // otherwise this would save another pane's (or a just-closed tab's
+        // empty) buffer over it.
+        if (webView != null && !isBufferShowing(webView, currentActive)) {
+            _toastMessage.value = "Editor buffer not ready, save skipped"
             return
         }
 
@@ -1063,6 +1141,7 @@ class MainViewModel : ViewModel() {
                             val newChildPath = newPrefix + rel
                             val childLang = WorkspaceManager.detectLanguage(tab.title)
                             MythicBridge.renameModel(webView, tab.id, newChildPath, childLang)
+                            noteRenamedBuffer(webView, tab.id, newChildPath)
                             tab.copy(id = newChildPath)
                         } else {
                             tab
@@ -1092,6 +1171,7 @@ class MainViewModel : ViewModel() {
 
             // Update Monaco Editor Model URI & Content
             MythicBridge.renameModel(webView, oldPath, newPath, newLanguage)
+            noteRenamedBuffer(webView, oldPath, newPath)
         }
     }
 }

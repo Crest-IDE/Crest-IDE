@@ -325,12 +325,17 @@ class MainActivity : ComponentActivity() {
                 val contentSyncJobs = remember { java.util.concurrent.ConcurrentHashMap<String, Job>() }
 
                 val broadcastPaneContent: (Int, String, String) -> Unit = { paneId, path, content ->
-                    // An empty buffer for a file that has content is a not-ready surface,
-                    // never an edit: broadcasting it would blank the other pane (and poison
-                    // the canonical copy every later reopen restores from).
+                    // Only a ready surface currently displaying this path may
+                    // report an edit. A booting surface, or one whose buffer was
+                    // just closed/cleared by a tab close, reporting "" is not an
+                    // edit: broadcasting it would blank the other pane (and poison
+                    // the canonical copy every later reopen restores from). A
+                    // legitimately empty file reported by a ready, showing
+                    // surface still passes.
+                    val sourceSurface = paneWebViews[paneId]
                     if (path.isNotEmpty() &&
                         !viewModel.isSyncEcho(path, content) &&
-                        !viewModel.isStaleEmptyBuffer(path, content)
+                        !viewModel.isUntrustedBufferReport(path, content, sourceSurface)
                     ) {
                         viewModel.notePaneContent(path, content)
                         viewModel.onContentSyncRequested?.invoke(path, content, paneId)
@@ -350,8 +355,11 @@ class MainActivity : ComponentActivity() {
                             if (currentPath != path) return@launch
                             val wv = paneWebViews[paneId] ?: return@launch
                             // A WebView that is still booting reports empty content,
-                            // which must never be broadcast over a real buffer.
+                            // which must never be broadcast over a real buffer. The
+                            // same applies once its buffer was closed/cleared:
+                            // it is no longer displaying this path.
                             if (!MythicBridge.isEditorReady(wv)) return@launch
+                            if (!viewModel.isBufferShowing(wv, path)) return@launch
                             MythicBridge.getContent(wv) { content ->
                                 broadcastPaneContent(paneId, path, content)
                             }
@@ -363,7 +371,12 @@ class MainActivity : ComponentActivity() {
                 val flushPaneContent: (Int, () -> Unit) -> Unit = { paneId, action ->
                     val path = viewModel.panes.value.firstOrNull { it.id == paneId }?.activeTabId.orEmpty()
                     val wv = paneWebViews[paneId]
-                    if (path.isEmpty() || wv == null || !MythicBridge.isEditorReady(wv)) {
+                    // Nothing trustworthy to capture from a not-ready surface or
+                    // one no longer displaying this path (e.g. its tab was just
+                    // closed): run the action and keep the canonical copy intact.
+                    if (path.isEmpty() || wv == null || !MythicBridge.isEditorReady(wv) ||
+                        !viewModel.isBufferShowing(wv, path)
+                    ) {
                         action()
                     } else {
                         contentSyncJobs.remove(path)?.cancel()
@@ -923,6 +936,15 @@ class MainActivity : ComponentActivity() {
                                                                 MythicBridge.setActiveWebView(focused)
                                                             }
                                                             activeFocus = ActiveFocus.MONACO
+                                                        },
+                                                        onWebViewDestroyed = { destroyed ->
+                                                            // Unregister exactly this instance (rotation /
+                                                            // teardown): its showing/loaded belief must not
+                                                            // survive into a recreated surface.
+                                                            if (paneWebViews[0] === destroyed) {
+                                                                paneWebViews.remove(0)
+                                                            }
+                                                            viewModel.forgetSurface(destroyed)
                                                         }
                                                     )
 
@@ -1158,6 +1180,7 @@ class MainActivity : ComponentActivity() {
                                                             if (surfaceWebView === destroyed) {
                                                                 surfaceWebView = null
                                                             }
+                                                            viewModel.forgetSurface(destroyed)
                                                         }
                                                     )
 

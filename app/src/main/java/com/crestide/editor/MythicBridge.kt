@@ -411,6 +411,10 @@ class MythicBridge(
 
         fun openFile(webView: WebView?, path: String, content: String?, languageId: String, isModified: Boolean = false) {
             val target = webView ?: activeWebView?.get() ?: return
+            // A destroyed surface must never be mounted into or queued for:
+            // its pending file would never flush, and touching it again is
+            // exactly how stale buffers get reported as content.
+            if (EditorSurfaceLifecycle.isDestroyed(target)) return
             if (!readyWebViews.contains(target)) {
                 pendingOpenFiles[target] = PendingFile(path, content, languageId, isModified)
             }
@@ -486,21 +490,27 @@ class MythicBridge(
             if (EditorSurfaceLifecycle.isDestroyed(webView)) return
             webView?.let { wv ->
                 wv.evaluateJavascript("window.CrestEditorAPI ? window.CrestEditorAPI.getValue() : ''") { result ->
-                    val decoded = try {
-                        if (result == null || result == "null") {
+                    // Destroyed while the answer was in flight (rotation, pane
+                    // teardown): the reply may be a dead view's empty string,
+                    // never content. Dropping it keeps callers from saving or
+                    // broadcasting stale content during WebView destruction.
+                    if (!EditorSurfaceLifecycle.isDestroyed(wv)) {
+                        val decoded = try {
+                            if (result == null || result == "null") {
+                                null
+                            } else {
+                                JSONTokener(result).nextValue()
+                            }
+                        } catch (e: Exception) {
+                            Log.e("MythicBridge", "Failed to decode editor content", e)
                             null
-                        } else {
-                            JSONTokener(result).nextValue()
                         }
-                    } catch (e: Exception) {
-                        Log.e("MythicBridge", "Failed to decode editor content", e)
-                        null
-                    }
 
-                    if (decoded is String) {
-                        callback(decoded)
-                    } else {
-                        Log.e("MythicBridge", "Editor returned no valid string content")
+                        if (decoded is String) {
+                            callback(decoded)
+                        } else {
+                            Log.e("MythicBridge", "Editor returned no valid string content")
+                        }
                     }
                 }
             }

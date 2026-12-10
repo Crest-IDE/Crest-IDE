@@ -31,4 +31,39 @@ object EmptyBufferGuard {
         if (!canonicalContent.isNullOrEmpty()) return true
         return onDiskLength != null && onDiskLength > 0L
     }
+
+    /**
+     * Whether content reported by an editor surface must be rejected instead
+     * of being accepted as an edit (canonical update, broadcast, or save) for
+     * [content]'s path.
+     *
+     * Origin and readiness gate the edit, not the emptiness of the string:
+     * only a surface that signalled editor readiness *and* is recorded as
+     * currently displaying this path may report its buffer. That rejects, in
+     * particular:
+     *
+     *  - a booting/uninitialized surface answering with its empty initial
+     *    buffer, and
+     *  - a surface whose buffer was just closed/cleared by a tab close
+     *    (`SurfaceBufferState.onBufferClosed`): its JS buffer is empty and
+     *    its current-file pointer is gone, so what it reports is not an edit
+     *    to this path at all — even if that close spuriously flipped the
+     *    tab's modified flag, which [isStaleEmpty] alone would trust.
+     *
+     * A legitimately empty file still passes: a ready surface showing it
+     * reports "" with an empty canonical copy and a zero-length file, which
+     * is neither untrusted nor stale. A user who deleted everything in a
+     * modified tab likewise passes via [isStaleEmpty].
+     */
+    fun isUntrustedReport(
+        content: String,
+        surfaceReady: Boolean,
+        surfaceShowsPath: Boolean,
+        tabModified: Boolean,
+        canonicalContent: String?,
+        onDiskLength: Long?
+    ): Boolean {
+        if (!surfaceReady || !surfaceShowsPath) return true
+        return isStaleEmpty(content, tabModified, canonicalContent, onDiskLength)
+    }
 }
