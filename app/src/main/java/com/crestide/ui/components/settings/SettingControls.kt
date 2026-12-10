@@ -152,6 +152,7 @@ internal fun EnumSelectBox(
                 ContextMenuItem(
                     text = optionLabels[opt] ?: opt,
                     isChecked = opt == currentValue,
+                    showCheckOnRight = true,
                     onClick = {
                         onOptionSelected(opt)
                         isDropdownExpanded = false

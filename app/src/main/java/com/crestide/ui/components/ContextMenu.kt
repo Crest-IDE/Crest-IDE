@@ -153,7 +153,33 @@ private class ContextMenuPositionProvider(
 }
 
 /**
+ * Check tick for a checked menu item. Always occupies the same 16dp slot so
+ * ticks stay aligned whether or not the current row is the checked one.
+ */
+@Composable
+private fun ContextMenuCheckIndicator(isChecked: Boolean) {
+    val colors = LocalCrestColors.current
+    Box(
+        modifier = Modifier.size(16.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        if (isChecked) {
+            Icon(
+                imageVector = CrestIcons.Check,
+                contentDescription = null,
+                tint = colors.accentPrimary,
+                modifier = Modifier.size(14.dp)
+            )
+        }
+    }
+}
+
+/**
  * Individual Menu Item inside a Zed-style ContextMenu.
+ *
+ * By default the check tick (when [isChecked] is non-null) sits on the leading
+ * (left) side. Set [showCheckOnRight] to move it to the trailing (right) side
+ * instead — used by the settings enum dropdown so option labels start flush-left.
  */
 @Composable
 fun ContextMenuItem(
@@ -164,7 +190,8 @@ fun ContextMenuItem(
     icon: ImageVector? = null,
     isDestructive: Boolean = false,
     isChecked: Boolean? = null,
-    enabled: Boolean = true
+    enabled: Boolean = true,
+    showCheckOnRight: Boolean = false
 ) {
     val colors = LocalCrestColors.current
     val interactionSource = remember { MutableInteractionSource() }
@@ -206,20 +233,8 @@ fun ContextMenuItem(
             .padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        if (isChecked != null) {
-            Box(
-                modifier = Modifier.size(16.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                if (isChecked) {
-                    Icon(
-                        imageVector = CrestIcons.Check,
-                        contentDescription = null,
-                        tint = colors.accentPrimary,
-                        modifier = Modifier.size(14.dp)
-                    )
-                }
-            }
+        if (isChecked != null && !showCheckOnRight) {
+            ContextMenuCheckIndicator(isChecked)
             Spacer(modifier = Modifier.width(10.dp))
         }
 
@@ -252,6 +267,11 @@ fun ContextMenuItem(
                 fontFamily = FontFamily.Monospace,
                 maxLines = 1
             )
+        }
+
+        if (isChecked != null && showCheckOnRight) {
+            Spacer(modifier = Modifier.width(14.dp))
+            ContextMenuCheckIndicator(isChecked)
         }
     }
 }
