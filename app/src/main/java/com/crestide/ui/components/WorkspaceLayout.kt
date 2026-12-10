@@ -79,15 +79,26 @@ fun WorkspaceLayout(
         }
         val settledEditorH = (if (targetTermY == null) targetBarY else minOf(targetBarY, targetTermY)).coerceAtLeast(0)
 
+        // Every focus case: the editor area (single pane, or both split panes, which fill it
+        // by weight) must stop at the bottom bar whenever the keyboard is (or is becoming)
+        // open. settledEditorH already encodes that via targetTermY/targetBarY, except when
+        // the terminal is *not* focused: then targetTermY = normalTop - term.height prices in
+        // a terminal that stays at its resting spot above the bar, so the editor bottom lands
+        // at normalTop - behind the keyboard. Cap by targetBarY too, so the editor is squeezed
+        // into the visible space above the keyboard and the terminal keeps its resting spot.
+        // Keyboard closed: targetBarY == normalTop, cap is a no-op. Terminal focused: unchanged.
+        val settledEditorHKbSafe = minOf(settledEditorH, targetBarY)
+
         // During keyboard opening, freeze editor height so WebView does not DOM-reflow every frame.
         // Freeze at the *settled target* height, not normalTop: freezing at the keyboard-closed
         // height left the lower split pane behind the keyboard, because the settled height never
         // grew back once the animation ended. The target height is constant for the whole
-        // animation, so the WebView still does not reflow per frame.
+        // animation, so the WebView still does not reflow per frame. Terminal height is subtracted
+        // only when it is not focused (a focused terminal already sits below the editor).
         val editorH = if (isAnimating && targetPx > sourcePx) {
-            (minOf(normalTop, settledEditorH) - (if (!terminalFocused && term != null) term.height else 0)).coerceAtLeast(0)
+            (minOf(normalTop, settledEditorHKbSafe) - (if (!terminalFocused && term != null) term.height else 0)).coerceAtLeast(0)
         } else {
-            settledEditorH
+            settledEditorHKbSafe
         }
 
         val ed = measurables.first { it.layoutId == "editor" }
