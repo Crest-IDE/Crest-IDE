@@ -98,11 +98,12 @@ fun WorkspaceLayout(
         // animation, so the WebView still does not reflow per frame. Terminal height is subtracted
         // only when it is not focused (a focused terminal already sits below the editor).
         val editorH = if (splitActive && splitPaneFocused) {
-            // The lower (secondary) pane is focused: like the focused terminal, the editor
-            // area keeps its full keyboard-closed height and the placement below shifts it
-            // up with the live IME. Shrinking AND shifting double-counted the IME inset and
-            // pushed the editor under the extra-keys/status bars.
-            (normalTop - (if (!terminalFocused && term != null) term.height else 0)).coerceAtLeast(0)
+            // The lower (secondary) pane is focused: like the focused terminal (whose height
+            // comes from targetBarY, line 69), the editor settles at the keyboard-safe height
+            // anchored at the top - its bottom lands exactly at the bottom bar's settled top.
+            // No placement shift: full height would clamp editorY to 0 (never rises above the
+            // keyboard), and shrink+shift double-counted the inset (editor under the bars).
+            settledEditorHKbSafe
         } else if (splitActive) {
             // The primary (upper) pane is focused (or the split is side-by-side, where
             // neither pane is "lower"): split keeps its keyboard-closed geometry, exactly
@@ -120,15 +121,10 @@ fun WorkspaceLayout(
         val ed = measurables.first { it.layoutId == "editor" }
             .measure(Constraints.fixed(w, editorH))
 
-        // Placement mirrors the terminal's focused-case glide (termY): when the secondary
-        // split pane is focused and the keyboard is open, the whole editor area shifts up
-        // with the live IME so it sits just above the bottom bar. Every other case keeps
-        // the editor anchored at the top (keyboard overlays it).
-        val editorY = if (splitActive && splitPaneFocused && keyboardOpen) {
-            (barY - ed.height).coerceAtLeast(0)
-        } else {
-            0
-        }
+        // The editor stays anchored at the top in every case: the focused-split case above
+        // already settled its height to end at the bottom bar's settled top, so no live-IME
+        // placement shift is needed (or safe - see the branch comment).
+        val editorY = 0
 
         layout(w, h) {
             ed.place(0, editorY)
