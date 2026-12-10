@@ -99,10 +99,10 @@ fun WorkspaceLayout(
         // only when it is not focused (a focused terminal already sits below the editor).
         val editorH = if (splitActive && splitPaneFocused) {
             // The lower (secondary) pane is focused: like the focused terminal, the editor
-            // area settles above the keyboard - settledEditorHKbSafe already caps it by
-            // targetBarY, and the placement below shifts it up with the live IME. The
-            // settled height is constant during the animation, so no per-frame reflow.
-            settledEditorHKbSafe
+            // area keeps its full keyboard-closed height and the placement below shifts it
+            // up with the live IME. Shrinking AND shifting double-counted the IME inset and
+            // pushed the editor under the extra-keys/status bars.
+            (normalTop - (if (!terminalFocused && term != null) term.height else 0)).coerceAtLeast(0)
         } else if (splitActive) {
             // The primary (upper) pane is focused (or the split is side-by-side, where
             // neither pane is "lower"): split keeps its keyboard-closed geometry, exactly
