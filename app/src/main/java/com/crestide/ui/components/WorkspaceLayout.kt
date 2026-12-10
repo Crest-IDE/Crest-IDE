@@ -27,6 +27,7 @@ fun WorkspaceLayout(
     showTerminal: Boolean,
     terminalFocused: Boolean,
     splitActive: Boolean = false,
+    splitPaneFocused: Boolean = false,
     modifier: Modifier = Modifier,
     editor: @Composable () -> Unit,
     terminal: @Composable () -> Unit,
@@ -96,11 +97,19 @@ fun WorkspaceLayout(
         // grew back once the animation ended. The target height is constant for the whole
         // animation, so the WebView still does not reflow per frame. Terminal height is subtracted
         // only when it is not focused (a focused terminal already sits below the editor).
-        val editorH = if (splitActive) {
-            // Split keeps its keyboard-closed geometry, exactly like the unfocused terminal
-            // above: the lower pane stays at its original position and the keyboard (window
-            // is adjustNothing) simply overlays it. Closing the keyboard reveals it again -
-            // no restore step needed because the layout never changed.
+        val editorH = if (splitActive && splitPaneFocused) {
+            // The lower (secondary) pane is focused: like the focused terminal, the editor
+            // area settles above the keyboard - settledEditorHKbSafe already caps it by
+            // targetBarY, and the placement below shifts it up with the live IME. The
+            // settled height is constant during the animation, so no per-frame reflow.
+            settledEditorHKbSafe
+        } else if (splitActive) {
+            // The primary (upper) pane is focused (or the split is side-by-side, where
+            // neither pane is "lower"): split keeps its keyboard-closed geometry, exactly
+            // like the unfocused terminal above. The lower pane stays at its original
+            // position and the keyboard (window is adjustNothing) simply overlays it.
+            // Closing the keyboard reveals it again - no restore step needed because the
+            // layout never changed.
             (normalTop - (if (!terminalFocused && term != null) term.height else 0)).coerceAtLeast(0)
         } else if (isAnimating && targetPx > sourcePx) {
             (minOf(normalTop, settledEditorHKbSafe) - (if (!terminalFocused && term != null) term.height else 0)).coerceAtLeast(0)
@@ -111,8 +120,18 @@ fun WorkspaceLayout(
         val ed = measurables.first { it.layoutId == "editor" }
             .measure(Constraints.fixed(w, editorH))
 
+        // Placement mirrors the terminal's focused-case glide (termY): when the secondary
+        // split pane is focused and the keyboard is open, the whole editor area shifts up
+        // with the live IME so it sits just above the bottom bar. Every other case keeps
+        // the editor anchored at the top (keyboard overlays it).
+        val editorY = if (splitActive && splitPaneFocused && keyboardOpen) {
+            (barY - ed.height).coerceAtLeast(0)
+        } else {
+            0
+        }
+
         layout(w, h) {
-            ed.place(0, 0)
+            ed.place(0, editorY)
             if (term != null && termY != null) term.place(0, termY)
             bar.place(0, barY)
         }

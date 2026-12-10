@@ -901,6 +901,12 @@ class MainActivity : ComponentActivity() {
                                     showTerminal = showTerminal,
                                     terminalFocused = activeFocus == ActiveFocus.TERMINAL,
                                     splitActive = panes.size > 1,
+                                    // Only the lower (secondary) pane's focus lifts the split
+                                    // editor above the keyboard (terminal-focused style). The
+                                    // primary pane's focus - and side-by-side splits, where
+                                    // neither pane is "lower" - keep the overlay behavior.
+                                    splitPaneFocused = panes.size > 1 && activePaneId != 0 &&
+                                        LocalConfiguration.current.screenWidthDp < 600,
                                     modifier = Modifier.fillMaxSize(),
                                     editor = {
                                         // Pane 0's editor is kept in movable content so that toggling
