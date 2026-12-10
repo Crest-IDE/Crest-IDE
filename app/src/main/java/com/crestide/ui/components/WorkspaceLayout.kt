@@ -79,9 +79,13 @@ fun WorkspaceLayout(
         }
         val settledEditorH = (if (targetTermY == null) targetBarY else minOf(targetBarY, targetTermY)).coerceAtLeast(0)
 
-        // During keyboard opening, freeze editor height so WebView does not DOM-reflow every frame
+        // During keyboard opening, freeze editor height so WebView does not DOM-reflow every frame.
+        // Freeze at the *settled target* height, not normalTop: freezing at the keyboard-closed
+        // height left the lower split pane behind the keyboard, because the settled height never
+        // grew back once the animation ended. The target height is constant for the whole
+        // animation, so the WebView still does not reflow per frame.
         val editorH = if (isAnimating && targetPx > sourcePx) {
-            (normalTop - (if (!terminalFocused && term != null) term.height else 0)).coerceAtLeast(0)
+            (minOf(normalTop, settledEditorH) - (if (!terminalFocused && term != null) term.height else 0)).coerceAtLeast(0)
         } else {
             settledEditorH
         }
