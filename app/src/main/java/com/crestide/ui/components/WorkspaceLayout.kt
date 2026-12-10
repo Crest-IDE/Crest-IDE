@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.Constraints
 fun WorkspaceLayout(
     showTerminal: Boolean,
     terminalFocused: Boolean,
+    splitActive: Boolean = false,
     modifier: Modifier = Modifier,
     editor: @Composable () -> Unit,
     terminal: @Composable () -> Unit,
@@ -95,7 +96,13 @@ fun WorkspaceLayout(
         // grew back once the animation ended. The target height is constant for the whole
         // animation, so the WebView still does not reflow per frame. Terminal height is subtracted
         // only when it is not focused (a focused terminal already sits below the editor).
-        val editorH = if (isAnimating && targetPx > sourcePx) {
+        val editorH = if (splitActive) {
+            // Split keeps its keyboard-closed geometry, exactly like the unfocused terminal
+            // above: the lower pane stays at its original position and the keyboard (window
+            // is adjustNothing) simply overlays it. Closing the keyboard reveals it again -
+            // no restore step needed because the layout never changed.
+            (normalTop - (if (!terminalFocused && term != null) term.height else 0)).coerceAtLeast(0)
+        } else if (isAnimating && targetPx > sourcePx) {
             (minOf(normalTop, settledEditorHKbSafe) - (if (!terminalFocused && term != null) term.height else 0)).coerceAtLeast(0)
         } else {
             settledEditorHKbSafe

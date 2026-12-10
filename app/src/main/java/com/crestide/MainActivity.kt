@@ -900,6 +900,7 @@ class MainActivity : ComponentActivity() {
                                 WorkspaceLayout(
                                     showTerminal = showTerminal,
                                     terminalFocused = activeFocus == ActiveFocus.TERMINAL,
+                                    splitActive = panes.size > 1,
                                     modifier = Modifier.fillMaxSize(),
                                     editor = {
                                         // Pane 0's editor is kept in movable content so that toggling
