@@ -36,11 +36,12 @@ function createWorkerHarness() {
 /**
  * Full-featured mock Content-Length JSON-RPC 2.0 LSP server script (Node).
  * Implements: initialize, initialized, textDocument/didOpen, textDocument/completion,
- * $/cancelRequest, shutdown, exit.
+ * $/cancelRequest, shutdown, exit, and server-initiated requests after initialize.
  */
 const MOCK_LSP_SERVER_SCRIPT = `
   let buf = Buffer.alloc(0);
   const lifecycleLog = [];
+  const serverRequestResponses = [];
   const openedDocs = new Map();
   let shutdownRequested = false;
 
@@ -63,9 +64,18 @@ const MOCK_LSP_SERVER_SCRIPT = `
       buf = buf.subarray(idx + 4 + len);
       const msg = JSON.parse(body);
 
-      if (msg.method) {
-        lifecycleLog.push(msg.method);
+      if (!msg.method) {
+        // Response to a server-initiated request. Record the exact id type
+        // (including 0 and strings) so tests can assert the client preserves it
+        // and replies exactly once per request.
+        const record = { id: msg.id };
+        if ('result' in msg) record.result = msg.result;
+        if (msg.error) record.error = msg.error;
+        serverRequestResponses.push(record);
+        continue;
       }
+
+      lifecycleLog.push(msg.method);
 
       if (msg.method === 'initialize') {
         send({
@@ -75,6 +85,12 @@ const MOCK_LSP_SERVER_SCRIPT = `
             capabilities: { completionProvider: { triggerCharacters: ['.'] } }
           }
         });
+        // Server-initiated requests: a known handler, an unknown method, a
+        // failing handler, and a disposed handler (with falsy-but-valid id 0).
+        send({ jsonrpc: '2.0', id: 9001, method: 'workspace/configuration', params: { items: [{ scopeUri: 'file:///ws/main.py', section: 'python' }] } });
+        send({ jsonrpc: '2.0', id: 'srv-unknown', method: 'crest/unknownMethod', params: { probe: 'unknown' } });
+        send({ jsonrpc: '2.0', id: 777, method: 'crest/failingMethod', params: { section: 'python' } });
+        send({ jsonrpc: '2.0', id: 0, method: 'crest/disposedMethod', params: { probe: 'disposed' } });
       } else if (msg.method === 'initialized') {
         // notification, no response
       } else if (msg.method === 'textDocument/didOpen') {
@@ -118,7 +134,7 @@ const MOCK_LSP_SERVER_SCRIPT = `
             result: {
               isIncomplete: false,
               items: [
-                { label: 'item_' + tag + '_✓_🚀_नमस्ते', kind: 2, detail: docText, lifecycle: lifecycleLog.slice() }
+                { label: 'item_' + tag + '_✓_🚀_नमस्ते', kind: 2, detail: docText, lifecycle: lifecycleLog.slice(), serverRequestResponses: serverRequestResponses.slice() }
               ]
             }
           });
@@ -670,5 +686,148 @@ test('Diagnostics pipeline (publishDiagnostics -> DiagnosticCollection -> MainTh
   host.deactivateExtension('crest.diag-ext');
   await new Promise((r) => setTimeout(r, 50));
   assert.equal(host.diagnosticsStore.size, 0);
+  assert.equal(host.childProcesses.size, 0);
+});
+
+test('Server-initiated requests: preserved ids, success, unknown method, handler failure, disposed handler', async () => {
+  const harness = createWorkerHarness();
+  const host = createMockHost(harness);
+
+  const extSource = `
+    exports.activate = async function(context, crest) {
+      const { processId } = await crest.process.spawn('node', []);
+      const client = crest.lsp.createClient(processId);
+
+      const configSub = client.onRequest('workspace/configuration', async (params) => {
+        await new Promise((r) => setTimeout(r, 1));
+        return (params.items || []).map((item) => ({
+          section: item.section,
+          scopeUri: item.scopeUri,
+          tabSize: 4
+        }));
+      });
+      const failSub = client.onRequest('crest/failingMethod', async () => {
+        await new Promise((r) => setTimeout(r, 1));
+        throw new Error('config boom');
+      });
+      const disposedSub = client.onRequest('crest/disposedMethod', () => ({ shouldNot: 'happen' }));
+      disposedSub.dispose();
+
+      await client.sendRequest('initialize', { processId: null, capabilities: {} });
+      await client.sendNotification('initialized', {});
+
+      const openSub = crest.editor.onDidOpen(async (ev) => {
+        await client.sendNotification('textDocument/didOpen', {
+          textDocument: { uri: ev.filePath, languageId: ev.languageId, version: 1, text: 'x=1' }
+        });
+      });
+
+      const compSub = crest.languages.registerCompletionProvider(['plaintext'], {
+        async provideCompletionItems(doc, token) {
+          const res = await client.sendRequest('textDocument/completion', {
+            textDocument: { uri: doc.uri },
+            position: { line: 0, character: 0 }
+          }, token);
+          return {
+            suggestions: (res.items || []).map((it) => ({
+              label: it.label,
+              serverRequestResponses: it.serverRequestResponses
+            }))
+          };
+        }
+      });
+
+      context.subscriptions.push(configSub, failSub, disposedSub, openSub, compSub, client, {
+        dispose: () => crest.process.kill(processId)
+      });
+    };
+  `;
+
+  try {
+    await host.callWorker({
+      jsonrpc: '2.0',
+      id: 'act_srvreq',
+      extensionId: 'crest.server-requests',
+      proxy: 'ExtHostLifecycle',
+      method: 'activate',
+      params: { extensionPath: '/mock', main: 'index.js', source: extSource, token: 'tsr', hasNetwork: false }
+    });
+  } catch (err) {
+    // Pre-fix the extension throws on client.onRequest after spawning the mock
+    // server. Clean up that child so the red test fails fast instead of
+    // leaving the test runner alive on a leaked pipe.
+    host.deactivateExtension('crest.server-requests');
+    throw err;
+  }
+
+  // Give the async server-request handlers time to reply before asking the
+  // mock server to report the responses it recorded.
+  await new Promise((r) => setTimeout(r, 80));
+
+  harness.sendToWorker({
+    jsonrpc: '2.0',
+    extensionId: 'crest.server-requests',
+    proxy: 'ExtHostEditor',
+    method: 'onDidOpen',
+    params: { filePath: '/ws/main.py', languageId: 'python' }
+  });
+  await new Promise((r) => setTimeout(r, 30));
+
+  const handle = [...host.registeredProviders.entries()].find(([, v]) => v.extensionId === 'crest.server-requests')?.[0];
+  assert.ok(handle >= 1, 'completion provider should be registered');
+
+  const compRes = await host.callWorker({
+    jsonrpc: '2.0',
+    id: 'comp_srvreq',
+    extensionId: 'crest.server-requests',
+    proxy: 'ExtHostLanguageFeatures',
+    method: 'provideCompletionItems',
+    params: {
+      handle,
+      uri: '/ws/main.py',
+      position: { lineNumber: 1, column: 1 },
+      context: {}
+    }
+  });
+
+  const responses = compRes.suggestions?.[0]?.serverRequestResponses;
+  assert.ok(Array.isArray(responses), `server should report recorded responses, got: ${JSON.stringify(responses)}`);
+
+  const byId = new Map();
+  for (const response of responses) {
+    assert.equal(byId.has(response.id), false, `duplicate response for id ${String(response.id)}`);
+    byId.set(response.id, response);
+  }
+  assert.equal(byId.size, 4, `expected 4 server-request responses, got: ${JSON.stringify(responses)}`);
+
+  // Numeric id preserved + successful async handler result returned verbatim.
+  assert.deepEqual(byId.get(9001), {
+    id: 9001,
+    result: [{ section: 'python', scopeUri: 'file:///ws/main.py', tabSize: 4 }]
+  });
+
+  // String id preserved + unknown method.
+  const unknown = byId.get('srv-unknown');
+  assert.equal(unknown.id, 'srv-unknown');
+  assert.equal('result' in unknown, false);
+  assert.equal(unknown.error.code, -32601);
+  assert.match(unknown.error.message, /crest\/unknownMethod/);
+
+  // Numeric id preserved + handler failure maps to -32603 with handler message.
+  const failed = byId.get(777);
+  assert.equal(failed.id, 777);
+  assert.equal('result' in failed, false);
+  assert.equal(failed.error.code, -32603);
+  assert.match(failed.error.message, /config boom/);
+
+  // Falsy-but-valid id 0 preserved; disposed handler behaves as unregistered.
+  const disposed = byId.get(0);
+  assert.equal(disposed.id, 0);
+  assert.equal('result' in disposed, false);
+  assert.equal(disposed.error.code, -32601);
+  assert.match(disposed.error.message, /crest\/disposedMethod/);
+
+  host.deactivateExtension('crest.server-requests');
+  await new Promise((r) => setTimeout(r, 30));
   assert.equal(host.childProcesses.size, 0);
 });
