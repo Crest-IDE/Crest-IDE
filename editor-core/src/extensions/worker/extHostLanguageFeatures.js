@@ -1,5 +1,6 @@
 import { CancellationTokenSource } from './cancellation.js';
 import { MAIN_THREAD_PROXIES } from './rpcProtocol.js';
+import { lspTextEditsToMythicTextEdits } from './extHostLsp.js';
 
 /**
  * VS Code-style Language Feature Adapters (`extHostLanguageFeatures.ts`).
@@ -93,10 +94,7 @@ class DocumentFormattingAdapter {
       token
     );
     if (!Array.isArray(edits)) return [];
-    return edits.filter(Boolean).map((e) => ({
-      range: e.range,
-      newText: String(e.newText ?? '')
-    }));
+    return lspTextEditsToMythicTextEdits(edits);
   }
 }
 

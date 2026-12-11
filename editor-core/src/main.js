@@ -427,11 +427,23 @@ import { initExtensionHostBridge } from './extensions/ExtensionHostBridge';
     }
   }, true);
 
+  function resolveActiveLanguageId() {
+    if (currentFilePath) {
+      const langId = LanguageConfigurationRegistry.getInstance().getLanguageIdByFilename(currentFilePath);
+      if (langId) return langId;
+    }
+    if (editorView) {
+      const viewLangId = editorView.getLanguageId();
+      if (viewLangId) return viewLangId;
+    }
+    return 'plaintext';
+  }
+
   function invokeLanguageFeature(kind, bridgeMethod, payload) {
     if (!window.CrestAndroidBridge || typeof window.CrestAndroidBridge[bridgeMethod] !== 'function') {
       return Promise.resolve(null);
     }
-    const lang = currentLanguageId || 'plaintext';
+    const lang = resolveActiveLanguageId();
     let targetHandle = null;
     for (const [handle, reg] of languageFeatureProviders.entries()) {
       if (reg.kind === kind && (reg.languageIds.includes('*') || reg.languageIds.includes(lang))) {
@@ -771,6 +783,12 @@ import { initExtensionHostBridge } from './extensions/ExtensionHostBridge';
       }
       if (actionId === 'editor.action.commentLine') {
         return editorView.toggleLineComment() ? 'OK' : 'FAILED';
+      }
+      if (actionId === 'editor.action.formatDocument') {
+        window.CrestEditorAPI.formatActiveDocument().catch((err) => {
+          console.error('[MythicBridge] formatDocument error:', err);
+        });
+        return 'OK';
       }
       if (actionId === 'editor.fold') {
         return editorView.foldAt() ? 'OK' : 'FAILED';
