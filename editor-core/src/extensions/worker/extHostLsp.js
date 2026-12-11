@@ -304,6 +304,187 @@ export function mythicCompletionTriggerKindToLsp(kind) {
 export const convertLspCompletionTriggerKind = lspCompletionTriggerKindToMythic;
 export const convertMythicCompletionTriggerKind = mythicCompletionTriggerKindToLsp;
 
+// ---------------------------------------------------------------------------
+// CompletionItem / CompletionList conversion (LSP -> Mythic)
+// Mirrors upstream protocolConverter.asCompletionItem / asCompletionResult
+// field logic, targeting Mythic's plain-object contract
+// (ICompletionItem: label, kind, tags, detail, documentation, sortText,
+// filterText, preselect, insertText, insertTextRules, range {insert,replace},
+// commitCharacters, additionalTextEdits {range,text}). InsertTextFormat
+// Snippet maps to Mythic's InsertTextRule.InsertAsSnippet (4), which
+// SuggestController honors via its SnippetSession. `data` is preserved by
+// reference without mutation so completionItem/resolve round-trips work.
+// `command` and `insertTextMode` are intentionally not carried: Crest has no
+// post-accept command execution or adjustIndentation support yet.
+// ---------------------------------------------------------------------------
+
+const MYTHIC_INSERT_AS_SNIPPET = 4;
+
+function escapeMarkdownText(value) {
+  return value.replace(/([\\`*_{}\[\]()#+\-.!|<>])/g, '\\$1');
+}
+
+function convertCompletionDocumentation(documentation) {
+  if (typeof documentation === 'string') return documentation;
+  if (documentation && typeof documentation === 'object' && typeof documentation.value === 'string') {
+    if (documentation.kind === 'markdown') return { value: documentation.value };
+    if (documentation.kind === 'plaintext') return { value: escapeMarkdownText(documentation.value) };
+    return `Unsupported Markup content received. Kind is: ${String(documentation.kind)}`;
+  }
+  return undefined;
+}
+
+function convertCompletionRange(range) {
+  if (!range || typeof range !== 'object' || Array.isArray(range)) {
+    throw new TypeError('Completion range must be an object');
+  }
+  if ('startLineNumber' in range || 'startColumn' in range || 'endLineNumber' in range || 'endColumn' in range) {
+    if (
+      !isFiniteRangeComponent(range.startLineNumber) || !isFiniteRangeComponent(range.startColumn)
+      || !isFiniteRangeComponent(range.endLineNumber) || !isFiniteRangeComponent(range.endColumn)
+    ) {
+      throw new TypeError('Completion range must have finite startLineNumber/startColumn/endLineNumber/endColumn');
+    }
+    return lspRangeToCrestRange(crestRangeToLspRange(range));
+  }
+  if (
+    !isFiniteRangeComponent(range.start?.line) || !isFiniteRangeComponent(range.start?.character)
+    || !isFiniteRangeComponent(range.end?.line) || !isFiniteRangeComponent(range.end?.character)
+  ) {
+    throw new TypeError('Completion range must have finite start/end line and character');
+  }
+  return lspRangeToCrestRange(range);
+}
+
+export function lspCompletionItemToMythic(item) {
+  if (!item || typeof item !== 'object' || Array.isArray(item)) {
+    throw new TypeError('CompletionItem must be an object');
+  }
+  if (typeof item.label !== 'string') {
+    throw new TypeError('CompletionItem label must be a string');
+  }
+
+  const result = {};
+
+  const labelDetails = item.labelDetails;
+  if (labelDetails && typeof labelDetails === 'object') {
+    const label = { label: item.label };
+    if (typeof labelDetails.detail === 'string') label.detail = labelDetails.detail;
+    if (typeof labelDetails.description === 'string') label.description = labelDetails.description;
+    result.label = label;
+  } else {
+    result.label = item.label;
+  }
+
+  if (item.kind !== undefined) {
+    result.kind = lspCompletionItemKindToMythic(item.kind);
+  }
+  if (typeof item.detail === 'string') {
+    result.detail = item.detail;
+  }
+  const documentation = convertCompletionDocumentation(item.documentation);
+  if (documentation !== undefined) {
+    result.documentation = documentation;
+  }
+  if (typeof item.sortText === 'string') {
+    result.sortText = item.sortText;
+  }
+  if (typeof item.filterText === 'string') {
+    result.filterText = item.filterText;
+  }
+  if (typeof item.preselect === 'boolean') {
+    result.preselect = item.preselect;
+  }
+
+  const isSnippet = item.insertTextFormat === 2;
+  let insertText;
+  let range;
+  if (item.textEdit !== undefined && item.textEdit !== null) {
+    const textEdit = item.textEdit;
+    if (textEdit && typeof textEdit === 'object' && 'insert' in textEdit && 'replace' in textEdit) {
+      if (typeof textEdit.newText !== 'string') {
+        throw new TypeError('TextEdit newText must be a string');
+      }
+      range = {
+        insert: convertCompletionRange(textEdit.insert),
+        replace: convertCompletionRange(textEdit.replace)
+      };
+      insertText = textEdit.newText;
+    } else {
+      const converted = lspTextEditToMythicTextEdit(textEdit);
+      range = converted.range;
+      insertText = converted.text;
+    }
+  } else if (item.insertText !== undefined) {
+    if (typeof item.insertText !== 'string') {
+      throw new TypeError('CompletionItem insertText must be a string');
+    }
+    insertText = item.insertText;
+  } else if (item.textEditText !== undefined) {
+    if (typeof item.textEditText !== 'string') {
+      throw new TypeError('CompletionItem textEditText must be a string');
+    }
+    insertText = item.textEditText;
+  }
+  if (insertText !== undefined) {
+    result.insertText = insertText;
+    if (range) result.range = range;
+    if (isSnippet) result.insertTextRules = MYTHIC_INSERT_AS_SNIPPET;
+  }
+
+  if (item.additionalTextEdits !== undefined) {
+    result.additionalTextEdits = lspTextEditsToMythicTextEdits(item.additionalTextEdits);
+  }
+
+  if (item.commitCharacters !== undefined) {
+    if (!Array.isArray(item.commitCharacters) || item.commitCharacters.some((c) => typeof c !== 'string')) {
+      throw new TypeError('CompletionItem commitCharacters must be an array of strings');
+    }
+    result.commitCharacters = item.commitCharacters.slice();
+  }
+
+  const tags = new Set();
+  if (Array.isArray(item.tags)) {
+    for (const tag of item.tags) {
+      if (integerKindOrNull(tag) === 1) tags.add(1);
+    }
+  }
+  if (item.deprecated === true) {
+    tags.add(1);
+  }
+  if (tags.size > 0) {
+    result.tags = [...tags];
+  }
+
+  if (item.data !== undefined) {
+    result.data = item.data;
+  }
+
+  return result;
+}
+
+export function lspCompletionResultToMythic(result) {
+  if (result === null || result === undefined) {
+    return undefined;
+  }
+  if (Array.isArray(result)) {
+    return result.map((item) => lspCompletionItemToMythic(item));
+  }
+  if (typeof result !== 'object') {
+    throw new TypeError('Completion result must be an array, a CompletionList, null or undefined');
+  }
+  if (!Array.isArray(result.items)) {
+    throw new TypeError('CompletionList items must be an array');
+  }
+  return {
+    suggestions: result.items.map((item) => lspCompletionItemToMythic(item)),
+    incomplete: result.isIncomplete === true
+  };
+}
+
+export const convertLspCompletionItem = lspCompletionItemToMythic;
+export const convertLspCompletionResult = lspCompletionResultToMythic;
+
 function convertDiagnosticCode(code) {
   if (typeof code === 'string' || typeof code === 'number') return String(code);
   if (code && typeof code === 'object' && (typeof code.value === 'string' || typeof code.value === 'number')) {
@@ -1084,6 +1265,8 @@ export class ExtHostLsp {
       crestRangeToLspRange,
       lspTextEditToMythicTextEdit,
       lspTextEditsToMythicTextEdits,
+      lspCompletionItemToMythic,
+      lspCompletionResultToMythic,
       lspCompletionItemKindToMythic,
       mythicCompletionItemKindToLsp,
       lspCompletionTriggerKindToMythic,

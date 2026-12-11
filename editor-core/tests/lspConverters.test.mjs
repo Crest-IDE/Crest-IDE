@@ -10,6 +10,8 @@ import {
   convertLspDiagnostics,
   fileUriToPath,
   lspCompletionItemKindToMythic,
+  lspCompletionItemToMythic,
+  lspCompletionResultToMythic,
   lspCompletionTriggerKindToMythic,
   lspPositionToCrestPosition,
   lspRangeToCrestRange,
@@ -418,6 +420,221 @@ test('DocumentFormattingAdapter rejects malformed edits instead of producing emp
   disposable.dispose();
 });
 
+test('CompletionItem: basic fields, labelDetails, kind mapping and unknown kinds', () => {
+  assert.deepEqual(
+    lspCompletionItemToMythic({
+      label: 'print',
+      kind: 3,
+      detail: 'function print(...)',
+      sortText: '0001print',
+      filterText: 'print',
+      preselect: true
+    }),
+    {
+      label: 'print',
+      kind: 2,
+      detail: 'function print(...)',
+      sortText: '0001print',
+      filterText: 'print',
+      preselect: true
+    }
+  );
+
+  assert.deepEqual(
+    lspCompletionItemToMythic({
+      label: 'myFunc',
+      labelDetails: { detail: '(x: number)', description: 'mod.util' },
+      kind: 3
+    }).label,
+    { label: 'myFunc', detail: '(x: number)', description: 'mod.util' }
+  );
+
+  assert.equal(lspCompletionItemToMythic({ label: 'x', kind: 999 }).kind, 9, 'unknown LSP kind -> Mythic Property');
+  assert.equal('kind' in lspCompletionItemToMythic({ label: 'x' }), false, 'missing kind stays unset');
+  assert.equal(lspCompletionItemToMythic({ label: 'x', preselect: false }).preselect, false);
+});
+
+test('CompletionItem: documentation string, markdown and escaped plaintext', () => {
+  assert.equal(lspCompletionItemToMythic({ label: 'a', documentation: 'plain docs' }).documentation, 'plain docs');
+  assert.deepEqual(
+    lspCompletionItemToMythic({ label: 'a', documentation: { kind: 'markdown', value: '**bold**\n\n```py\nx=1\n```' } }).documentation,
+    { value: '**bold**\n\n```py\nx=1\n```' }
+  );
+  assert.deepEqual(
+    lspCompletionItemToMythic({ label: 'a', documentation: { kind: 'plaintext', value: 'a *b* [c](d) #tag' } }).documentation,
+    { value: 'a \\*b\\* \\[c\\]\\(d\\) \\#tag' }
+  );
+  const unknown = lspCompletionItemToMythic({ label: 'a', documentation: { kind: 'richtext', value: 'x' } }).documentation;
+  assert.match(String(unknown), /Unsupported Markup content/);
+  assert.equal('documentation' in lspCompletionItemToMythic({ label: 'a' }), false);
+});
+
+test('CompletionItem: insertText formats map to Mythic snippet rule only for Snippet', () => {
+  const plain = lspCompletionItemToMythic({ label: 'p', insertText: 'print($0)', insertTextFormat: 1 });
+  assert.equal(plain.insertText, 'print($0)');
+  assert.equal('insertTextRules' in plain, false);
+
+  const snippet = lspCompletionItemToMythic({ label: 's', insertText: 'func ${1:name}($0)', insertTextFormat: 2 });
+  assert.equal(snippet.insertText, 'func ${1:name}($0)');
+  assert.equal(snippet.insertTextRules, 4, 'InsertTextRule.InsertAsSnippet');
+
+  const unset = lspCompletionItemToMythic({ label: 'u', insertText: 'x' });
+  assert.equal('insertTextRules' in unset, false);
+});
+
+test('CompletionItem: TextEdit and InsertReplaceEdit preserve ranges and replacement text', () => {
+  assert.deepEqual(
+    lspCompletionItemToMythic({
+      label: 'oldName',
+      textEdit: {
+        range: { start: { line: 0, character: 4 }, end: { line: 0, character: 11 } },
+        newText: 'newName(${1:arg})'
+      },
+      insertTextFormat: 2
+    }),
+    {
+      label: 'oldName',
+      insertText: 'newName(${1:arg})',
+      insertTextRules: 4,
+      range: { startLineNumber: 1, startColumn: 5, endLineNumber: 1, endColumn: 12 }
+    }
+  );
+
+  assert.deepEqual(
+    lspCompletionItemToMythic({
+      label: 'both',
+      textEdit: {
+        insert: { start: { line: 0, character: 4 }, end: { line: 0, character: 4 } },
+        replace: { start: { line: 0, character: 4 }, end: { line: 0, character: 7 } },
+        newText: 'both()'
+      }
+    }).range,
+    {
+      insert: { startLineNumber: 1, startColumn: 5, endLineNumber: 1, endColumn: 5 },
+      replace: { startLineNumber: 1, startColumn: 5, endLineNumber: 1, endColumn: 8 }
+    }
+  );
+});
+
+test('CompletionItem: multiple additionalTextEdits convert with ranges and text preserved', () => {
+  const converted = lspCompletionItemToMythic({
+    label: 'importThing',
+    insertText: 'thing',
+    additionalTextEdits: [
+      {
+        range: { start: { line: 0, character: 0 }, end: { line: 0, character: 0 } },
+        newText: 'import { thing } from "./thing";\n'
+      },
+      {
+        range: { start: { line: 2, character: 1 }, end: { line: 2, character: 4 } },
+        newText: 'thing'
+      }
+    ]
+  });
+  assert.deepEqual(converted.additionalTextEdits, [
+    {
+      range: { startLineNumber: 1, startColumn: 1, endLineNumber: 1, endColumn: 1 },
+      text: 'import { thing } from "./thing";\n'
+    },
+    {
+      range: { startLineNumber: 3, startColumn: 2, endLineNumber: 3, endColumn: 5 },
+      text: 'thing'
+    }
+  ]);
+});
+
+test('CompletionItem: deprecated/tags, commitCharacters copy and opaque data preservation', () => {
+  assert.deepEqual(lspCompletionItemToMythic({ label: 'old', deprecated: true }).tags, [1]);
+  assert.deepEqual(lspCompletionItemToMythic({ label: 'old', tags: [1, 1, 99] }).tags, [1]);
+  assert.equal('tags' in lspCompletionItemToMythic({ label: 'x', tags: [99] }), false);
+
+  const commitCharacters = ['.', '('];
+  const withCommit = lspCompletionItemToMythic({ label: 'x', commitCharacters });
+  assert.deepEqual(withCommit.commitCharacters, ['.', '(']);
+  assert.notEqual(withCommit.commitCharacters, commitCharacters, 'commitCharacters array is copied');
+
+  const data = { resolveId: 42, nested: { ok: true } };
+  const withData = lspCompletionItemToMythic({ label: 'x', data });
+  assert.equal(withData.data, data, 'opaque data preserved by reference, unmutated');
+});
+
+test('CompletionResult: bare array, CompletionList incomplete mapping, null/undefined', () => {
+  const bare = lspCompletionResultToMythic([
+    { label: 'a', kind: 6 },
+    { label: 'b' }
+  ]);
+  assert.ok(Array.isArray(bare));
+  assert.equal(bare[0].label, 'a');
+  assert.equal(bare[0].kind, 5, 'LSP Variable(6) -> Mythic Variable(5)');
+  assert.equal(bare[1].label, 'b');
+
+  assert.deepEqual(
+    lspCompletionResultToMythic({ items: [{ label: 'a' }], isIncomplete: true }),
+    { suggestions: [{ label: 'a' }], incomplete: true }
+  );
+  assert.deepEqual(
+    lspCompletionResultToMythic({ items: [{ label: 'a' }] }),
+    { suggestions: [{ label: 'a' }], incomplete: false }
+  );
+
+  assert.equal(lspCompletionResultToMythic(null), undefined);
+  assert.equal(lspCompletionResultToMythic(undefined), undefined);
+});
+
+test('CompletionItem: malformed items and edits are rejected', () => {
+  assert.throws(() => lspCompletionItemToMythic(null), /must be an object/);
+  assert.throws(() => lspCompletionItemToMythic({ kind: 3 }), /label must be a string/);
+  assert.throws(
+    () => lspCompletionItemToMythic({ label: 'x', textEdit: { range: { start: { line: 0, character: 0 }, end: { line: 0, character: 1 } } } }),
+    /newText must be a string/
+  );
+  assert.throws(
+    () => lspCompletionItemToMythic({ label: 'x', textEdit: { insert: { start: { line: 0, character: 0 }, end: { line: 0, character: 0 } }, newText: 'y' } }),
+    /range must be|finite|must have/
+  );
+  assert.throws(
+    () => lspCompletionItemToMythic({ label: 'x', additionalTextEdits: [{ range: { start: { line: 0, character: 0 }, end: { line: 0, character: 1 } } }] }),
+    /newText must be a string/
+  );
+  assert.throws(() => lspCompletionItemToMythic({ label: 'x', additionalTextEdits: 'nope' }), /must be an array/);
+  assert.throws(() => lspCompletionResultToMythic({ items: 'nope' }), /items must be an array/);
+  assert.throws(() => lspCompletionResultToMythic('nope'), /Completion result must be/);
+});
+
+test('CompletionItem: frozen input converts without mutation and outputs fresh objects', () => {
+  const data = Object.freeze({ id: 7 });
+  const input = {
+    label: 'frozenItem',
+    kind: 3,
+    textEdit: {
+      range: { start: { line: 0, character: 0 }, end: { line: 0, character: 5 } },
+      newText: 'replaced'
+    },
+    additionalTextEdits: [
+      { range: { start: { line: 0, character: 0 }, end: { line: 0, character: 0 } }, newText: 'hdr\n' }
+    ],
+    commitCharacters: ['.'],
+    data
+  };
+  const snapshot = JSON.parse(JSON.stringify(input));
+  const freezeDeep = (value) => {
+    if (value && typeof value === 'object') {
+      Object.values(value).forEach(freezeDeep);
+      Object.freeze(value);
+    }
+    return value;
+  };
+  freezeDeep(input);
+
+  const output = lspCompletionItemToMythic(input);
+  assert.deepEqual(JSON.parse(JSON.stringify(input)), snapshot);
+  assert.notEqual(output, input);
+  assert.notEqual(output.range, input.textEdit.range);
+  assert.equal(output.data, data);
+  assert.equal(output.insertText, 'replaced');
+  assert.equal(output.additionalTextEdits[0].text, 'hdr\n');
+});
+
 test('Initialize params: central capabilities force utf-16 and rootPath converts to rootUri/workspaceFolders', () => {
   const forced = buildLspClientCapabilities({
     general: { positionEncodings: ['utf-8', 'utf-32', 'utf-16'] },
@@ -486,6 +703,8 @@ test('ExtHostLsp API exposes converters alongside the existing convertDiagnostic
     'crestRangeToLspRange',
     'lspTextEditToMythicTextEdit',
     'lspTextEditsToMythicTextEdits',
+    'lspCompletionItemToMythic',
+    'lspCompletionResultToMythic',
     'lspCompletionItemKindToMythic',
     'mythicCompletionItemKindToLsp',
     'lspCompletionTriggerKindToMythic',
