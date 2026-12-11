@@ -1554,7 +1554,87 @@ function convertCompletionRange(range) {
   }
   return lspRangeToCrestRange(range);
 }
-function lspCompletionItemToMythic(item) {
+
+function validateCommitCharacters(value, label) {
+  if (!Array.isArray(value) || value.some((c) => typeof c !== 'string')) {
+    throw new TypeError(`${label} must be an array of strings`);
+  }
+  return value;
+}
+
+function applyCompletionCommitCharacters(itemCommitCharacters, defaultCommitCharacters, applyKind) {
+  if (applyKind === 2) {
+    if (itemCommitCharacters === undefined && defaultCommitCharacters === undefined) return undefined;
+    const merged = new Set();
+    if (defaultCommitCharacters !== undefined) {
+      for (const c of validateCommitCharacters(defaultCommitCharacters, 'CompletionList itemDefaults.commitCharacters')) merged.add(c);
+    }
+    if (itemCommitCharacters !== undefined) {
+      for (const c of validateCommitCharacters(itemCommitCharacters, 'CompletionItem commitCharacters')) merged.add(c);
+    }
+    return [...merged];
+  }
+  if (itemCommitCharacters !== undefined) {
+    return validateCommitCharacters(itemCommitCharacters, 'CompletionItem commitCharacters');
+  }
+  return defaultCommitCharacters;
+}
+
+function applyCompletionData(itemData, defaultData, applyKind) {
+  if (applyKind === 2) {
+    const bothObjects = itemData && typeof itemData === 'object' && !Array.isArray(itemData)
+      && defaultData && typeof defaultData === 'object' && !Array.isArray(defaultData);
+    if (bothObjects) {
+      const merged = { ...defaultData };
+      for (const [key, value] of Object.entries(itemData)) {
+        if (value !== undefined && value !== null) merged[key] = value;
+      }
+      return merged;
+    }
+    return itemData ?? defaultData;
+  }
+  return itemData ?? defaultData;
+}
+function getCompletionItemDefaults(list) {
+  const itemDefaults = list?.itemDefaults;
+  const applyKindRaw = list?.applyKind;
+  const applyKinds = applyKindRaw && typeof applyKindRaw === 'object' && !Array.isArray(applyKindRaw) ? applyKindRaw : {};
+  const result = {
+    defaultRange: undefined,
+    commitCharacters: undefined,
+    insertTextFormat: undefined,
+    data: undefined,
+    applyKinds: {
+      commitCharacters: applyKinds.commitCharacters,
+      data: applyKinds.data
+    }
+  };
+  if (itemDefaults === undefined || itemDefaults === null) {
+    return result;
+  }
+  if (typeof itemDefaults !== 'object' || Array.isArray(itemDefaults)) {
+    throw new TypeError('CompletionList itemDefaults must be an object');
+  }
+  if (itemDefaults.commitCharacters !== undefined) {
+    validateCommitCharacters(itemDefaults.commitCharacters, 'CompletionList itemDefaults.commitCharacters');
+    result.commitCharacters = itemDefaults.commitCharacters;
+  }
+  if (itemDefaults.editRange !== undefined) {
+    const editRange = itemDefaults.editRange;
+    if (editRange && typeof editRange === 'object' && 'insert' in editRange && 'replace' in editRange) {
+      result.defaultRange = {
+        insert: convertCompletionRange(editRange.insert),
+        replace: convertCompletionRange(editRange.replace)
+      };
+    } else {
+      result.defaultRange = convertCompletionRange(editRange);
+    }
+  }
+  result.insertTextFormat = itemDefaults.insertTextFormat;
+  result.data = itemDefaults.data;
+  return result;
+}
+function lspCompletionItemToMythic(item, defaults) {
   if (!item || typeof item !== 'object' || Array.isArray(item)) {
     throw new TypeError('CompletionItem must be an object');
   }
@@ -1594,7 +1674,10 @@ function lspCompletionItemToMythic(item) {
     result.preselect = item.preselect;
   }
 
-  const isSnippet = item.insertTextFormat === 2;
+  const effectiveInsertTextFormat = item.insertTextFormat !== undefined
+    ? item.insertTextFormat
+    : defaults?.insertTextFormat;
+  const isSnippet = effectiveInsertTextFormat === 2;
   let insertText;
   let range;
   if (item.textEdit !== undefined && item.textEdit !== null) {
@@ -1613,6 +1696,12 @@ function lspCompletionItemToMythic(item) {
       range = converted.range;
       insertText = converted.text;
     }
+  } else if (defaults?.defaultRange) {
+    if (item.textEditText !== undefined && typeof item.textEditText !== 'string') {
+      throw new TypeError('CompletionItem textEditText must be a string');
+    }
+    insertText = item.textEditText !== undefined ? item.textEditText : item.label;
+    range = defaults.defaultRange;
   } else if (item.insertText !== undefined) {
     if (typeof item.insertText !== 'string') {
       throw new TypeError('CompletionItem insertText must be a string');
@@ -1634,11 +1723,13 @@ function lspCompletionItemToMythic(item) {
     result.additionalTextEdits = lspTextEditsToMythicTextEdits(item.additionalTextEdits);
   }
 
-  if (item.commitCharacters !== undefined) {
-    if (!Array.isArray(item.commitCharacters) || item.commitCharacters.some((c) => typeof c !== 'string')) {
-      throw new TypeError('CompletionItem commitCharacters must be an array of strings');
-    }
-    result.commitCharacters = item.commitCharacters.slice();
+  const effectiveCommitCharacters = applyCompletionCommitCharacters(
+    item.commitCharacters,
+    defaults?.commitCharacters,
+    defaults?.applyKinds?.commitCharacters
+  );
+  if (effectiveCommitCharacters !== undefined) {
+    result.commitCharacters = effectiveCommitCharacters.slice();
   }
 
   const tags = new Set();
@@ -1654,8 +1745,11 @@ function lspCompletionItemToMythic(item) {
     result.tags = [...tags];
   }
 
-  if (item.data !== undefined) {
-    result.data = item.data;
+  const effectiveData = defaults
+    ? applyCompletionData(item.data, defaults.data, defaults.applyKinds?.data)
+    : item.data;
+  if (effectiveData !== undefined) {
+    result.data = effectiveData;
   }
 
   return result;
@@ -1673,8 +1767,9 @@ function lspCompletionResultToMythic(result) {
   if (!Array.isArray(result.items)) {
     throw new TypeError('CompletionList items must be an array');
   }
+  const defaults = getCompletionItemDefaults(result);
   return {
-    suggestions: result.items.map((item) => lspCompletionItemToMythic(item)),
+    suggestions: result.items.map((item) => lspCompletionItemToMythic(item, defaults)),
     incomplete: result.isIncomplete === true
   };
 }
@@ -1846,6 +1941,10 @@ function buildLspClientCapabilities(overrides) {
           preselectSupport: true,
           tagSupport: { valueSet: [1] },
           resolveSupport: { properties: ['documentation', 'detail', 'additionalTextEdits'] }
+        },
+        completionList: {
+          itemDefaults: ['commitCharacters', 'editRange', 'insertTextFormat', 'data'],
+          applyKindSupport: true
         }
       },
       publishDiagnostics: {
@@ -2455,6 +2554,7 @@ class ExtHostLsp {
       lspTextEditsToMythicTextEdits,
       lspCompletionItemToMythic,
       lspCompletionResultToMythic,
+      getCompletionItemDefaults,
       lspCompletionItemKindToMythic,
       mythicCompletionItemKindToLsp,
       lspCompletionTriggerKindToMythic,

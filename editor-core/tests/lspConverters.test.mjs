@@ -635,6 +635,178 @@ test('CompletionItem: frozen input converts without mutation and outputs fresh o
   assert.equal(output.additionalTextEdits[0].text, 'hdr\n');
 });
 
+test('Completion defaults: editRange applies only without item textEdit (simple range)', () => {
+  const converted = lspCompletionResultToMythic({
+    items: [
+      { label: 'foo', textEditText: 'foo()' },
+      { label: 'bar' },
+      {
+        label: 'ownEdit',
+        textEdit: {
+          range: { start: { line: 0, character: 0 }, end: { line: 0, character: 3 } },
+          newText: 'itemWin'
+        },
+        textEditText: 'defaultIgnored'
+      }
+    ],
+    itemDefaults: {
+      editRange: { start: { line: 0, character: 2 }, end: { line: 0, character: 5 } }
+    }
+  });
+
+  assert.deepEqual(converted.suggestions[0], {
+    label: 'foo',
+    insertText: 'foo()',
+    range: { startLineNumber: 1, startColumn: 3, endLineNumber: 1, endColumn: 6 }
+  });
+  // No textEditText and no insertText: upstream precedence uses the label.
+  assert.equal(converted.suggestions[1].insertText, 'bar');
+  assert.deepEqual(converted.suggestions[1].range, {
+    startLineNumber: 1, startColumn: 3, endLineNumber: 1, endColumn: 6
+  });
+  // Item textEdit wins over the default range entirely.
+  assert.deepEqual(converted.suggestions[2], {
+    label: 'ownEdit',
+    insertText: 'itemWin',
+    range: { startLineNumber: 1, startColumn: 1, endLineNumber: 1, endColumn: 4 }
+  });
+});
+
+test('Completion defaults: InsertReplace editRange preserves both ranges', () => {
+  const converted = lspCompletionResultToMythic({
+    items: [{ label: 'ir', textEditText: 'IR()' }],
+    itemDefaults: {
+      editRange: {
+        insert: { start: { line: 0, character: 1 }, end: { line: 0, character: 1 } },
+        replace: { start: { line: 0, character: 1 }, end: { line: 0, character: 4 } }
+      }
+    }
+  });
+  assert.deepEqual(converted.suggestions[0].range, {
+    insert: { startLineNumber: 1, startColumn: 2, endLineNumber: 1, endColumn: 2 },
+    replace: { startLineNumber: 1, startColumn: 2, endLineNumber: 1, endColumn: 5 }
+  });
+  assert.equal(converted.suggestions[0].insertText, 'IR()');
+});
+
+test('Completion defaults: insertTextFormat fallback, item value takes precedence', () => {
+  const withDefault = lspCompletionResultToMythic({
+    items: [
+      { label: 'a', insertText: 'f($0)' },
+      { label: 'b', insertText: 'g($0)', insertTextFormat: 1 },
+      { label: 'c', insertText: 'h($0)', insertTextFormat: 2 }
+    ],
+    itemDefaults: { insertTextFormat: 2 }
+  });
+  assert.equal(withDefault.suggestions[0].insertTextRules, 4, 'default Snippet applies');
+  assert.equal('insertTextRules' in withDefault.suggestions[1], false, 'item PlainText overrides default Snippet');
+  assert.equal(withDefault.suggestions[2].insertTextRules, 4, 'item Snippet kept');
+
+  const plainDefault = lspCompletionResultToMythic({
+    items: [{ label: 'd', insertText: 'x($0)' }],
+    itemDefaults: { insertTextFormat: 1 }
+  });
+  assert.equal('insertTextRules' in plainDefault.suggestions[0], false);
+});
+
+test('Completion defaults: commitCharacters Replace (item wins, absent inherits, empty wins)', () => {
+  const converted = lspCompletionResultToMythic({
+    items: [
+      { label: 'inherit' },
+      { label: 'own', commitCharacters: ['('] },
+      { label: 'none', commitCharacters: [] }
+    ],
+    itemDefaults: { commitCharacters: ['.'] }
+  });
+  assert.deepEqual(converted.suggestions[0].commitCharacters, ['.']);
+  assert.deepEqual(converted.suggestions[1].commitCharacters, ['(']);
+  assert.deepEqual(converted.suggestions[2].commitCharacters, [], 'explicit empty replaces the default');
+});
+
+test('Completion defaults: commitCharacters Merge deduplicates preserving order', () => {
+  const converted = lspCompletionResultToMythic({
+    items: [{ label: 'm', commitCharacters: ['(', '['] }],
+    itemDefaults: { commitCharacters: ['.', '('] },
+    applyKind: { commitCharacters: 2 }
+  });
+  assert.deepEqual(converted.suggestions[0].commitCharacters, ['.', '(', '[']);
+});
+
+test('Completion defaults: data Replace (item wins, absent/null inherit)', () => {
+  const defaultData = { a: 1 };
+  const itemData = { b: 2 };
+  const converted = lspCompletionResultToMythic({
+    items: [
+      { label: 'own', data: itemData },
+      { label: 'inherit' },
+      { label: 'nulldata', data: null }
+    ],
+    itemDefaults: { data: defaultData }
+  });
+  assert.equal(converted.suggestions[0].data, itemData);
+  assert.equal(converted.suggestions[1].data, defaultData);
+  assert.equal(converted.suggestions[2].data, defaultData, 'null item data falls back to default under Replace');
+});
+
+test('Completion defaults: data Merge shallow-merges and null/undefined item values do not overwrite', () => {
+  const defaultData = { a: 1, b: 2, nested: { x: 1 } };
+  const converted = lspCompletionResultToMythic({
+    items: [{
+      label: 'merged',
+      data: { b: 20, c: 30, nested: { y: 2 }, gone: null, undef: undefined }
+    }],
+    itemDefaults: { data: defaultData },
+    applyKind: { data: 2 }
+  });
+  const merged = converted.suggestions[0].data;
+  assert.deepEqual(merged, { a: 1, b: 20, c: 30, nested: { y: 2 } }, 'shallow merge, nested replaced not deep-merged');
+  assert.equal('gone' in merged, false);
+  assert.equal('undef' in merged, false);
+  assert.notEqual(merged, defaultData);
+  assert.deepEqual(defaultData, { a: 1, b: 2, nested: { x: 1 } }, 'default data object is not mutated');
+});
+
+test('Completion defaults: frozen list converts without mutating inputs', () => {
+  const freezeDeep = (value) => {
+    if (value && typeof value === 'object') {
+      Object.values(value).forEach(freezeDeep);
+      Object.freeze(value);
+    }
+    return value;
+  };
+  const list = freezeDeep({
+    items: [{ label: 'frozen', textEditText: 'fz()', data: { b: 2 } }],
+    itemDefaults: {
+      editRange: { start: { line: 0, character: 0 }, end: { line: 0, character: 3 } },
+      commitCharacters: ['.'],
+      data: { a: 1 }
+    },
+    applyKind: { data: 2 }
+  });
+  const snapshot = JSON.parse(JSON.stringify(list));
+
+  const converted = lspCompletionResultToMythic(list);
+  assert.equal(converted.suggestions[0].insertText, 'fz()');
+  assert.deepEqual(converted.suggestions[0].range, {
+    startLineNumber: 1, startColumn: 1, endLineNumber: 1, endColumn: 4
+  });
+  assert.deepEqual(converted.suggestions[0].data, { a: 1, b: 2 });
+  assert.deepEqual(JSON.parse(JSON.stringify(list)), snapshot, 'frozen input list unchanged');
+});
+
+test('Completion defaults capability advertises exactly the supported itemDefaults keys', () => {
+  const params = buildLspInitializeParams({ rootPath: '/ws' });
+  assert.deepEqual(params.capabilities.textDocument.completion.completionList, {
+    itemDefaults: ['commitCharacters', 'editRange', 'insertTextFormat', 'data'],
+    applyKindSupport: true
+  });
+  assert.equal(
+    params.capabilities.textDocument.completion.completionList.itemDefaults.includes('insertTextMode'),
+    false,
+    'unsupported insertTextMode default must not be advertised'
+  );
+});
+
 test('Initialize params: central capabilities force utf-16 and rootPath converts to rootUri/workspaceFolders', () => {
   const forced = buildLspClientCapabilities({
     general: { positionEncodings: ['utf-8', 'utf-32', 'utf-16'] },
@@ -705,6 +877,7 @@ test('ExtHostLsp API exposes converters alongside the existing convertDiagnostic
     'lspTextEditsToMythicTextEdits',
     'lspCompletionItemToMythic',
     'lspCompletionResultToMythic',
+    'getCompletionItemDefaults',
     'lspCompletionItemKindToMythic',
     'mythicCompletionItemKindToLsp',
     'lspCompletionTriggerKindToMythic',
