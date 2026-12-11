@@ -42,6 +42,7 @@ const MOCK_LSP_SERVER_SCRIPT = `
   let buf = Buffer.alloc(0);
   const lifecycleLog = [];
   const serverRequestResponses = [];
+  const syncEvents = [];
   const openedDocs = new Map();
   let lastInitializeParams = null;
   let shutdownRequested = false;
@@ -50,6 +51,27 @@ const MOCK_LSP_SERVER_SCRIPT = `
     const body = Buffer.from(JSON.stringify(obj), 'utf8');
     const header = Buffer.from('Content-Length: ' + body.length + '\\r\\n\\r\\n', 'ascii');
     process.stdout.write(Buffer.concat([header, body]));
+  }
+
+  function offsetOf(text, pos) {
+    const lines = text.split('\\n');
+    let offset = 0;
+    for (let i = 0; i < pos.line; i++) offset += (lines[i] || '').length + 1;
+    return offset + pos.character;
+  }
+
+  function applySyncChanges(text, changes) {
+    let result = text;
+    for (const change of changes || []) {
+      if (!change.range) {
+        result = change.text || '';
+      } else {
+        const start = offsetOf(result, change.range.start);
+        const end = offsetOf(result, change.range.end);
+        result = result.slice(0, start) + (change.text || '') + result.slice(end);
+      }
+    }
+    return result;
   }
 
   process.stdin.on('data', (chunk) => {
@@ -90,6 +112,16 @@ const MOCK_LSP_SERVER_SCRIPT = `
           if (testMode !== 'no-position-encoding') {
             capabilities.positionEncoding = testMode === 'utf8' ? 'utf-8' : 'utf-16';
           }
+          const syncModes = {
+            'sync-full': { openClose: true, change: 1, save: true },
+            'sync-full-save-text': { openClose: true, change: 1, save: { includeText: true } },
+            'sync-full-save-false': { openClose: true, change: 1, save: false },
+            'sync-incremental': { openClose: true, change: 2, save: true },
+            'sync-none': { openClose: false, change: 0, save: false },
+            'sync-invalid': { openClose: true, change: 3 },
+            'sync-numeric': 1
+          };
+          if (testMode in syncModes) capabilities.textDocumentSync = syncModes[testMode];
           send({
             jsonrpc: '2.0',
             id: msg.id,
@@ -110,6 +142,7 @@ const MOCK_LSP_SERVER_SCRIPT = `
       } else if (msg.method === 'initialized') {
         // notification, no response
       } else if (msg.method === 'textDocument/didOpen') {
+        syncEvents.push({ method: msg.method, params: msg.params });
         const td = msg.params?.textDocument;
         if (td?.uri) {
           openedDocs.set(td.uri, td.text || '');
@@ -138,6 +171,18 @@ const MOCK_LSP_SERVER_SCRIPT = `
             });
           }
         }
+      } else if (msg.method === 'textDocument/didChange') {
+        syncEvents.push({ method: msg.method, params: msg.params });
+        const td = msg.params?.textDocument;
+        if (td?.uri) {
+          openedDocs.set(td.uri, applySyncChanges(openedDocs.get(td.uri) || '', msg.params.contentChanges));
+        }
+      } else if (msg.method === 'textDocument/didSave') {
+        syncEvents.push({ method: msg.method, params: msg.params });
+      } else if (msg.method === 'textDocument/didClose') {
+        syncEvents.push({ method: msg.method, params: msg.params });
+        const td = msg.params?.textDocument;
+        if (td?.uri) openedDocs.delete(td.uri);
       } else if (msg.method === 'textDocument/completion') {
         const delayMs = msg.params?.delayMs || 0;
         const tag = msg.params?.tag || 'default';
@@ -150,7 +195,7 @@ const MOCK_LSP_SERVER_SCRIPT = `
             result: {
               isIncomplete: false,
               items: [
-                { label: 'item_' + tag + '_✓_🚀_नमस्ते', kind: 2, detail: docText, lifecycle: lifecycleLog.slice(), serverRequestResponses: serverRequestResponses.slice(), initializeParams: lastInitializeParams }
+                { label: 'item_' + tag + '_✓_🚀_नमस्ते', kind: 2, detail: docText, lifecycle: lifecycleLog.slice(), serverRequestResponses: serverRequestResponses.slice(), initializeParams: lastInitializeParams, syncEvents: syncEvents.slice() }
               ]
             }
           });
@@ -1244,5 +1289,562 @@ test('Managed initialize: disposal during initialization rejects and leaves no i
 
   host.deactivateExtension('crest.init-dispose');
   await new Promise((r) => setTimeout(r, 120));
+  assert.equal(host.childProcesses.size, 0);
+});
+
+test('Managed sync (full): open/dup/change/save-includeText/close-once/change-after-close/reopen versions', async () => {
+  const harness = createWorkerHarness();
+  const host = createMockHost(harness);
+
+  const extSource = `
+    exports.activate = async function(context, crest) {
+      const { processId } = await crest.process.spawn('node', []);
+      const client = crest.lsp.createClient(processId);
+      await client.initialize({
+        rootPath: '/ws',
+        initializationOptions: { testMode: 'sync-full-save-text' }
+      });
+      const uri = 'file:///ws/main.py';
+      const path = '/ws/main.py';
+      const results = {};
+      results.open1 = await client.openDocument({ uri, languageId: 'python', text: 'x=1' });
+      results.openDup = await client.openDocument({ path, languageId: 'python', text: 'ignored' });
+      results.isOpen = client.isDocumentOpen(path);
+      results.change1 = await client.changeDocument({ path, text: 'x=2' });
+      results.change2 = await client.changeDocument({ uri, text: 'x=3' });
+      try {
+        await client.saveDocument({ path });
+        results.saveNoTextError = '';
+      } catch (err) {
+        results.saveNoTextError = err.message;
+      }
+      results.save = await client.saveDocument({ path, text: 'x=3' });
+      results.close1 = await client.closeDocument(path);
+      results.closeDup = await client.closeDocument({ uri });
+      try {
+        await client.changeDocument({ path, text: 'x=4' });
+        results.changeAfterCloseError = '';
+      } catch (err) {
+        results.changeAfterCloseError = err.message;
+      }
+      results.reopen = await client.openDocument({ path, languageId: 'python', text: 'y=1' });
+      results.changeAfterReopen = await client.changeDocument({ path, text: 'y=2' });
+      results.close2 = await client.closeDocument(path);
+
+      const compSub = crest.languages.registerCompletionProvider(['plaintext'], {
+        async provideCompletionItems(doc, token) {
+          const res = await client.sendRequest('textDocument/completion', {
+            textDocument: { uri: doc.uri },
+            position: { line: 0, character: 0 }
+          }, token);
+          const it = (res.items || [])[0] || {};
+          return { suggestions: [{ label: it.label, results, syncEvents: it.syncEvents, lifecycle: it.lifecycle }] };
+        }
+      });
+      context.subscriptions.push(compSub, client, { dispose: () => crest.process.kill(processId) });
+    };
+  `;
+
+  await host.callWorker({
+    jsonrpc: '2.0',
+    id: 'act_sync_full',
+    extensionId: 'crest.sync-full',
+    proxy: 'ExtHostLifecycle',
+    method: 'activate',
+    params: { extensionPath: '/mock', main: 'index.js', source: extSource, token: 'tsf', hasNetwork: false }
+  });
+
+  const handle = [...host.registeredProviders.entries()].find(([, v]) => v.extensionId === 'crest.sync-full')?.[0];
+  const res = await host.callWorker({
+    jsonrpc: '2.0',
+    id: 'comp_sync_full',
+    extensionId: 'crest.sync-full',
+    proxy: 'ExtHostLanguageFeatures',
+    method: 'provideCompletionItems',
+    params: { handle, uri: 'file:///ws/main.py', position: { lineNumber: 1, column: 1 }, context: {} }
+  });
+  const item = res.suggestions[0];
+
+  assert.deepEqual(item.results, {
+    open1: true,
+    openDup: false,
+    isOpen: true,
+    change1: true,
+    change2: true,
+    saveNoTextError: item.results.saveNoTextError,
+    save: true,
+    close1: true,
+    closeDup: false,
+    changeAfterCloseError: item.results.changeAfterCloseError,
+    reopen: true,
+    changeAfterReopen: true,
+    close2: true
+  });
+  assert.match(item.results.saveNoTextError, /includeText/);
+  assert.match(item.results.changeAfterCloseError, /not open/);
+
+  const events = item.syncEvents;
+  assert.deepEqual(events.map((e) => e.method), [
+    'textDocument/didOpen',
+    'textDocument/didChange',
+    'textDocument/didChange',
+    'textDocument/didSave',
+    'textDocument/didClose',
+    'textDocument/didOpen',
+    'textDocument/didChange',
+    'textDocument/didClose'
+  ]);
+  assert.equal(events[0].params.textDocument.version, 1);
+  assert.equal(events[0].params.textDocument.text, 'x=1');
+  assert.deepEqual(events.slice(1, 3).map((e) => e.params.textDocument.version), [2, 3]);
+  assert.deepEqual(events.slice(1, 3).map((e) => e.params.contentChanges), [[{ text: 'x=2' }], [{ text: 'x=3' }]]);
+  assert.equal(events[3].params.text, 'x=3');
+  assert.equal(events[3].params.textDocument.uri, 'file:///ws/main.py');
+  assert.equal(events[5].params.textDocument.version, 1, 'reopen starts a fresh version sequence');
+  assert.equal(events[6].params.textDocument.version, 2);
+
+  host.deactivateExtension('crest.sync-full');
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(host.childProcesses.size, 0);
+});
+
+test('Managed sync (incremental): Crest ranges convert to LSP ranges, invalid change does not consume a version, save sends no text', async () => {
+  const harness = createWorkerHarness();
+  const host = createMockHost(harness);
+
+  const extSource = `
+    exports.activate = async function(context, crest) {
+      const { processId } = await crest.process.spawn('node', []);
+      const client = crest.lsp.createClient(processId);
+      await client.initialize({
+        rootPath: '/ws',
+        initializationOptions: { testMode: 'sync-incremental' }
+      });
+      const path = '/ws/inc.py';
+      const results = {};
+      results.open = await client.openDocument({ path, languageId: 'python', text: 'hello world\\nsecond line' });
+      results.change1 = await client.changeDocument({
+        path,
+        changes: [{ range: { startLineNumber: 1, startColumn: 7, endLineNumber: 1, endColumn: 12 }, text: 'there' }]
+      });
+      try {
+        await client.changeDocument({ path, changes: [{ text: 'no-range' }] });
+        results.invalidChangeError = '';
+      } catch (err) {
+        results.invalidChangeError = err.message;
+      }
+      results.change2 = await client.changeDocument({
+        path,
+        changes: [{ range: { startLineNumber: 2, startColumn: 12, endLineNumber: 2, endColumn: 12 }, newText: '!' }]
+      });
+      results.savePlain = await client.saveDocument({ path });
+      results.saveWithArg = await client.saveDocument({ path, text: 'SHOULD_NOT_BE_SENT' });
+      results.close = await client.closeDocument(path);
+
+      const compSub = crest.languages.registerCompletionProvider(['plaintext'], {
+        async provideCompletionItems(doc, token) {
+          const res = await client.sendRequest('textDocument/completion', {
+            textDocument: { uri: doc.uri },
+            position: { line: 0, character: 0 }
+          }, token);
+          const it = (res.items || [])[0] || {};
+          return { suggestions: [{ label: it.label, results, syncEvents: it.syncEvents }] };
+        }
+      });
+      context.subscriptions.push(compSub, client, { dispose: () => crest.process.kill(processId) });
+    };
+  `;
+
+  await host.callWorker({
+    jsonrpc: '2.0',
+    id: 'act_sync_inc',
+    extensionId: 'crest.sync-inc',
+    proxy: 'ExtHostLifecycle',
+    method: 'activate',
+    params: { extensionPath: '/mock', main: 'index.js', source: extSource, token: 'tsi', hasNetwork: false }
+  });
+
+  const handle = [...host.registeredProviders.entries()].find(([, v]) => v.extensionId === 'crest.sync-inc')?.[0];
+  const res = await host.callWorker({
+    jsonrpc: '2.0',
+    id: 'comp_sync_inc',
+    extensionId: 'crest.sync-inc',
+    proxy: 'ExtHostLanguageFeatures',
+    method: 'provideCompletionItems',
+    params: { handle, uri: '/ws/inc.py', position: { lineNumber: 1, column: 1 }, context: {} }
+  });
+  const item = res.suggestions[0];
+  assert.equal(item.results.open, true);
+  assert.equal(item.results.change1, true);
+  assert.match(item.results.invalidChangeError, /range/);
+  assert.equal(item.results.change2, true);
+  assert.equal(item.results.savePlain, true);
+  assert.equal(item.results.saveWithArg, true);
+  assert.equal(item.results.close, true);
+
+  const changes = item.syncEvents.filter((e) => e.method === 'textDocument/didChange');
+  assert.deepEqual(changes.map((e) => e.params.textDocument.version), [2, 3], 'invalid change must not consume a version');
+  assert.deepEqual(changes[0].params.contentChanges, [{
+    range: { start: { line: 0, character: 6 }, end: { line: 0, character: 11 } },
+    text: 'there'
+  }]);
+  assert.deepEqual(changes[1].params.contentChanges, [{
+    range: { start: { line: 1, character: 11 }, end: { line: 1, character: 11 } },
+    text: '!'
+  }]);
+
+  const saves = item.syncEvents.filter((e) => e.method === 'textDocument/didSave');
+  assert.equal(saves.length, 2);
+  for (const save of saves) assert.equal('text' in save.params, false);
+
+  host.deactivateExtension('crest.sync-inc');
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(host.childProcesses.size, 0);
+});
+
+test('Managed sync (multiple documents): independent versions and close isolation', async () => {
+  const harness = createWorkerHarness();
+  const host = createMockHost(harness);
+
+  const extSource = `
+    exports.activate = async function(context, crest) {
+      const { processId } = await crest.process.spawn('node', []);
+      const client = crest.lsp.createClient(processId);
+      await client.initialize({
+        rootPath: '/ws',
+        initializationOptions: { testMode: 'sync-full' }
+      });
+      await client.openDocument({ path: '/ws/a.py', languageId: 'python', text: 'a1' });
+      await client.openDocument({ path: '/ws/b.py', languageId: 'python', text: 'b1' });
+      await client.changeDocument({ path: '/ws/a.py', text: 'a2' });
+      await client.changeDocument({ path: '/ws/b.py', text: 'b2' });
+      await client.changeDocument({ path: '/ws/a.py', text: 'a3' });
+      const closedA = await client.closeDocument('/ws/a.py');
+      const changedB = await client.changeDocument({ path: '/ws/b.py', text: 'b3' });
+      const closedB = await client.closeDocument('/ws/b.py');
+
+      const compSub = crest.languages.registerCompletionProvider(['plaintext'], {
+        async provideCompletionItems(doc, token) {
+          const res = await client.sendRequest('textDocument/completion', {
+            textDocument: { uri: doc.uri },
+            position: { line: 0, character: 0 }
+          }, token);
+          const it = (res.items || [])[0] || {};
+          return { suggestions: [{ label: it.label, closedA, changedB, closedB, syncEvents: it.syncEvents }] };
+        }
+      });
+      context.subscriptions.push(compSub, client, { dispose: () => crest.process.kill(processId) });
+    };
+  `;
+
+  await host.callWorker({
+    jsonrpc: '2.0',
+    id: 'act_sync_multi',
+    extensionId: 'crest.sync-multi',
+    proxy: 'ExtHostLifecycle',
+    method: 'activate',
+    params: { extensionPath: '/mock', main: 'index.js', source: extSource, token: 'tsm', hasNetwork: false }
+  });
+
+  const handle = [...host.registeredProviders.entries()].find(([, v]) => v.extensionId === 'crest.sync-multi')?.[0];
+  const res = await host.callWorker({
+    jsonrpc: '2.0',
+    id: 'comp_sync_multi',
+    extensionId: 'crest.sync-multi',
+    proxy: 'ExtHostLanguageFeatures',
+    method: 'provideCompletionItems',
+    params: { handle, uri: '/ws/a.py', position: { lineNumber: 1, column: 1 }, context: {} }
+  });
+  const item = res.suggestions[0];
+  assert.equal(item.closedA, true);
+  assert.equal(item.changedB, true);
+  assert.equal(item.closedB, true);
+
+  const forUri = (uri) => item.syncEvents.filter((e) => e.params.textDocument?.uri === uri);
+  assert.deepEqual(forUri('file:///ws/a.py').map((e) => e.method), [
+    'textDocument/didOpen', 'textDocument/didChange', 'textDocument/didChange', 'textDocument/didClose'
+  ]);
+  assert.deepEqual(forUri('file:///ws/a.py').slice(1, 3).map((e) => e.params.textDocument.version), [2, 3]);
+  assert.deepEqual(forUri('file:///ws/b.py').map((e) => e.method), [
+    'textDocument/didOpen', 'textDocument/didChange', 'textDocument/didChange', 'textDocument/didClose'
+  ]);
+  assert.deepEqual(forUri('file:///ws/b.py').slice(1, 3).map((e) => e.params.textDocument.version), [2, 3], 'closing A does not disturb B versions');
+
+  host.deactivateExtension('crest.sync-multi');
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(host.childProcesses.size, 0);
+});
+
+test('Managed sync (none): no frames sent and changes are rejected as not open', async () => {
+  const harness = createWorkerHarness();
+  const host = createMockHost(harness);
+
+  const extSource = `
+    exports.activate = async function(context, crest) {
+      const { processId } = await crest.process.spawn('node', []);
+      const client = crest.lsp.createClient(processId);
+      await client.initialize({
+        rootPath: '/ws',
+        initializationOptions: { testMode: 'sync-none' }
+      });
+      const openResult = await client.openDocument({ path: '/ws/none.py', languageId: 'python', text: 'x=1' });
+      const isOpen = client.isDocumentOpen('/ws/none.py');
+      let changeError = '';
+      try {
+        await client.changeDocument({ path: '/ws/none.py', text: 'x=2' });
+      } catch (err) {
+        changeError = err.message;
+      }
+      const closeResult = await client.closeDocument('/ws/none.py');
+
+      const compSub = crest.languages.registerCompletionProvider(['plaintext'], {
+        async provideCompletionItems(doc, token) {
+          const res = await client.sendRequest('textDocument/completion', {
+            textDocument: { uri: doc.uri },
+            position: { line: 0, character: 0 }
+          }, token);
+          const it = (res.items || [])[0] || {};
+          return { suggestions: [{ label: it.label, openResult, isOpen, changeError, closeResult, syncEvents: it.syncEvents }] };
+        }
+      });
+      context.subscriptions.push(compSub, client, { dispose: () => crest.process.kill(processId) });
+    };
+  `;
+
+  await host.callWorker({
+    jsonrpc: '2.0',
+    id: 'act_sync_none',
+    extensionId: 'crest.sync-none',
+    proxy: 'ExtHostLifecycle',
+    method: 'activate',
+    params: { extensionPath: '/mock', main: 'index.js', source: extSource, token: 'tsn', hasNetwork: false }
+  });
+
+  const handle = [...host.registeredProviders.entries()].find(([, v]) => v.extensionId === 'crest.sync-none')?.[0];
+  const res = await host.callWorker({
+    jsonrpc: '2.0',
+    id: 'comp_sync_none',
+    extensionId: 'crest.sync-none',
+    proxy: 'ExtHostLanguageFeatures',
+    method: 'provideCompletionItems',
+    params: { handle, uri: '/ws/none.py', position: { lineNumber: 1, column: 1 }, context: {} }
+  });
+  const item = res.suggestions[0];
+  assert.equal(item.openResult, false);
+  assert.equal(item.isOpen, false);
+  assert.match(item.changeError, /not open/);
+  assert.equal(item.closeResult, false);
+  assert.deepEqual(item.syncEvents, []);
+
+  host.deactivateExtension('crest.sync-none');
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(host.childProcesses.size, 0);
+});
+
+test('Managed sync (invalid kind): openDocument rejects unsupported synchronization', async () => {
+  const harness = createWorkerHarness();
+  const host = createMockHost(harness);
+
+  const extSource = `
+    exports.activate = async function(context, crest) {
+      const { processId } = await crest.process.spawn('node', []);
+      const client = crest.lsp.createClient(processId);
+      await client.initialize({
+        rootPath: '/ws',
+        initializationOptions: { testMode: 'sync-invalid' }
+      });
+      let openError = '';
+      try {
+        await client.openDocument({ path: '/ws/invalid.py', languageId: 'python', text: 'x=1' });
+      } catch (err) {
+        openError = err.message;
+      }
+      const compSub = crest.languages.registerCompletionProvider(['plaintext'], {
+        async provideCompletionItems() {
+          return {
+            suggestions: [{
+              label: 'invalid-sync-info',
+              openError,
+              isOpen: client.isDocumentOpen('/ws/invalid.py')
+            }]
+          };
+        }
+      });
+      context.subscriptions.push(compSub, client, { dispose: () => crest.process.kill(processId) });
+    };
+  `;
+
+  await host.callWorker({
+    jsonrpc: '2.0',
+    id: 'act_sync_invalid',
+    extensionId: 'crest.sync-invalid',
+    proxy: 'ExtHostLifecycle',
+    method: 'activate',
+    params: { extensionPath: '/mock', main: 'index.js', source: extSource, token: 'tsi2', hasNetwork: false }
+  });
+
+  const handle = [...host.registeredProviders.entries()].find(([, v]) => v.extensionId === 'crest.sync-invalid')?.[0];
+  const res = await host.callWorker({
+    jsonrpc: '2.0',
+    id: 'comp_sync_invalid',
+    extensionId: 'crest.sync-invalid',
+    proxy: 'ExtHostLanguageFeatures',
+    method: 'provideCompletionItems',
+    params: { handle, uri: '/ws/invalid.py', position: { lineNumber: 1, column: 1 }, context: {} }
+  });
+  const item = res.suggestions[0];
+  assert.match(item.openError, /Unsupported text document synchronization kind: 3/);
+  assert.equal(item.isOpen, false);
+
+  host.deactivateExtension('crest.sync-invalid');
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(host.childProcesses.size, 0);
+});
+
+test('Managed sync (disposal cleanup): dispose clears tracking and blocks further sync', async () => {
+  const harness = createWorkerHarness();
+  const host = createMockHost(harness);
+
+  const extSource = `
+    exports.activate = async function(context, crest) {
+      const { processId } = await crest.process.spawn('node', []);
+      const client = crest.lsp.createClient(processId);
+      await client.initialize({
+        rootPath: '/ws',
+        initializationOptions: { testMode: 'sync-full' }
+      });
+      const opened = await client.openDocument({ path: '/ws/dispose.py', languageId: 'python', text: 'x=1' });
+      const isOpenBefore = client.isDocumentOpen('/ws/dispose.py');
+      client.dispose();
+      const isOpenAfter = client.isDocumentOpen('/ws/dispose.py');
+      const closeAfterDispose = await client.closeDocument('/ws/dispose.py');
+      let openAfterDisposeError = '';
+      try {
+        await client.openDocument({ path: '/ws/dispose.py', languageId: 'python', text: 'x=2' });
+      } catch (err) {
+        openAfterDisposeError = err.message;
+      }
+      const compSub = crest.languages.registerCompletionProvider(['plaintext'], {
+        async provideCompletionItems() {
+          return {
+            suggestions: [{
+              label: 'dispose-sync-info',
+              opened,
+              isOpenBefore,
+              isOpenAfter,
+              closeAfterDispose,
+              openAfterDisposeError
+            }]
+          };
+        }
+      });
+      context.subscriptions.push(compSub, { dispose: () => crest.process.kill(processId) });
+    };
+  `;
+
+  await host.callWorker({
+    jsonrpc: '2.0',
+    id: 'act_sync_dispose',
+    extensionId: 'crest.sync-dispose',
+    proxy: 'ExtHostLifecycle',
+    method: 'activate',
+    params: { extensionPath: '/mock', main: 'index.js', source: extSource, token: 'tsd', hasNetwork: false }
+  });
+
+  const handle = [...host.registeredProviders.entries()].find(([, v]) => v.extensionId === 'crest.sync-dispose')?.[0];
+  const res = await host.callWorker({
+    jsonrpc: '2.0',
+    id: 'comp_sync_dispose',
+    extensionId: 'crest.sync-dispose',
+    proxy: 'ExtHostLanguageFeatures',
+    method: 'provideCompletionItems',
+    params: { handle, uri: '/ws/dispose.py', position: { lineNumber: 1, column: 1 }, context: {} }
+  });
+  const item = res.suggestions[0];
+  assert.equal(item.opened, true);
+  assert.equal(item.isOpenBefore, true);
+  assert.equal(item.isOpenAfter, false);
+  assert.equal(item.closeAfterDispose, false);
+  assert.match(item.openAfterDisposeError, /disposed/);
+
+  host.deactivateExtension('crest.sync-dispose');
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(host.childProcesses.size, 0);
+});
+
+test('Legacy raw sync notifications still work and stay outside managed tracking', async () => {
+  const harness = createWorkerHarness();
+  const host = createMockHost(harness);
+
+  const extSource = `
+    exports.activate = async function(context, crest) {
+      const { processId } = await crest.process.spawn('node', []);
+      const client = crest.lsp.createClient(processId);
+      await client.initialize({
+        rootPath: '/ws',
+        initializationOptions: { testMode: 'sync-full' }
+      });
+      await client.sendNotification('textDocument/didOpen', {
+        textDocument: { uri: 'file:///ws/raw.py', languageId: 'python', version: 1, text: 'raw=1' }
+      });
+      await client.sendNotification('textDocument/didChange', {
+        textDocument: { uri: 'file:///ws/raw.py', version: 2 },
+        contentChanges: [{ text: 'raw=2' }]
+      });
+      await client.sendNotification('textDocument/didClose', {
+        textDocument: { uri: 'file:///ws/raw.py' }
+      });
+      const managedIsOpen = client.isDocumentOpen('/ws/raw.py');
+      let managedChangeError = '';
+      try {
+        await client.changeDocument({ path: '/ws/raw.py', text: 'managed=1' });
+      } catch (err) {
+        managedChangeError = err.message;
+      }
+
+      const compSub = crest.languages.registerCompletionProvider(['plaintext'], {
+        async provideCompletionItems(doc, token) {
+          const res = await client.sendRequest('textDocument/completion', {
+            textDocument: { uri: doc.uri },
+            position: { line: 0, character: 0 }
+          }, token);
+          const it = (res.items || [])[0] || {};
+          return { suggestions: [{ label: it.label, managedIsOpen, managedChangeError, syncEvents: it.syncEvents }] };
+        }
+      });
+      context.subscriptions.push(compSub, client, { dispose: () => crest.process.kill(processId) });
+    };
+  `;
+
+  await host.callWorker({
+    jsonrpc: '2.0',
+    id: 'act_sync_raw',
+    extensionId: 'crest.sync-raw',
+    proxy: 'ExtHostLifecycle',
+    method: 'activate',
+    params: { extensionPath: '/mock', main: 'index.js', source: extSource, token: 'tsr2', hasNetwork: false }
+  });
+
+  const handle = [...host.registeredProviders.entries()].find(([, v]) => v.extensionId === 'crest.sync-raw')?.[0];
+  const res = await host.callWorker({
+    jsonrpc: '2.0',
+    id: 'comp_sync_raw',
+    extensionId: 'crest.sync-raw',
+    proxy: 'ExtHostLanguageFeatures',
+    method: 'provideCompletionItems',
+    params: { handle, uri: '/ws/raw.py', position: { lineNumber: 1, column: 1 }, context: {} }
+  });
+  const item = res.suggestions[0];
+  assert.equal(item.managedIsOpen, false, 'raw notifications do not create managed tracking (no duplicate managed frames)');
+  assert.match(item.managedChangeError, /not open/);
+  assert.deepEqual(item.syncEvents.map((e) => e.method), [
+    'textDocument/didOpen', 'textDocument/didChange', 'textDocument/didClose'
+  ]);
+  assert.equal(item.syncEvents[0].params.textDocument.version, 1);
+  assert.equal(item.syncEvents[1].params.textDocument.version, 2);
+  assert.equal(item.syncEvents[1].params.contentChanges[0].text, 'raw=2');
+
+  host.deactivateExtension('crest.sync-raw');
+  await new Promise((r) => setTimeout(r, 30));
   assert.equal(host.childProcesses.size, 0);
 });

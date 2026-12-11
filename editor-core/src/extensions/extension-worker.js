@@ -1720,6 +1720,23 @@ function buildLspInitializeParams(options = {}) {
   }
   return params;
 }
+function parseTextDocumentSyncCapability(capabilities) {
+  const sync = capabilities?.textDocumentSync;
+  if (sync === undefined || sync === null) {
+    return { kind: 0, openClose: false, save: false };
+  }
+  if (typeof sync === 'number') {
+    return { kind: sync, openClose: sync !== 0, save: false };
+  }
+  if (typeof sync === 'object') {
+    return {
+      kind: sync.change,
+      openClose: sync.openClose === true,
+      save: sync.save ?? false
+    };
+  }
+  return { kind: sync, openClose: false, save: false };
+}
 function createLspClient(processApi, processId, log = null) {
   let nextLspId = 1;
   let disposed = false;
@@ -1733,6 +1750,10 @@ function createLspClient(processApi, processId, log = null) {
   let initializePromise = null;
   let initializedNotificationSent = false;
   let initializedNotificationPromise = null;
+  // Managed document-sync tracking only: normalized key -> {uri, languageId, version}.
+  // No document text is stored here; Mythic/editor remains the source of truth
+  // and callers supply text/ranges explicitly.
+  const openDocuments = new Map();
 
   function handleServerRequest(id, method, params) {
     let responded = false;
@@ -1869,6 +1890,64 @@ function createLspClient(processApi, processId, log = null) {
     return initializedNotificationPromise;
   }
 
+  function resolveDocumentIdentity(input) {
+    const raw = typeof input === 'string' ? input : input?.uri ?? input?.path;
+    if (typeof raw !== 'string' || raw.length === 0) {
+      throw new TypeError('Document must be identified by a uri or path string');
+    }
+    if (/^file:/i.test(raw)) {
+      try {
+        const path = fileUriToPath(raw);
+        return { key: path, uri: pathToFileUri(path) };
+      } catch {
+        return { key: raw, uri: raw };
+      }
+    }
+    const uri = pathToFileUri(raw);
+    return { key: fileUriToPath(uri), uri };
+  }
+
+  function assertCanOpenDocument() {
+    if (disposed) throw new Error('LSP client disposed');
+    if (initializationState !== 'initialized') {
+      throw new Error('LSP client is not initialized');
+    }
+    const sync = parseTextDocumentSyncCapability(serverCapabilities);
+    if (![0, 1, 2].includes(sync.kind)) {
+      throw new Error(`Unsupported text document synchronization kind: ${String(sync.kind)}`);
+    }
+    return sync;
+  }
+
+  function isFiniteNumber(value) {
+    return typeof value === 'number' && Number.isFinite(value);
+  }
+
+  function convertSyncChange(change) {
+    const range = change?.range;
+    const text = typeof change?.text === 'string'
+      ? change.text
+      : (typeof change?.newText === 'string' ? change.newText : undefined);
+    if (!range || text === undefined) {
+      throw new TypeError('Incremental changes require {range, text}');
+    }
+    let lspRange;
+    if (
+      isFiniteNumber(range.startLineNumber) && isFiniteNumber(range.startColumn)
+      && isFiniteNumber(range.endLineNumber) && isFiniteNumber(range.endColumn)
+    ) {
+      lspRange = crestRangeToLspRange(range);
+    } else if (
+      isFiniteNumber(range.start?.line) && isFiniteNumber(range.start?.character)
+      && isFiniteNumber(range.end?.line) && isFiniteNumber(range.end?.character)
+    ) {
+      lspRange = crestRangeToLspRange(lspRangeToCrestRange(range));
+    } else {
+      throw new TypeError('Incremental change range is missing line/character components');
+    }
+    return { range: lspRange, text };
+  }
+
   const parser = createLspStreamParser(
     (msg) => {
       const hasId = msg.id !== undefined && msg.id !== null;
@@ -1917,6 +1996,7 @@ function createLspClient(processApi, processId, log = null) {
         entry.reject(new Error(`LSP process exited (${ev.exitCode})`));
       }
       pending.clear();
+      openDocuments.clear();
     }
   });
 
@@ -1945,6 +2025,114 @@ function createLspClient(processApi, processId, log = null) {
         await ensureInitializedNotification();
         return result.capabilities;
       });
+    },
+    isDocumentOpen(input) {
+      try {
+        return openDocuments.has(resolveDocumentIdentity(input).key);
+      } catch {
+        return false;
+      }
+    },
+    async openDocument(doc) {
+      const sync = assertCanOpenDocument();
+      const { key, uri } = resolveDocumentIdentity(doc);
+      if (openDocuments.has(key)) return false;
+      if (!sync.openClose || sync.kind === 0) return false;
+      const languageId = doc?.languageId;
+      const text = doc?.text;
+      if (typeof languageId !== 'string' || languageId.length === 0) {
+        throw new TypeError('openDocument requires a languageId');
+      }
+      if (typeof text !== 'string') {
+        throw new TypeError('openDocument requires text from the editor (Mythic remains the source of truth)');
+      }
+      const tracked = { uri, languageId, version: 1 };
+      openDocuments.set(key, tracked);
+      try {
+        await sendNotificationInternal('textDocument/didOpen', {
+          textDocument: { uri, languageId, version: 1, text }
+        });
+      } catch (err) {
+        if (openDocuments.get(key) === tracked) openDocuments.delete(key);
+        throw err;
+      }
+      return true;
+    },
+    async changeDocument(doc) {
+      if (disposed) throw new Error('LSP client disposed');
+      if (initializationState !== 'initialized') {
+        throw new Error('LSP client is not initialized');
+      }
+      const { key } = resolveDocumentIdentity(doc);
+      const tracked = openDocuments.get(key);
+      if (!tracked) {
+        throw new Error(`Document is not open: ${tracked?.uri ?? key}`);
+      }
+      const sync = parseTextDocumentSyncCapability(serverCapabilities);
+      if (![1, 2].includes(sync.kind)) {
+        throw new Error(`Unsupported text document synchronization kind: ${String(sync.kind)}`);
+      }
+      let contentChanges;
+      if (sync.kind === 1) {
+        if (typeof doc?.text !== 'string') {
+          throw new TypeError('Full synchronization requires text for changeDocument');
+        }
+        contentChanges = [{ text: doc.text }];
+      } else {
+        if (!Array.isArray(doc?.changes) || doc.changes.length === 0) {
+          throw new TypeError('Incremental synchronization requires a non-empty changes array');
+        }
+        contentChanges = doc.changes.map(convertSyncChange);
+      }
+      const nextVersion = tracked.version + 1;
+      tracked.version = nextVersion;
+      try {
+        await sendNotificationInternal('textDocument/didChange', {
+          textDocument: { uri: tracked.uri, version: nextVersion },
+          contentChanges
+        });
+      } catch (err) {
+        if (tracked.version === nextVersion) tracked.version = nextVersion - 1;
+        throw err;
+      }
+      return true;
+    },
+    async saveDocument(doc) {
+      if (disposed) throw new Error('LSP client disposed');
+      if (initializationState !== 'initialized') {
+        throw new Error('LSP client is not initialized');
+      }
+      const { key } = resolveDocumentIdentity(doc);
+      const tracked = openDocuments.get(key);
+      if (!tracked) {
+        throw new Error(`Document is not open: ${key}`);
+      }
+      const sync = parseTextDocumentSyncCapability(serverCapabilities);
+      if (![0, 1, 2].includes(sync.kind)) {
+        throw new Error(`Unsupported text document synchronization kind: ${String(sync.kind)}`);
+      }
+      const save = sync.save;
+      if (save === false || save === undefined || save === null) return false;
+      const includeText = save && typeof save === 'object' && save.includeText === true;
+      const params = { textDocument: { uri: tracked.uri } };
+      if (includeText) {
+        if (typeof doc?.text !== 'string') {
+          throw new TypeError('Server save option includeText requires text for saveDocument');
+        }
+        params.text = doc.text;
+      }
+      await sendNotificationInternal('textDocument/didSave', params);
+      return true;
+    },
+    async closeDocument(input) {
+      const { key } = resolveDocumentIdentity(input);
+      const tracked = openDocuments.get(key);
+      if (!tracked) return false;
+      openDocuments.delete(key);
+      await sendNotificationInternal('textDocument/didClose', {
+        textDocument: { uri: tracked.uri }
+      });
+      return true;
     },
     sendRequest(method, params, token) {
       if (method === 'initialize') {
@@ -2009,6 +2197,7 @@ function createLspClient(processApi, processId, log = null) {
       pending.clear();
       notificationHandlers.clear();
       requestHandlers.clear();
+      openDocuments.clear();
       initializePromise = null;
       initializedNotificationPromise = null;
     }

@@ -16,6 +16,7 @@ import {
   mythicCompletionItemKindToLsp,
   mythicCompletionTriggerKindToLsp,
   normalizeAndroidPath,
+  parseTextDocumentSyncCapability,
   pathToFileUri
 } from '../src/extensions/worker/extHostLsp.js';
 import { RpcProtocol } from '../src/extensions/worker/rpcProtocol.js';
@@ -318,6 +319,24 @@ test('Initialize params: central capabilities force utf-16 and rootPath converts
   const noRoot = buildLspInitializeParams();
   assert.equal(noRoot.rootUri, null);
   assert.equal(noRoot.workspaceFolders, null);
+});
+
+test('Text document sync capability parsing: numeric, object, absent and invalid forms', () => {
+  assert.deepEqual(parseTextDocumentSyncCapability(undefined), { kind: 0, openClose: false, save: false });
+  assert.deepEqual(parseTextDocumentSyncCapability({}), { kind: 0, openClose: false, save: false });
+  assert.deepEqual(parseTextDocumentSyncCapability({ textDocumentSync: 0 }), { kind: 0, openClose: false, save: false });
+  assert.deepEqual(parseTextDocumentSyncCapability({ textDocumentSync: 1 }), { kind: 1, openClose: true, save: false });
+  assert.deepEqual(parseTextDocumentSyncCapability({ textDocumentSync: 2 }), { kind: 2, openClose: true, save: false });
+  assert.deepEqual(
+    parseTextDocumentSyncCapability({ textDocumentSync: { openClose: true, change: 2, save: { includeText: true } } }),
+    { kind: 2, openClose: true, save: { includeText: true } }
+  );
+  assert.deepEqual(
+    parseTextDocumentSyncCapability({ textDocumentSync: { openClose: false, change: 0, save: false } }),
+    { kind: 0, openClose: false, save: false }
+  );
+  // Invalid kinds are preserved for the caller to reject as unsupported.
+  assert.equal(parseTextDocumentSyncCapability({ textDocumentSync: { openClose: true, change: 3 } }).kind, 3);
 });
 
 test('ExtHostLsp API exposes converters alongside the existing convertDiagnostics', () => {
