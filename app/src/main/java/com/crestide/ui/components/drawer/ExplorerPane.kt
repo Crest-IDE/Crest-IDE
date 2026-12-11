@@ -6,12 +6,15 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
@@ -21,6 +24,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.crestide.icons.CrestIcons
+import com.crestide.ui.components.CrestTabItem
 import com.crestide.ui.components.FileClipboardItem
 import com.crestide.ui.components.FileTreeItem
 import com.crestide.ui.theme.LocalCrestColors
@@ -36,10 +40,13 @@ import kotlin.math.roundToInt
 fun ExplorerPane(
     projectName: String = "Crest Project",
     fileList: List<FileTreeItem> = emptyList(),
+    openTabs: List<CrestTabItem> = emptyList(),
+    outlineSymbols: List<OutlineSymbolEntry> = emptyList(),
     activeTabId: String = "",
     workspaceDir: File? = null,
     fileClipboard: FileClipboardItem? = null,
     onFileSelect: (FileTreeItem) -> Unit = {},
+    onSymbolSelect: (OutlineSymbolEntry) -> Unit = {},
     onCreateItem: (parentDir: File?, name: String, isFolder: Boolean) -> Unit = { _, _, _ -> },
     onRenameItem: (item: FileTreeItem, newName: String) -> Unit = { _, _ -> },
     onCutItem: (FileTreeItem) -> Unit = {},
@@ -145,6 +152,16 @@ fun ExplorerPane(
             )
         }
 
+        OpenEditorsSection(
+            openTabs = openTabs,
+            activeTabId = activeTabId,
+            onEditorClick = { tab ->
+                onFileSelect(
+                    FileTreeItem(id = tab.id, name = tab.title, isDirectory = false)
+                )
+            }
+        )
+
         ExplorerProjectHeader(
             projectName = projectName,
             isCollapsed = isProjectCollapsed,
@@ -179,7 +196,8 @@ fun ExplorerPane(
 
             LazyColumn(
                 modifier = Modifier
-                    .fillMaxSize()
+                    .weight(1f)
+                    .fillMaxWidth()
                     .padding(vertical = 2.dp)
             ) {
                 items(explorerRowItems, key = { row ->
@@ -311,6 +329,15 @@ fun ExplorerPane(
                 }
             }
         }
+
+        if (isProjectCollapsed) {
+            Spacer(modifier = Modifier.weight(1f))
+        }
+
+        OutlineSection(
+            symbols = outlineSymbols,
+            onSymbolSelect = onSymbolSelect
+        )
     }
 }
 
@@ -371,5 +398,121 @@ private fun ExplorerProjectHeader(
                 Icon(CrestIcons.CollapseAll, "Collapse Folders", tint = colors.textPrimary, modifier = Modifier.size(19.dp))
             }
         }
+    }
+}
+
+/**
+ * Shared collapsible section header for the Explorer's Open Editors and
+ * Outline sections, styled after [ExplorerProjectHeader].
+ */
+@Composable
+internal fun ExplorerSectionHeader(
+    title: String,
+    isCollapsed: Boolean,
+    onToggleCollapse: () -> Unit
+) {
+    val colors = LocalCrestColors.current
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(32.dp)
+            .background(colors.sectionHeaderBg)
+            .padding(start = 6.dp, end = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onToggleCollapse),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = if (isCollapsed) CrestIcons.ChevronRight else CrestIcons.ChevronDown,
+                contentDescription = null,
+                tint = colors.textPrimary,
+                modifier = Modifier.size(17.dp)
+            )
+            Spacer(modifier = Modifier.width(4.dp))
+            Text(
+                text = title,
+                color = colors.textPrimary,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun OpenEditorsSection(
+    openTabs: List<CrestTabItem>,
+    activeTabId: String,
+    onEditorClick: (CrestTabItem) -> Unit
+) {
+    var isCollapsed by remember { mutableStateOf(false) }
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        ExplorerSectionHeader(
+            title = "OPEN EDITORS",
+            isCollapsed = isCollapsed,
+            onToggleCollapse = { isCollapsed = !isCollapsed }
+        )
+
+        if (!isCollapsed) {
+            openTabs.forEach { tab ->
+                OpenEditorRow(
+                    tab = tab,
+                    isActive = tab.id == activeTabId,
+                    onClick = { onEditorClick(tab) }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun OpenEditorRow(
+    tab: CrestTabItem,
+    isActive: Boolean,
+    onClick: () -> Unit
+) {
+    val colors = LocalCrestColors.current
+    val activeRowText = if (colors.isDark) colors.textActive else Color.White
+    val iconData = com.crestide.core.model.FileTypeRegistry.getFileIcon(tab.title)
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(32.dp)
+            .background(if (isActive) colors.selectionBg else Color.Transparent)
+            .clickable(onClick = onClick)
+            .padding(start = 8.dp, end = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            imageVector = iconData.first,
+            contentDescription = null,
+            tint = iconData.second,
+            modifier = Modifier.size(17.dp)
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(
+            text = tab.title,
+            color = if (isActive) activeRowText else colors.textPrimary,
+            fontSize = 13.sp,
+            fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        Box(
+            modifier = Modifier
+                .size(8.dp)
+                .clip(CircleShape)
+                .background(if (tab.isModified) colors.accentOrange else Color.Transparent)
+        )
     }
 }

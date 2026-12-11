@@ -745,6 +745,7 @@ class MainActivity : ComponentActivity() {
                             CrestFileDrawer(
                                 projectName = workspaceDir.name,
                                 fileList = fileTreeItems,
+                                openTabs = openTabs,
                                 activeTabId = activeTabId,
                                 workspaceDir = workspaceDir,
                                 fileClipboard = fileClipboard,
@@ -756,6 +757,13 @@ class MainActivity : ComponentActivity() {
                                             viewModel.openFile(File(item.path), webView)
                                         }
                                     }
+                                },
+                                onSymbolSelect = { symbol ->
+                                    scope.launch {
+                                        drawerState.close()
+                                    }
+                                    activeFocus = ActiveFocus.MONACO
+                                    MythicBridge.revealLine(webView, symbol.line, symbol.column)
                                 },
                                 onMatchSelect = { path, line, col ->
                                     scope.launch {
