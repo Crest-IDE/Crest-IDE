@@ -13,6 +13,8 @@ import {
   lspCompletionTriggerKindToMythic,
   lspPositionToCrestPosition,
   lspRangeToCrestRange,
+  lspTextEditToMythicTextEdit,
+  lspTextEditsToMythicTextEdits,
   mythicCompletionItemKindToLsp,
   mythicCompletionTriggerKindToLsp,
   normalizeAndroidPath,
@@ -21,6 +23,7 @@ import {
 } from '../src/extensions/worker/extHostLsp.js';
 import { RpcProtocol } from '../src/extensions/worker/rpcProtocol.js';
 import { ExtHostDiagnostics } from '../src/extensions/worker/extHostDiagnostics.js';
+import { ExtHostLanguageFeatures } from '../src/extensions/worker/extHostLanguageFeatures.js';
 
 test('URI: pathToFileUri percent-encodes spaces, #, ? and % and round-trips', () => {
   const path = '/data/data/com.crestide/files/workspace/a % b#c?.txt';
@@ -285,6 +288,136 @@ test('Completion trigger kinds: LSP <-> Mythic with safe fallbacks', () => {
   }
 });
 
+test('TextEdit: basic and multiple LSP edits convert range and newText to Mythic text', () => {
+  assert.deepEqual(
+    lspTextEditToMythicTextEdit({
+      range: { start: { line: 0, character: 4 }, end: { line: 0, character: 9 } },
+      newText: 'hello'
+    }),
+    {
+      range: { startLineNumber: 1, startColumn: 5, endLineNumber: 1, endColumn: 10 },
+      text: 'hello'
+    }
+  );
+
+  assert.deepEqual(
+    lspTextEditsToMythicTextEdits([
+      { range: { start: { line: 0, character: 0 }, end: { line: 0, character: 1 } }, newText: 'A' },
+      { range: { start: { line: 1, character: 2 }, end: { line: 1, character: 2 } }, newText: 'inserted' }
+    ]),
+    [
+      { range: { startLineNumber: 1, startColumn: 1, endLineNumber: 1, endColumn: 2 }, text: 'A' },
+      { range: { startLineNumber: 2, startColumn: 3, endLineNumber: 2, endColumn: 3 }, text: 'inserted' }
+    ]
+  );
+  assert.deepEqual(lspTextEditsToMythicTextEdits([]), []);
+
+  // Existing Crest formatting-provider shape (flat range + newText) is accepted too.
+  assert.deepEqual(
+    lspTextEditToMythicTextEdit({
+      range: { startLineNumber: 1, startColumn: 1, endLineNumber: 1, endColumn: 4 },
+      newText: 'x = 1'
+    }),
+    {
+      range: { startLineNumber: 1, startColumn: 1, endLineNumber: 1, endColumn: 4 },
+      text: 'x = 1'
+    }
+  );
+});
+
+test('TextEdit: unicode replacement preserved exactly, empty-string deletion valid, multiline range converts', () => {
+  const converted = lspTextEditToMythicTextEdit({
+    range: { start: { line: 0, character: 3 }, end: { line: 1, character: 2 } },
+    newText: 'नमस्ते 🚀\nsecond\tline'
+  });
+  assert.equal(converted.text, 'नमस्ते 🚀\nsecond\tline');
+  assert.deepEqual(converted.range, {
+    startLineNumber: 1, startColumn: 4, endLineNumber: 2, endColumn: 3
+  });
+
+  assert.deepEqual(
+    lspTextEditToMythicTextEdit({
+      range: { start: { line: 0, character: 0 }, end: { line: 0, character: 5 } },
+      newText: ''
+    }),
+    { range: { startLineNumber: 1, startColumn: 1, endLineNumber: 1, endColumn: 6 }, text: '' }
+  );
+});
+
+test('TextEdit: missing/non-string newText and missing/invalid ranges are rejected', () => {
+  const validRange = { start: { line: 0, character: 0 }, end: { line: 0, character: 1 } };
+  assert.throws(() => lspTextEditToMythicTextEdit({ range: validRange }), /newText must be a string/);
+  assert.throws(() => lspTextEditToMythicTextEdit({ range: validRange, newText: 42 }), /newText must be a string/);
+  assert.throws(() => lspTextEditToMythicTextEdit({ range: validRange, newText: null }), /newText must be a string/);
+
+  assert.throws(() => lspTextEditToMythicTextEdit({ newText: 'x' }), /range must be an object/);
+  assert.throws(() => lspTextEditToMythicTextEdit({ range: null, newText: 'x' }), /range must be an object/);
+  assert.throws(
+    () => lspTextEditToMythicTextEdit({ range: { start: { line: 0, character: 0 } }, newText: 'x' }),
+    /finite start\/end/
+  );
+  assert.throws(
+    () => lspTextEditToMythicTextEdit({
+      range: { start: { line: 'a', character: 0 }, end: { line: 0, character: 1 } },
+      newText: 'x'
+    }),
+    /finite start\/end/
+  );
+  assert.throws(
+    () => lspTextEditToMythicTextEdit({
+      range: { startLineNumber: 1, startColumn: 1, endLineNumber: 1 },
+      newText: 'x'
+    }),
+    /finite/
+  );
+  assert.throws(() => lspTextEditToMythicTextEdit(null), /must be an object/);
+  assert.throws(() => lspTextEditsToMythicTextEdits('not-an-array'), /must be an array/);
+  assert.throws(() => lspTextEditsToMythicTextEdits([null]), /must be an object/);
+});
+
+test('TextEdit: input objects are not mutated and outputs are fresh objects', () => {
+  const input = {
+    range: { start: { line: 0, character: 0 }, end: { line: 0, character: 3 } },
+    newText: 'abc'
+  };
+  const snapshot = JSON.parse(JSON.stringify(input));
+  Object.freeze(input.range.start);
+  Object.freeze(input.range.end);
+  Object.freeze(input.range);
+  Object.freeze(input);
+
+  const output = lspTextEditToMythicTextEdit(input);
+  assert.deepEqual(input, snapshot);
+  assert.notEqual(output.range, input.range);
+  assert.equal(output.text, 'abc');
+});
+
+test('DocumentFormattingAdapter rejects malformed edits instead of producing empty text', async () => {
+  const sent = [];
+  const rpc = new RpcProtocol((raw) => sent.push(JSON.parse(raw)));
+  const diagnostics = new ExtHostDiagnostics(rpc);
+  const features = new ExtHostLanguageFeatures(rpc, diagnostics, null);
+  const api = features.createApi('ext.fmt', 'tok');
+  const disposable = api.registerDocumentFormattingEditProvider('python', {
+    provideDocumentFormattingEdits() {
+      // Missing newText: previously coerced to '' (silent deletion).
+      return [{ range: { startLineNumber: 1, startColumn: 1, endLineNumber: 1, endColumn: 4 } }];
+    }
+  });
+  const handle = sent.find((m) => m.method === 'registerDocumentFormattingProvider')?.params.handle;
+  assert.ok(handle >= 1);
+
+  await features.provideDocumentFormattingEdits({
+    id: 'fmt_bad',
+    extensionId: 'ext.fmt',
+    params: { handle, uri: '/ws/x.py', options: { tabSize: 4, insertSpaces: true } }
+  });
+  const response = sent.find((m) => m.id === 'fmt_bad');
+  assert.ok(response?.error, 'malformed formatting edit should produce an error response');
+  assert.match(response.error.message, /newText/);
+  disposable.dispose();
+});
+
 test('Initialize params: central capabilities force utf-16 and rootPath converts to rootUri/workspaceFolders', () => {
   const forced = buildLspClientCapabilities({
     general: { positionEncodings: ['utf-8', 'utf-32', 'utf-16'] },
@@ -351,6 +484,8 @@ test('ExtHostLsp API exposes converters alongside the existing convertDiagnostic
     'crestPositionToLspPosition',
     'lspRangeToCrestRange',
     'crestRangeToLspRange',
+    'lspTextEditToMythicTextEdit',
+    'lspTextEditsToMythicTextEdits',
     'lspCompletionItemKindToMythic',
     'mythicCompletionItemKindToLsp',
     'lspCompletionTriggerKindToMythic',

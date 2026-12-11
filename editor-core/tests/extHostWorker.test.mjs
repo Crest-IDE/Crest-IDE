@@ -257,7 +257,7 @@ test('ExtHostLanguageFeatures supports Hover, Definition, and DocumentFormatting
 
   assert.deepEqual(hoverResp.result, { contents: [{ value: 'int x' }], range: null });
   assert.equal(defResp.result[0].targetUri, '/ws/app.py');
-  assert.deepEqual(fmtResp.result, [{ range: { startLineNumber: 1, startColumn: 1, endLineNumber: 1, endColumn: 4 }, newText: 'x = 1' }]);
+  assert.deepEqual(fmtResp.result, [{ range: { startLineNumber: 1, startColumn: 1, endLineNumber: 1, endColumn: 4 }, text: 'x = 1' }]);
 
   hoverDisp.dispose();
   defDisp.dispose();

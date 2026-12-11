@@ -178,6 +178,64 @@ export const convertLspRange = lspRangeToCrestRange;
 export const convertCrestRange = crestRangeToLspRange;
 
 // ---------------------------------------------------------------------------
+// TextEdit conversion (LSP -> Mythic)
+// LSP edits are {range: {start:{line,character}, end:{...}}, newText};
+// Mythic edits are {range: {startLineNumber,...}, text}. Mirrors upstream
+// protocolConverter.asTextEdit / asTextEditsSync, with stricter validation:
+// malformed edits throw instead of silently producing empty replacement
+// text (which would delete the target range). The current Crest formatting
+// provider contract uses flat Crest ranges with `newText`, so flat ranges
+// are accepted too and normalized through the range converters above.
+// Inputs are never mutated.
+// ---------------------------------------------------------------------------
+
+function isFiniteRangeComponent(value) {
+  return typeof value === 'number' && Number.isFinite(value);
+}
+
+export function lspTextEditToMythicTextEdit(edit) {
+  if (!edit || typeof edit !== 'object' || Array.isArray(edit)) {
+    throw new TypeError('TextEdit must be an object with range and newText');
+  }
+  if (typeof edit.newText !== 'string') {
+    throw new TypeError('TextEdit newText must be a string');
+  }
+  const range = edit.range;
+  if (!range || typeof range !== 'object' || Array.isArray(range)) {
+    throw new TypeError('TextEdit range must be an object');
+  }
+  let crestRange;
+  if ('startLineNumber' in range || 'startColumn' in range || 'endLineNumber' in range || 'endColumn' in range) {
+    if (
+      !isFiniteRangeComponent(range.startLineNumber) || !isFiniteRangeComponent(range.startColumn)
+      || !isFiniteRangeComponent(range.endLineNumber) || !isFiniteRangeComponent(range.endColumn)
+    ) {
+      throw new TypeError('TextEdit range must have finite startLineNumber/startColumn/endLineNumber/endColumn');
+    }
+    crestRange = lspRangeToCrestRange(crestRangeToLspRange(range));
+  } else {
+    if (
+      !isFiniteRangeComponent(range.start?.line) || !isFiniteRangeComponent(range.start?.character)
+      || !isFiniteRangeComponent(range.end?.line) || !isFiniteRangeComponent(range.end?.character)
+    ) {
+      throw new TypeError('TextEdit range must have finite start/end line and character');
+    }
+    crestRange = lspRangeToCrestRange(range);
+  }
+  return { range: crestRange, text: edit.newText };
+}
+
+export function lspTextEditsToMythicTextEdits(edits) {
+  if (!Array.isArray(edits)) {
+    throw new TypeError('TextEdits must be an array');
+  }
+  return edits.map((edit) => lspTextEditToMythicTextEdit(edit));
+}
+
+export const convertLspTextEdit = lspTextEditToMythicTextEdit;
+export const convertLspTextEdits = lspTextEditsToMythicTextEdits;
+
+// ---------------------------------------------------------------------------
 // Completion enum mapping
 // LSP enum values are 1-based. Mythic CompletionItemKind is 0-based and has
 // no EnumMember slot, so LSP EnumMember (19) maps to Mythic Enum (12) and
@@ -1024,6 +1082,8 @@ export class ExtHostLsp {
       crestPositionToLspPosition,
       lspRangeToCrestRange,
       crestRangeToLspRange,
+      lspTextEditToMythicTextEdit,
+      lspTextEditsToMythicTextEdits,
       lspCompletionItemKindToMythic,
       mythicCompletionItemKindToLsp,
       lspCompletionTriggerKindToMythic,
