@@ -104,10 +104,57 @@ export function createLspClient(processApi, processId, log = null) {
   let disposed = false;
   const pending = new Map();
   const notificationHandlers = new Map();
+  const requestHandlers = new Map();
+
+  function handleServerRequest(id, method, params) {
+    let responded = false;
+    const respond = (payload) => {
+      if (responded) return;
+      responded = true;
+      if (disposed) return;
+      try {
+        const written = processApi.writeStdin(processId, encodeLspMessage(payload));
+        if (written && typeof written.catch === 'function') {
+          written.catch((err) => {
+            if (log) log('warn', `Failed to send LSP response for '${method}': ${err?.message || err}`);
+          });
+        }
+      } catch (err) {
+        if (log) log('warn', `Failed to send LSP response for '${method}': ${err?.message || err}`);
+      }
+    };
+
+    const handler = requestHandlers.get(method);
+    if (typeof handler !== 'function') {
+      respond({
+        jsonrpc: '2.0',
+        id,
+        error: { code: -32601, message: `Method not found: ${String(method)}` }
+      });
+      return;
+    }
+
+    Promise.resolve()
+      .then(() => handler(params))
+      .then((result) => respond({ jsonrpc: '2.0', id, result: result ?? null }))
+      .catch((err) => respond({
+        jsonrpc: '2.0',
+        id,
+        error: {
+          code: -32603,
+          message: err?.message || (typeof err === 'string' ? err : 'Internal error')
+        }
+      }));
+  }
 
   const parser = createLspStreamParser(
     (msg) => {
-      if (msg.id !== undefined && msg.id !== null && !msg.method) {
+      const hasId = msg.id !== undefined && msg.id !== null;
+      if (hasId && msg.method) {
+        handleServerRequest(msg.id, msg.method, msg.params);
+        return;
+      }
+      if (hasId) {
         const entry = pending.get(msg.id);
         if (!entry) return;
         pending.delete(msg.id);
@@ -212,6 +259,25 @@ export function createLspClient(processApi, processId, log = null) {
         }
       };
     },
+    onRequest(method, handler) {
+      if (typeof method !== 'string' || method.length === 0) {
+        throw new TypeError('LSP request method must be a non-empty string');
+      }
+      if (typeof handler !== 'function') {
+        throw new TypeError('LSP request handler must be a function');
+      }
+      requestHandlers.set(method, handler);
+      let handlerDisposed = false;
+      return {
+        dispose() {
+          if (handlerDisposed) return;
+          handlerDisposed = true;
+          if (requestHandlers.get(method) === handler) {
+            requestHandlers.delete(method);
+          }
+        }
+      };
+    },
     dispose() {
       disposed = true;
       stdoutSub.dispose();
@@ -222,6 +288,7 @@ export function createLspClient(processApi, processId, log = null) {
       }
       pending.clear();
       notificationHandlers.clear();
+      requestHandlers.clear();
     }
   });
 }
