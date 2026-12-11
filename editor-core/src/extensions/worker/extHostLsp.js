@@ -13,25 +13,300 @@ function fromLspSeverity(lspSeverity) {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Path <-> file URI conversion (Android contract)
+//
+// Crest/Mythic document paths are absolute POSIX paths. LSP file URIs are
+// derived lexically from those paths: segment-wise percent-encoding, empty
+// authority (or `localhost`), no query/fragment. The Android app-private
+// prefix is canonicalized from `/data/user/0/...` to `/data/data/...` in both
+// directions; RootfsManager bind-mounts the app files directory at both
+// prefixes (and at `/files`), so either spelling resolves to the same files
+// inside the Rootfs. Non-localhost authorities (UNC shares) have no Crest
+// mapping and are rejected instead of being silently mangled into paths.
+// ---------------------------------------------------------------------------
+
+export function normalizeAndroidPath(filePath) {
+  if (typeof filePath !== 'string') {
+    throw new TypeError('Android path must be a string');
+  }
+  if (filePath === '/data/user/0') return '/data/data';
+  if (filePath.startsWith('/data/user/0/')) {
+    return `/data/data/${filePath.slice('/data/user/0/'.length)}`;
+  }
+  return filePath;
+}
+
+function encodeUriPathSegment(segment) {
+  try {
+    return encodeURIComponent(segment);
+  } catch {
+    throw new TypeError(`Path segment cannot be encoded as a file URI: ${segment}`);
+  }
+}
+
+function decodeUriPathSegment(segment) {
+  let decoded;
+  try {
+    decoded = decodeURIComponent(segment);
+  } catch {
+    throw new TypeError(`Invalid percent-encoding in file URI segment: ${segment}`);
+  }
+  if (decoded.includes('/') || decoded.includes('\0')) {
+    throw new TypeError(`Encoded slash or NUL is not allowed in a file URI segment: ${segment}`);
+  }
+  return decoded;
+}
+
+export function pathToFileUri(filePath) {
+  if (typeof filePath !== 'string' || filePath.length === 0) {
+    throw new TypeError('pathToFileUri requires a non-empty absolute path string');
+  }
+  const normalized = normalizeAndroidPath(filePath);
+  if (!normalized.startsWith('/')) {
+    throw new TypeError(`pathToFileUri requires an absolute POSIX path, got: ${filePath}`);
+  }
+  if (normalized.startsWith('//') && !normalized.startsWith('///')) {
+    throw new TypeError(`UNC/authority paths are not supported by Crest file URIs: ${filePath}`);
+  }
+  return `file://${normalized.split('/').map(encodeUriPathSegment).join('/')}`;
+}
+
+export function fileUriToPath(uri) {
+  if (typeof uri !== 'string' || uri.length === 0) {
+    throw new TypeError('fileUriToPath requires a non-empty file URI string');
+  }
+  const schemeMatch = /^([A-Za-z][A-Za-z0-9+.-]*):/.exec(uri);
+  if (!schemeMatch || schemeMatch[1].toLowerCase() !== 'file') {
+    const scheme = schemeMatch ? schemeMatch[1] : '';
+    throw new TypeError(`Expected a file URI, got scheme '${scheme || '(none)'}'`);
+  }
+  const rest = uri.slice(schemeMatch[0].length);
+  if (rest.includes('?') || rest.includes('#')) {
+    throw new TypeError(`File URI must not contain a query or fragment: ${uri}`);
+  }
+
+  let pathPart;
+  if (rest.startsWith('//')) {
+    const afterAuthorityMarker = rest.slice(2);
+    const slashIndex = afterAuthorityMarker.indexOf('/');
+    const authority = slashIndex === -1 ? afterAuthorityMarker : afterAuthorityMarker.slice(0, slashIndex);
+    if (authority !== '' && authority.toLowerCase() !== 'localhost') {
+      throw new TypeError(`Unsupported file URI authority '${authority}' (Crest supports only empty/localhost)`);
+    }
+    pathPart = slashIndex === -1 ? '' : afterAuthorityMarker.slice(slashIndex);
+  } else if (rest.startsWith('/')) {
+    pathPart = rest;
+  } else {
+    throw new TypeError(`File URI must contain an absolute path: ${uri}`);
+  }
+
+  if (!pathPart.startsWith('/')) {
+    throw new TypeError(`File URI must contain an absolute path: ${uri}`);
+  }
+  const decoded = pathPart.split('/').map(decodeUriPathSegment).join('/');
+  return normalizeAndroidPath(decoded);
+}
+
+// ---------------------------------------------------------------------------
+// Position / Range conversion (UTF-16)
+// LSP positions are 0-based {line, character}; Crest/Mythic positions are
+// 1-based {lineNumber, column} and ranges are flat
+// {startLineNumber, startColumn, endLineNumber, endColumn}. Mythic columns
+// count UTF-16 code units (see Mythic-Editor Position), which matches the
+// LSP default `utf-16` position encoding, so conversion is exactly +/-1
+// with no grapheme/code-point translation. Non-UTF-16 negotiated encodings
+// would need line-text-aware conversion and are out of scope here.
+// Invalid input is tolerated like the existing diagnostic converter:
+// non-finite values fall back to the start of the document and fractional
+// values are floored, negatives clamp to the first line/column.
+// ---------------------------------------------------------------------------
+
+function clampedInteger(value, fallback, minimum) {
+  const number = Number(value);
+  const integer = Number.isFinite(number) ? Math.floor(number) : fallback;
+  return Math.max(minimum, integer);
+}
+
+export function lspPositionToCrestPosition(position) {
+  return {
+    lineNumber: clampedInteger(position?.line, 0, 0) + 1,
+    column: clampedInteger(position?.character, 0, 0) + 1
+  };
+}
+
+export function crestPositionToLspPosition(position) {
+  return {
+    line: clampedInteger(position?.lineNumber, 1, 1) - 1,
+    character: clampedInteger(position?.column, 1, 1) - 1
+  };
+}
+
+export const convertLspPosition = lspPositionToCrestPosition;
+export const convertCrestPosition = crestPositionToLspPosition;
+
+function compareCrestPositions(a, b) {
+  return (a.lineNumber - b.lineNumber) || (a.column - b.column);
+}
+
+export function lspRangeToCrestRange(range) {
+  const start = lspPositionToCrestPosition(range?.start);
+  const end = lspPositionToCrestPosition(range?.end);
+  const [first, second] = compareCrestPositions(start, end) <= 0 ? [start, end] : [end, start];
+  return {
+    startLineNumber: first.lineNumber,
+    startColumn: first.column,
+    endLineNumber: second.lineNumber,
+    endColumn: second.column
+  };
+}
+
+export function crestRangeToLspRange(range) {
+  const start = crestPositionToLspPosition({
+    lineNumber: range?.startLineNumber,
+    column: range?.startColumn
+  });
+  const end = crestPositionToLspPosition({
+    lineNumber: range?.endLineNumber,
+    column: range?.endColumn
+  });
+  const reversed = end.line < start.line || (end.line === start.line && end.character < start.character);
+  return reversed ? { start: end, end: start } : { start, end };
+}
+
+export const convertLspRange = lspRangeToCrestRange;
+export const convertCrestRange = crestRangeToLspRange;
+
+// ---------------------------------------------------------------------------
+// Completion enum mapping
+// LSP enum values are 1-based. Mythic CompletionItemKind is 0-based and has
+// no EnumMember slot, so LSP EnumMember (19) maps to Mythic Enum (12) and
+// unknown values fall back to Property on both sides, mirroring VS Code's
+// typed-converter fallbacks in extHostTypeConverters.ts.
+// ---------------------------------------------------------------------------
+
+const MYTHIC_COMPLETION_PROPERTY = 9;
+const LSP_COMPLETION_PROPERTY = 10;
+
+const LSP_TO_MYTHIC_COMPLETION_ITEM_KIND = [
+  MYTHIC_COMPLETION_PROPERTY, // 0: unused (LSP kinds start at 1)
+  0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18,
+  12, // 20 EnumMember -> Mythic Enum (Mythic has no EnumMember value)
+  20, 21, 22, 23, 24
+];
+
+const MYTHIC_TO_LSP_COMPLETION_ITEM_KIND = [
+  1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19,
+  LSP_COMPLETION_PROPERTY, // 19: gap in Mythic's enum (would be EnumMember) -> Property fallback
+  21, 22, 23, 24, 25
+];
+
+function integerKindOrNull(kind) {
+  const number = Number(kind);
+  return Number.isInteger(number) ? number : null;
+}
+
+export function lspCompletionItemKindToMythic(kind) {
+  const value = integerKindOrNull(kind);
+  if (value === null || value < 1 || value >= LSP_TO_MYTHIC_COMPLETION_ITEM_KIND.length) {
+    return MYTHIC_COMPLETION_PROPERTY;
+  }
+  return LSP_TO_MYTHIC_COMPLETION_ITEM_KIND[value];
+}
+
+export function mythicCompletionItemKindToLsp(kind) {
+  const value = integerKindOrNull(kind);
+  if (value === null || value < 0 || value >= MYTHIC_TO_LSP_COMPLETION_ITEM_KIND.length) {
+    return LSP_COMPLETION_PROPERTY;
+  }
+  return MYTHIC_TO_LSP_COMPLETION_ITEM_KIND[value];
+}
+
+export const convertLspCompletionItemKind = lspCompletionItemKindToMythic;
+export const convertMythicCompletionItemKind = mythicCompletionItemKindToLsp;
+
+export function lspCompletionTriggerKindToMythic(kind) {
+  switch (integerKindOrNull(kind)) {
+    case 2: return 1; // TriggerCharacter
+    case 3: return 2; // TriggerForIncompleteCompletions
+    case 1: return 0; // Invoked
+    default: return 0;
+  }
+}
+
+export function mythicCompletionTriggerKindToLsp(kind) {
+  switch (integerKindOrNull(kind)) {
+    case 1: return 2;
+    case 2: return 3;
+    case 0: return 1;
+    default: return 1;
+  }
+}
+
+export const convertLspCompletionTriggerKind = lspCompletionTriggerKindToMythic;
+export const convertMythicCompletionTriggerKind = mythicCompletionTriggerKindToLsp;
+
+function convertDiagnosticCode(code) {
+  if (typeof code === 'string' || typeof code === 'number') return String(code);
+  if (code && typeof code === 'object' && (typeof code.value === 'string' || typeof code.value === 'number')) {
+    return String(code.value);
+  }
+  return '';
+}
+
+function convertDiagnosticTags(tags) {
+  if (!Array.isArray(tags)) return undefined;
+  const result = [];
+  for (const tag of tags) {
+    const value = integerKindOrNull(tag);
+    if ((value === 1 || value === 2) && !result.includes(value)) result.push(value);
+  }
+  return result.length > 0 ? result : undefined;
+}
+
+function convertDiagnosticCodeDescription(codeDescription) {
+  const href = codeDescription?.href;
+  return typeof href === 'string' && href.length > 0 ? { href } : undefined;
+}
+
+function convertDiagnosticRelatedInformation(relatedInformation) {
+  if (!Array.isArray(relatedInformation)) return undefined;
+  const result = [];
+  for (const item of relatedInformation) {
+    const uri = item?.location?.uri;
+    if (typeof uri !== 'string' || !item?.location?.range) continue;
+    let crestUri;
+    try {
+      crestUri = fileUriToPath(uri);
+    } catch {
+      crestUri = uri;
+    }
+    result.push({
+      uri: crestUri,
+      range: lspRangeToCrestRange(item.location.range),
+      message: String(item?.message || '')
+    });
+  }
+  return result.length > 0 ? result : undefined;
+}
+
 export function convertLspDiagnostics(lspDiagnostics) {
   if (!Array.isArray(lspDiagnostics)) return [];
   return lspDiagnostics.map((d) => {
-    const start = d?.range?.start || {};
-    const end = d?.range?.end || {};
-    const startLine = Math.max(1, (Number(start.line) || 0) + 1);
-    const startCol = Math.max(1, (Number(start.character) || 0) + 1);
-    const endLine = Math.max(startLine, (Number(end.line) || 0) + 1);
-    const endCol = Math.max(1, (Number(end.character) || 0) + 1);
-    return {
+    const marker = {
       severity: fromLspSeverity(d?.severity),
       message: String(d?.message || ''),
-      startLineNumber: startLine,
-      startColumn: startCol,
-      endLineNumber: endLine,
-      endColumn: endCol,
+      ...lspRangeToCrestRange(d?.range),
       source: d?.source ? String(d.source) : '',
-      code: d?.code !== undefined && d?.code !== null ? String(d.code) : ''
+      code: convertDiagnosticCode(d?.code)
     };
+    const tags = convertDiagnosticTags(d?.tags);
+    if (tags) marker.tags = tags;
+    const codeDescription = convertDiagnosticCodeDescription(d?.codeDescription);
+    if (codeDescription) marker.codeDescription = codeDescription;
+    const relatedInformation = convertDiagnosticRelatedInformation(d?.relatedInformation);
+    if (relatedInformation) marker.relatedInformation = relatedInformation;
+    return marker;
   });
 }
 
@@ -304,6 +579,17 @@ export class ExtHostLsp {
       encodeMessage: encodeLspMessage,
       createStreamParser: createLspStreamParser,
       convertDiagnostics: convertLspDiagnostics,
+      pathToFileUri,
+      fileUriToPath,
+      normalizeAndroidPath,
+      lspPositionToCrestPosition,
+      crestPositionToLspPosition,
+      lspRangeToCrestRange,
+      crestRangeToLspRange,
+      lspCompletionItemKindToMythic,
+      mythicCompletionItemKindToLsp,
+      lspCompletionTriggerKindToMythic,
+      mythicCompletionTriggerKindToLsp,
       createClient(processId) {
         return createLspClient(processApi, processId, log);
       }

@@ -1,0 +1,305 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import {
+  ExtHostLsp,
+  crestPositionToLspPosition,
+  crestRangeToLspRange,
+  convertLspDiagnostics,
+  fileUriToPath,
+  lspCompletionItemKindToMythic,
+  lspCompletionTriggerKindToMythic,
+  lspPositionToCrestPosition,
+  lspRangeToCrestRange,
+  mythicCompletionItemKindToLsp,
+  mythicCompletionTriggerKindToLsp,
+  normalizeAndroidPath,
+  pathToFileUri
+} from '../src/extensions/worker/extHostLsp.js';
+import { RpcProtocol } from '../src/extensions/worker/rpcProtocol.js';
+import { ExtHostDiagnostics } from '../src/extensions/worker/extHostDiagnostics.js';
+
+test('URI: pathToFileUri percent-encodes spaces, #, ? and % and round-trips', () => {
+  const path = '/data/data/com.crestide/files/workspace/a % b#c?.txt';
+  const uri = pathToFileUri(path);
+  assert.equal(uri, 'file:///data/data/com.crestide/files/workspace/a%20%25%20b%23c%3F.txt');
+  assert.equal(fileUriToPath(uri), path);
+});
+
+test('URI: unicode and emoji paths round-trip through percent-encoding', () => {
+  const path = '/tmp/नमस्ते 🚀.txt';
+  const uri = pathToFileUri(path);
+  assert.match(uri, /%F0%9F%9A%80/); // rocket, UTF-8 percent-encoded
+  assert.match(uri, /%E0%A4%A8/); // first Devanagari code point
+  assert.equal(fileUriToPath(uri), path);
+});
+
+test('URI: root and ordinary absolute paths', () => {
+  assert.equal(pathToFileUri('/'), 'file:///');
+  assert.equal(fileUriToPath('file:///'), '/');
+  assert.equal(pathToFileUri('/tmp/a.txt'), 'file:///tmp/a.txt');
+  assert.equal(fileUriToPath('file:///tmp/a.txt'), '/tmp/a.txt');
+  // Backslash is a valid POSIX filename character, not a separator.
+  assert.equal(fileUriToPath(pathToFileUri('/tmp/back\\slash.txt')), '/tmp/back\\slash.txt');
+});
+
+test('URI: Android /data/user/0 canonicalizes to /data/data in both directions', () => {
+  assert.equal(normalizeAndroidPath('/data/user/0'), '/data/data');
+  assert.equal(normalizeAndroidPath('/data/user/0/com.crestide/files/x.py'), '/data/data/com.crestide/files/x.py');
+  assert.equal(normalizeAndroidPath('/data/user/01/x.py'), '/data/user/01/x.py');
+  assert.equal(normalizeAndroidPath('/data/data/com.crestide/x.py'), '/data/data/com.crestide/x.py');
+
+  assert.equal(
+    pathToFileUri('/data/user/0/com.crestide/files/workspace/x.py'),
+    'file:///data/data/com.crestide/files/workspace/x.py'
+  );
+  assert.equal(
+    fileUriToPath('file:///data/user/0/com.crestide/files/workspace/x.py'),
+    '/data/data/com.crestide/files/workspace/x.py'
+  );
+});
+
+test('URI: fileUriToPath accepts empty/localhost authority and validates scheme/authority', () => {
+  assert.equal(fileUriToPath('file://localhost/data/data/x.py'), '/data/data/x.py');
+  assert.equal(fileUriToPath('FILE:///tmp/x.py'), '/tmp/x.py');
+  assert.equal(fileUriToPath('file:/tmp/x.py'), '/tmp/x.py');
+
+  assert.throws(() => fileUriToPath('https://example.test/x.py'), /Expected a file URI/);
+  assert.throws(() => fileUriToPath('untitled:Untitled-1'), /Expected a file URI/);
+  assert.throws(() => fileUriToPath('file://server/share/x.py'), /Unsupported file URI authority/);
+  assert.throws(() => fileUriToPath('file:relative/x.py'), /absolute path/);
+  assert.throws(() => fileUriToPath('file:///tmp/x.py?version=1'), /query or fragment/);
+  assert.throws(() => fileUriToPath('file:///tmp/x.py#frag'), /query or fragment/);
+  assert.throws(() => fileUriToPath(''), TypeError);
+  assert.throws(() => fileUriToPath(null), TypeError);
+  assert.throws(() => fileUriToPath(42), TypeError);
+});
+
+test('URI: invalid percent-encoding, encoded slash and NUL are rejected', () => {
+  assert.throws(() => fileUriToPath('file:///tmp/%ZZ.txt'), /Invalid percent-encoding/);
+  assert.throws(() => fileUriToPath('file:///tmp/a%2Fb.txt'), /Encoded slash or NUL/);
+  assert.throws(() => fileUriToPath('file:///tmp/a%00b.txt'), /Encoded slash or NUL/);
+});
+
+test('URI: pathToFileUri rejects empty, relative and UNC-style paths', () => {
+  assert.throws(() => pathToFileUri(''), TypeError);
+  assert.throws(() => pathToFileUri(null), TypeError);
+  assert.throws(() => pathToFileUri(42), TypeError);
+  assert.throws(() => pathToFileUri('relative/x.py'), /absolute POSIX path/);
+  assert.throws(() => pathToFileUri('//server/share/x.py'), /UNC\/authority/);
+});
+
+test('Position: LSP <-> Crest/Mythic is exactly +/-1 with UTF-16 columns', () => {
+  assert.deepEqual(lspPositionToCrestPosition({ line: 0, character: 0 }), { lineNumber: 1, column: 1 });
+  assert.deepEqual(crestPositionToLspPosition({ lineNumber: 1, column: 1 }), { line: 0, character: 0 });
+
+  // 'a😀b': the emoji is one code point but two UTF-16 code units, so the
+  // following 'b' is LSP character 3 / Crest column 4.
+  assert.deepEqual(lspPositionToCrestPosition({ line: 0, character: 3 }), { lineNumber: 1, column: 4 });
+  assert.deepEqual(crestPositionToLspPosition({ lineNumber: 1, column: 4 }), { line: 0, character: 3 });
+
+  assert.deepEqual(
+    crestPositionToLspPosition(lspPositionToCrestPosition({ line: 41, character: 17 })),
+    { line: 41, character: 17 }
+  );
+});
+
+test('Position: invalid, fractional and negative inputs clamp to document start', () => {
+  assert.deepEqual(lspPositionToCrestPosition(null), { lineNumber: 1, column: 1 });
+  assert.deepEqual(lspPositionToCrestPosition(undefined), { lineNumber: 1, column: 1 });
+  assert.deepEqual(lspPositionToCrestPosition({}), { lineNumber: 1, column: 1 });
+  assert.deepEqual(lspPositionToCrestPosition({ line: -3, character: -2 }), { lineNumber: 1, column: 1 });
+  assert.deepEqual(lspPositionToCrestPosition({ line: 1.9, character: 2.9 }), { lineNumber: 2, column: 3 });
+  assert.deepEqual(lspPositionToCrestPosition({ line: NaN, character: Infinity }), { lineNumber: 1, column: 1 });
+
+  assert.deepEqual(crestPositionToLspPosition(null), { line: 0, character: 0 });
+  assert.deepEqual(crestPositionToLspPosition({ lineNumber: 0, column: 0 }), { line: 0, character: 0 });
+  assert.deepEqual(crestPositionToLspPosition({ lineNumber: 2.9, column: 3.9 }), { line: 1, character: 2 });
+});
+
+test('Range: round-trips, empty ranges and reversed ranges normalize', () => {
+  const lspRange = { start: { line: 0, character: 4 }, end: { line: 2, character: 0 } };
+  const crestRange = { startLineNumber: 1, startColumn: 5, endLineNumber: 3, endColumn: 1 };
+  assert.deepEqual(lspRangeToCrestRange(lspRange), crestRange);
+  assert.deepEqual(crestRangeToLspRange(crestRange), lspRange);
+
+  const empty = { startLineNumber: 1, startColumn: 1, endLineNumber: 1, endColumn: 1 };
+  assert.deepEqual(lspRangeToCrestRange(null), empty);
+  assert.deepEqual(crestRangeToLspRange(empty), { start: { line: 0, character: 0 }, end: { line: 0, character: 0 } });
+
+  assert.deepEqual(
+    lspRangeToCrestRange({ start: { line: 2, character: 1 }, end: { line: 0, character: 4 } }),
+    { startLineNumber: 1, startColumn: 5, endLineNumber: 3, endColumn: 2 }
+  );
+  assert.deepEqual(
+    crestRangeToLspRange({ startLineNumber: 3, startColumn: 2, endLineNumber: 1, endColumn: 5 }),
+    { start: { line: 0, character: 4 }, end: { line: 2, character: 1 } }
+  );
+});
+
+test('Diagnostics: severity/range convert and tags, codeDescription, relatedInformation survive', () => {
+  const [diag, minimal] = convertLspDiagnostics([
+    {
+      range: { start: { line: 0, character: 4 }, end: { line: 0, character: 9 } },
+      severity: 1,
+      source: 'mock-lsp',
+      code: { value: 123 },
+      message: 'bad thing',
+      tags: [1, 2, 2, 99, 'x'],
+      codeDescription: { href: 'https://example.test/rule' },
+      relatedInformation: [
+        {
+          location: {
+            uri: 'file:///ws/a%20b.py',
+            range: { start: { line: 1, character: 0 }, end: { line: 1, character: 3 } }
+          },
+          message: 'see here'
+        },
+        {
+          location: {
+            uri: 'untitled:Untitled-1',
+            range: { start: { line: 0, character: 0 }, end: { line: 0, character: 1 } }
+          },
+          message: 'other scheme is preserved raw'
+        },
+        { message: 'missing location is skipped' }
+      ]
+    },
+    {}
+  ]);
+
+  assert.deepEqual(diag, {
+    severity: 8,
+    message: 'bad thing',
+    startLineNumber: 1,
+    startColumn: 5,
+    endLineNumber: 1,
+    endColumn: 10,
+    source: 'mock-lsp',
+    code: '123',
+    tags: [1, 2],
+    codeDescription: { href: 'https://example.test/rule' },
+    relatedInformation: [
+      {
+        uri: '/ws/a b.py',
+        range: { startLineNumber: 2, startColumn: 1, endLineNumber: 2, endColumn: 4 },
+        message: 'see here'
+      },
+      {
+        uri: 'untitled:Untitled-1',
+        range: { startLineNumber: 1, startColumn: 1, endLineNumber: 1, endColumn: 2 },
+        message: 'other scheme is preserved raw'
+      }
+    ]
+  });
+
+  assert.equal(minimal.severity, 8);
+  assert.deepEqual(
+    [minimal.startLineNumber, minimal.startColumn, minimal.endLineNumber, minimal.endColumn],
+    [1, 1, 1, 1]
+  );
+  assert.equal('tags' in minimal, false);
+  assert.equal('codeDescription' in minimal, false);
+  assert.equal('relatedInformation' in minimal, false);
+  assert.deepEqual(convertLspDiagnostics(undefined), []);
+});
+
+test('Diagnostics: DiagnosticCollection normalization preserves optional fields in RPC payload', () => {
+  const sent = [];
+  const rpc = new RpcProtocol((raw) => sent.push(JSON.parse(raw)));
+  const diagnostics = new ExtHostDiagnostics(rpc);
+  const collection = diagnostics.createDiagnosticCollection('ext.test', 'tok', 'linter');
+
+  collection.set('/ws/a b.py', [{
+    severity: 4,
+    message: 'warn',
+    startLineNumber: 2,
+    startColumn: 1,
+    endLineNumber: 2,
+    endColumn: 4,
+    source: 'mock',
+    code: 'W1',
+    tags: [2, 2, 7],
+    codeDescription: { href: 'https://example.test/w1' },
+    relatedInformation: [{
+      uri: '/ws/a b.py',
+      range: { startLineNumber: 1, startColumn: 1, endLineNumber: 1, endColumn: 3 },
+      message: 'defined here'
+    }]
+  }]);
+
+  const change = sent.find((m) => m.method === 'changeMany');
+  assert.ok(change, 'changeMany RPC should be sent');
+  const marker = change.params.entries[0].markers[0];
+  assert.deepEqual(marker.tags, [2]);
+  assert.deepEqual(marker.codeDescription, { href: 'https://example.test/w1' });
+  assert.deepEqual(marker.relatedInformation, [{
+    uri: '/ws/a b.py',
+    range: { startLineNumber: 1, startColumn: 1, endLineNumber: 1, endColumn: 3 },
+    message: 'defined here'
+  }]);
+  collection.dispose();
+});
+
+test('Completion kinds: LSP <-> Mythic tables, EnumMember and unknown fallbacks', () => {
+  const expectedLspToMythic = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 12, 20, 21, 22, 23, 24];
+  expectedLspToMythic.forEach((mythic, index) => {
+    assert.equal(lspCompletionItemKindToMythic(index + 1), mythic, `LSP kind ${index + 1}`);
+  });
+
+  const expectedMythicToLsp = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 10, 21, 22, 23, 24, 25];
+  expectedMythicToLsp.forEach((lsp, index) => {
+    assert.equal(mythicCompletionItemKindToLsp(index), lsp, `Mythic kind ${index}`);
+  });
+
+  for (const invalid of [0, 26, -1, 1.5, NaN, undefined, 'x']) {
+    assert.equal(lspCompletionItemKindToMythic(invalid), 9, `invalid LSP kind ${String(invalid)} -> Property`);
+  }
+  for (const invalid of [-1, 25, 99, 1.5, NaN, undefined, 'x']) {
+    assert.equal(mythicCompletionItemKindToLsp(invalid), 10, `invalid Mythic kind ${String(invalid)} -> Property`);
+  }
+
+  // Round-trip is exact for every LSP kind Mythic can represent
+  // (LSP 20 EnumMember is the one kind with no Mythic equivalent).
+  for (const lspKind of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 21, 22, 23, 24, 25]) {
+    assert.equal(mythicCompletionItemKindToLsp(lspCompletionItemKindToMythic(lspKind)), lspKind);
+  }
+});
+
+test('Completion trigger kinds: LSP <-> Mythic with safe fallbacks', () => {
+  assert.equal(lspCompletionTriggerKindToMythic(1), 0);
+  assert.equal(lspCompletionTriggerKindToMythic(2), 1);
+  assert.equal(lspCompletionTriggerKindToMythic(3), 2);
+  for (const invalid of [0, 4, 99, NaN, undefined]) {
+    assert.equal(lspCompletionTriggerKindToMythic(invalid), 0);
+  }
+
+  assert.equal(mythicCompletionTriggerKindToLsp(0), 1);
+  assert.equal(mythicCompletionTriggerKindToLsp(1), 2);
+  assert.equal(mythicCompletionTriggerKindToLsp(2), 3);
+  for (const invalid of [3, 99, NaN, undefined]) {
+    assert.equal(mythicCompletionTriggerKindToLsp(invalid), 1);
+  }
+});
+
+test('ExtHostLsp API exposes converters alongside the existing convertDiagnostics', () => {
+  const extHostLsp = new ExtHostLsp({ workerLog() {} });
+  const api = extHostLsp.createApi({});
+  for (const name of [
+    'convertDiagnostics',
+    'pathToFileUri',
+    'fileUriToPath',
+    'normalizeAndroidPath',
+    'lspPositionToCrestPosition',
+    'crestPositionToLspPosition',
+    'lspRangeToCrestRange',
+    'crestRangeToLspRange',
+    'lspCompletionItemKindToMythic',
+    'mythicCompletionItemKindToLsp',
+    'lspCompletionTriggerKindToMythic',
+    'mythicCompletionTriggerKindToLsp'
+  ]) {
+    assert.equal(typeof api[name], 'function', `${name} should be exposed`);
+  }
+  assert.equal(api.pathToFileUri('/tmp/x y.py'), 'file:///tmp/x%20y.py');
+});

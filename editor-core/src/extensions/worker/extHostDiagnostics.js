@@ -7,21 +7,75 @@ export const DiagnosticSeverity = Object.freeze({
   Error: 8
 });
 
+function finiteFloor(value, fallback) {
+  const number = Number(value);
+  return Number.isFinite(number) ? Math.floor(number) : fallback;
+}
+
+function normalizeMarkerRange(m) {
+  let startLineNumber = Math.max(1, finiteFloor(m?.startLineNumber, 1));
+  let startColumn = Math.max(1, finiteFloor(m?.startColumn, 1));
+  let endLineNumber = Math.max(1, finiteFloor(m?.endLineNumber, startLineNumber));
+  let endColumn = Math.max(1, finiteFloor(m?.endColumn, startColumn + 1));
+  if (endLineNumber < startLineNumber || (endLineNumber === startLineNumber && endColumn < startColumn)) {
+    [startLineNumber, endLineNumber] = [endLineNumber, startLineNumber];
+    [startColumn, endColumn] = [endColumn, startColumn];
+  }
+  return { startLineNumber, startColumn, endLineNumber, endColumn };
+}
+
+function normalizeDiagnosticTags(tags) {
+  if (!Array.isArray(tags)) return undefined;
+  const result = [];
+  for (const tag of tags) {
+    const value = Number(tag);
+    if ((value === 1 || value === 2) && !result.includes(value)) result.push(value);
+  }
+  return result.length > 0 ? result : undefined;
+}
+
+function normalizeCodeDescription(m) {
+  const href = m?.codeDescription?.href ?? m?.codeDescriptionHref;
+  return typeof href === 'string' && href.length > 0 ? { href } : undefined;
+}
+
+function normalizeRelatedInformation(relatedInformation) {
+  if (!Array.isArray(relatedInformation)) return undefined;
+  const result = [];
+  for (const item of relatedInformation) {
+    const uri = item?.uri ?? item?.resource ?? item?.location?.uri;
+    const rangeSource = item?.range ?? item?.location?.range ?? item;
+    if (typeof uri !== 'string' || !rangeSource || typeof rangeSource !== 'object') continue;
+    const range = rangeSource.startLineNumber !== undefined || rangeSource.startColumn !== undefined
+      ? normalizeMarkerRange(rangeSource)
+      : normalizeMarkerRange({
+          startLineNumber: finiteFloor(rangeSource.start?.line, 0) + 1,
+          startColumn: finiteFloor(rangeSource.start?.character, 0) + 1,
+          endLineNumber: finiteFloor(rangeSource.end?.line, finiteFloor(rangeSource.start?.line, 0)) + 1,
+          endColumn: finiteFloor(rangeSource.end?.character, finiteFloor(rangeSource.start?.character, 0)) + 1
+        });
+    result.push({ uri: String(uri), range, message: String(item?.message || '') });
+  }
+  return result.length > 0 ? result : undefined;
+}
+
 function normalizeMarker(m) {
-  const startLine = Math.max(1, Number(m?.startLineNumber) || 1);
-  const startCol = Math.max(1, Number(m?.startColumn) || 1);
-  const endLine = Math.max(startLine, Number(m?.endLineNumber) || startLine);
-  const endCol = Math.max(1, Number(m?.endColumn) || (startCol + 1));
-  return {
+  const marker = {
     severity: Number(m?.severity) || DiagnosticSeverity.Error,
     message: String(m?.message || ''),
-    startLineNumber: startLine,
-    startColumn: startCol,
-    endLineNumber: endLine,
-    endColumn: endCol,
+    ...normalizeMarkerRange(m),
     source: m?.source ? String(m.source) : '',
-    code: m?.code !== undefined && m?.code !== null ? String(m.code) : ''
+    code: m?.code !== undefined && m?.code !== null
+      ? String(typeof m.code === 'object' ? m.code.value ?? '' : m.code)
+      : ''
   };
+  const tags = normalizeDiagnosticTags(m?.tags);
+  if (tags) marker.tags = tags;
+  const codeDescription = normalizeCodeDescription(m);
+  if (codeDescription) marker.codeDescription = codeDescription;
+  const relatedInformation = normalizeRelatedInformation(m?.relatedInformation);
+  if (relatedInformation) marker.relatedInformation = relatedInformation;
+  return marker;
 }
 
 export class ExtHostDiagnostics {
