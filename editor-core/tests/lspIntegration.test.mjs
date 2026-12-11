@@ -183,18 +183,51 @@ const MOCK_LSP_SERVER_SCRIPT = `
         syncEvents.push({ method: msg.method, params: msg.params });
         const td = msg.params?.textDocument;
         if (td?.uri) openedDocs.delete(td.uri);
+      } else if (msg.method === 'completionItem/resolve') {
+        send({
+          jsonrpc: '2.0',
+          id: msg.id,
+          result: {
+            ...(msg.params || {}),
+            documentation: { kind: 'plaintext', value: String(msg.params?.label || '') + ': float' }
+          }
+        });
       } else if (msg.method === 'textDocument/completion') {
         const delayMs = msg.params?.delayMs || 0;
         const tag = msg.params?.tag || 'default';
         const uri = msg.params?.textDocument?.uri || '';
         const docText = openedDocs.get(uri) || '';
         const respond = () => {
+          const pyrightItems = uri.includes('test_audit') ? [
+            {
+              label: 'sqrt',
+              kind: 3,
+              sortText: '1.sqrt',
+              data: { uri: 'file:///ws/test_audit.py', position: { line: 1, character: 5 }, symbolLabel: 'sqrt' },
+              textEdit: {
+                range: { start: { line: 1, character: 5 }, end: { line: 1, character: 5 } },
+                newText: 'sqrt'
+              },
+              additionalTextEdits: [
+                {
+                  range: { start: { line: 0, character: 0 }, end: { line: 0, character: 0 } },
+                  newText: 'from math import sqrt\\n'
+                }
+              ]
+            },
+            {
+              label: 'sin',
+              kind: 3,
+              sortText: '1.sin',
+              data: { uri: 'file:///ws/test_audit.py', position: { line: 1, character: 5 }, symbolLabel: 'sin' }
+            }
+          ] : null;
           const payload = JSON.stringify({
             jsonrpc: '2.0',
             id: msg.id,
             result: {
               isIncomplete: false,
-              items: [
+              items: pyrightItems || [
                 { label: 'item_' + tag + '_✓_🚀_नमस्ते', kind: 2, detail: docText, lifecycle: lifecycleLog.slice(), serverRequestResponses: serverRequestResponses.slice(), initializeParams: lastInitializeParams, syncEvents: syncEvents.slice() }
               ]
             }
@@ -353,6 +386,31 @@ function createMockHost(harness) {
       const scopedOwner = `${msg.extensionId}:${msg.params.owner}`;
       diagnosticsStore.delete(scopedOwner);
       harness.sendToWorker({ jsonrpc: '2.0', id: msg.id, result: true });
+      return;
+    }
+
+    if (msg.proxy === 'MainThreadWorkspace' && msg.method === 'getRootPath') {
+      harness.sendToWorker({ jsonrpc: '2.0', id: msg.id, result: '/ws' });
+      return;
+    }
+
+    if (msg.proxy === 'MainThreadEditor' && msg.method === 'getActiveDocument') {
+      harness.sendToWorker({
+        jsonrpc: '2.0', id: msg.id,
+        result: {
+          filePath: '/ws/test_audit.py',
+          languageId: 'python',
+          lineCount: 2,
+          length: 19,
+          position: { lineNumber: 2, column: 6 },
+          selection: { startLineNumber: 2, startColumn: 6, endLineNumber: 2, endColumn: 6 }
+        }
+      });
+      return;
+    }
+
+    if (msg.proxy === 'MainThreadEditor' && msg.method === 'getText') {
+      harness.sendToWorker({ jsonrpc: '2.0', id: msg.id, result: 'import math\nmath.' });
       return;
     }
 
@@ -1846,5 +1904,89 @@ test('Legacy raw sync notifications still work and stay outside managed tracking
 
   host.deactivateExtension('crest.sync-raw');
   await new Promise((r) => setTimeout(r, 30));
+  assert.equal(host.childProcesses.size, 0);
+});
+
+test('Pyright extension (packages/crest.python-pyright): realistic payload converts via crest.lsp and resolve round-trips data', async () => {
+  const harness = createWorkerHarness();
+  const host = createMockHost(harness);
+
+  // Load the actual adapted extension source from the repo packages dir.
+  const pyrightSource = fs.readFileSync(
+    path.resolve(__dirname, '../../packages/crest.python-pyright/main.js'),
+    'utf8'
+  );
+
+  await host.callWorker({
+    jsonrpc: '2.0',
+    id: 'act_pyright_pkg',
+    extensionId: 'crest.python-pyright',
+    proxy: 'ExtHostLifecycle',
+    method: 'activate',
+    params: { extensionPath: '/mock', main: 'index.js', source: pyrightSource, token: 'tpy', hasNetwork: false }
+  });
+  await new Promise((r) => setTimeout(r, 50));
+
+  // Mirror the active document in the worker (pyright opens it via
+  // getActiveDocument/getText at activation; this keeps the mirror authoritative).
+  harness.sendToWorker({
+    jsonrpc: '2.0',
+    extensionId: 'crest.python-pyright',
+    proxy: 'ExtHostEditor',
+    method: 'onDidOpen',
+    params: { filePath: '/ws/test_audit.py', languageId: 'python', versionId: 1, text: 'import math\nmath.' }
+  });
+  await new Promise((r) => setTimeout(r, 30));
+
+  const handle = [...host.registeredProviders.entries()].find(([, v]) => v.extensionId === 'crest.python-pyright')?.[0];
+  assert.ok(handle >= 1, 'pyright completion provider should be registered');
+
+  const compRes = await host.callWorker({
+    jsonrpc: '2.0',
+    id: 'comp_pyright_pkg',
+    extensionId: 'crest.python-pyright',
+    proxy: 'ExtHostLanguageFeatures',
+    method: 'provideCompletionItems',
+    params: {
+      handle,
+      uri: '/ws/test_audit.py',
+      position: { lineNumber: 2, column: 6 },
+      context: { triggerKind: 1, triggerCharacter: '.' }
+    }
+  });
+
+  const suggestions = compRes.suggestions;
+  assert.equal(suggestions.length, 2);
+  const sqrt = suggestions[0];
+  assert.equal(sqrt.label, 'sqrt');
+  assert.equal(sqrt.kind, 2, 'LSP Function(3) -> Mythic Function(2), not raw passthrough');
+  assert.equal(sqrt.insertText, 'sqrt');
+  assert.deepEqual(sqrt.range, {
+    startLineNumber: 2, startColumn: 6, endLineNumber: 2, endColumn: 6
+  }, 'textEdit range converted instead of dropped');
+  assert.deepEqual(sqrt.additionalTextEdits, [{
+    range: { startLineNumber: 1, startColumn: 1, endLineNumber: 1, endColumn: 1 },
+    text: 'from math import sqrt\n'
+  }], 'additionalTextEdits converted to Mythic {range, text} instead of dropped');
+  assert.deepEqual(sqrt.data, {
+    uri: 'file:///ws/test_audit.py',
+    position: { line: 1, character: 5 },
+    symbolLabel: 'sqrt'
+  }, 'opaque resolve data preserved');
+
+  const resolvedRes = await host.callWorker({
+    jsonrpc: '2.0',
+    id: 'resolve_pyright_pkg',
+    extensionId: 'crest.python-pyright',
+    proxy: 'ExtHostLanguageFeatures',
+    method: 'resolveCompletionItem',
+    params: { handle, item: sqrt }
+  });
+  assert.equal(resolvedRes.label, 'sqrt');
+  assert.deepEqual(resolvedRes.documentation, { value: 'sqrt: float' }, 'resolve documentation (plaintext) converted');
+  assert.deepEqual(resolvedRes.data, sqrt.data, 'data survives resolve round-trip');
+
+  host.deactivateExtension('crest.python-pyright');
+  await new Promise((r) => setTimeout(r, 50));
   assert.equal(host.childProcesses.size, 0);
 });
