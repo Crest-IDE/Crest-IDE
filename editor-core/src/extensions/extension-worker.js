@@ -1575,12 +1575,164 @@ function createLspStreamParser(onMessage, onError) {
     }
   };
 }
+
+// ---------------------------------------------------------------------------
+// Managed initialization helpers
+//
+// Capabilities advertised here are deliberately limited to what Crest's
+// current stack actually handles end-to-end: UTF-16 positions, full-text
+// document sync notifications sent by extensions (didSave advertised, no
+// willSave), Mythic completion items, and publishDiagnostics with tags /
+// related information / codeDescription (preserved by the Commit 2
+// converters). Features without a working Crest pipeline (configuration,
+// applyEdit, progress, dynamic registration, watched files, executeCommand)
+// are not claimed. Extensions may add sections via the `capabilities`
+// override in initialize options, but position encodings are always forced
+// to UTF-16 only because that is the only encoding Crest/Mythic supports.
+// ---------------------------------------------------------------------------
+function buildLspClientCapabilities(overrides) {
+  const capabilities = {
+    general: {
+      positionEncodings: ['utf-16']
+    },
+    workspace: {
+      workspaceFolders: true
+    },
+    textDocument: {
+      synchronization: {
+        dynamicRegistration: false,
+        willSave: false,
+        willSaveWaitUntil: false,
+        didSave: true
+      },
+      completion: {
+        dynamicRegistration: false,
+        contextSupport: true,
+        completionItem: {
+          snippetSupport: true,
+          commitCharactersSupport: true,
+          documentationFormat: ['plaintext', 'markdown'],
+          deprecatedSupport: true,
+          preselectSupport: true,
+          tagSupport: { valueSet: [1] },
+          resolveSupport: { properties: ['documentation', 'detail', 'additionalTextEdits'] }
+        }
+      },
+      publishDiagnostics: {
+        relatedInformation: true,
+        tagSupport: { valueSet: [1, 2] },
+        versionSupport: false,
+        codeDescriptionSupport: true
+      }
+    }
+  };
+
+  if (overrides && typeof overrides === 'object' && !Array.isArray(overrides)) {
+    for (const key of Object.keys(overrides)) {
+      const overrideValue = overrides[key];
+      const defaultValue = capabilities[key];
+      const bothObjects = overrideValue && typeof overrideValue === 'object' && !Array.isArray(overrideValue)
+        && defaultValue && typeof defaultValue === 'object' && !Array.isArray(defaultValue);
+      capabilities[key] = bothObjects ? { ...defaultValue, ...overrideValue } : overrideValue;
+    }
+  }
+
+  const general = capabilities.general && typeof capabilities.general === 'object' && !Array.isArray(capabilities.general)
+    ? capabilities.general
+    : {};
+  capabilities.general = { ...general, positionEncodings: ['utf-16'] };
+  return capabilities;
+}
+
+function workspaceFolderNameFromUri(uri) {
+  try {
+    const path = fileUriToPath(uri);
+    if (path === '/') return '/';
+    const lastSlash = path.lastIndexOf('/');
+    return lastSlash >= 0 && lastSlash < path.length - 1 ? path.slice(lastSlash + 1) : 'workspace';
+  } catch {
+    return 'workspace';
+  }
+}
+
+function toFileUri(value) {
+  if (typeof value !== 'string' || value.length === 0) {
+    throw new TypeError('Workspace folder/root URI must be a non-empty string');
+  }
+  return /^file:/i.test(value) ? value : pathToFileUri(value);
+}
+
+function normalizeWorkspaceFoldersInput(input) {
+  if (input === null) return null;
+  if (!Array.isArray(input)) {
+    throw new TypeError('workspaceFolders must be an array or null');
+  }
+  return input.map((folder) => {
+    if (typeof folder === 'string') {
+      const uri = toFileUri(folder);
+      return { uri, name: workspaceFolderNameFromUri(uri) };
+    }
+    if (folder && typeof folder === 'object' && typeof folder.uri === 'string') {
+      const uri = toFileUri(folder.uri);
+      return {
+        uri,
+        name: typeof folder.name === 'string' && folder.name.length > 0 ? folder.name : workspaceFolderNameFromUri(uri)
+      };
+    }
+    throw new TypeError('workspaceFolders entries must be paths or {uri, name} objects');
+  });
+}
+function buildLspInitializeParams(options = {}) {
+  const opts = options && typeof options === 'object' ? options : {};
+
+  let rootUri = null;
+  if (typeof opts.rootUri === 'string' && opts.rootUri.length > 0) {
+    rootUri = toFileUri(opts.rootUri);
+  } else if (typeof opts.rootPath === 'string' && opts.rootPath.length > 0) {
+    rootUri = pathToFileUri(opts.rootPath);
+  }
+
+  let workspaceFolders;
+  if (opts.workspaceFolders !== undefined) {
+    workspaceFolders = normalizeWorkspaceFoldersInput(opts.workspaceFolders);
+  } else if (rootUri) {
+    workspaceFolders = [{ uri: rootUri, name: workspaceFolderNameFromUri(rootUri) }];
+  } else {
+    workspaceFolders = null;
+  }
+
+  const clientInfo = opts.clientInfo && typeof opts.clientInfo === 'object' && typeof opts.clientInfo.name === 'string' && opts.clientInfo.name.length > 0
+    ? {
+        name: opts.clientInfo.name,
+        ...(typeof opts.clientInfo.version === 'string' ? { version: opts.clientInfo.version } : {})
+      }
+    : { name: 'Crest-IDE', version: '1.0.0' };
+
+  const params = {
+    processId: Number.isInteger(opts.processId) ? opts.processId : null,
+    clientInfo,
+    rootUri,
+    workspaceFolders,
+    capabilities: buildLspClientCapabilities(opts.capabilities)
+  };
+  if (opts.initializationOptions !== undefined) {
+    params.initializationOptions = opts.initializationOptions;
+  }
+  return params;
+}
 function createLspClient(processApi, processId, log = null) {
   let nextLspId = 1;
   let disposed = false;
   const pending = new Map();
   const notificationHandlers = new Map();
   const requestHandlers = new Map();
+  let initializationState = 'uninitialized';
+  let serverCapabilities = null;
+  let negotiatedPositionEncoding = null;
+  let lastInitializeResult = null;
+  let initializePromise = null;
+  let initializedNotificationSent = false;
+  let initializedNotificationPromise = null;
 
   function handleServerRequest(id, method, params) {
     let responded = false;
@@ -1621,6 +1773,100 @@ function createLspClient(processApi, processId, log = null) {
           message: err?.message || (typeof err === 'string' ? err : 'Internal error')
         }
       }));
+  }
+
+  function sendRequestInternal(method, params, token) {
+    if (disposed) return Promise.reject(new Error('LSP client disposed'));
+    const id = nextLspId++;
+    return new Promise((resolve, reject) => {
+      if (token && token.isCancellationRequested) {
+        reject(new Error('Cancelled'));
+        return;
+      }
+      let cancelSub = null;
+      pending.set(id, {
+        resolve: (res) => {
+          if (cancelSub) cancelSub.dispose();
+          resolve(res);
+        },
+        reject: (err) => {
+          if (cancelSub) cancelSub.dispose();
+          reject(err);
+        }
+      });
+      if (token && typeof token.onCancellationRequested === 'function') {
+        cancelSub = token.onCancellationRequested(() => {
+          if (pending.has(id)) {
+            pending.delete(id);
+            processApi
+              .writeStdin(
+                processId,
+                encodeLspMessage({ jsonrpc: '2.0', method: '$/cancelRequest', params: { id } })
+              )
+              .catch(() => {});
+            reject(new Error('Cancelled'));
+          }
+        });
+      }
+      const frame = encodeLspMessage({ jsonrpc: '2.0', id, method, params });
+      processApi.writeStdin(processId, frame).catch((err) => {
+        if (pending.delete(id)) {
+          if (cancelSub) cancelSub.dispose();
+          reject(err);
+        }
+      });
+    });
+  }
+
+  function sendNotificationInternal(method, params) {
+    if (disposed) return Promise.resolve();
+    const frame = encodeLspMessage({ jsonrpc: '2.0', method, params });
+    return processApi.writeStdin(processId, frame);
+  }
+
+  function performInitialize(params, token) {
+    if (disposed) return Promise.reject(new Error('LSP client disposed'));
+    if (initializePromise) return initializePromise;
+    initializationState = 'initializing';
+    const promise = sendRequestInternal('initialize', params, token)
+      .then((result) => {
+        const capabilities = result?.capabilities;
+        if (!capabilities || typeof capabilities !== 'object') {
+          throw new Error('Invalid initialize result: missing server capabilities');
+        }
+        const encoding = capabilities.positionEncoding;
+        if (encoding !== undefined && encoding !== null && encoding !== 'utf-16') {
+          throw new Error(`Unsupported LSP position encoding '${String(encoding)}'; Crest supports only 'utf-16'`);
+        }
+        serverCapabilities = capabilities;
+        // Absent positionEncoding means the LSP default (utf-16), which is
+        // also the only encoding we ever advertise.
+        negotiatedPositionEncoding = 'utf-16';
+        lastInitializeResult = result;
+        if (!disposed) initializationState = 'initialized';
+        return result;
+      })
+      .catch((err) => {
+        initializePromise = null;
+        initializationState = disposed ? 'disposed' : 'failed';
+        throw err;
+      });
+    initializePromise = promise;
+    return promise;
+  }
+
+  function ensureInitializedNotification() {
+    if (initializedNotificationSent) return Promise.resolve();
+    if (initializedNotificationPromise) return initializedNotificationPromise;
+    initializedNotificationPromise = sendNotificationInternal('initialized', {})
+      .then(() => {
+        initializedNotificationSent = true;
+      })
+      .catch((err) => {
+        initializedNotificationPromise = null;
+        throw err;
+      });
+    return initializedNotificationPromise;
   }
 
   const parser = createLspStreamParser(
@@ -1675,52 +1921,49 @@ function createLspClient(processApi, processId, log = null) {
   });
 
   return Object.freeze({
-    sendRequest(method, params, token) {
+    get initializationState() {
+      return initializationState;
+    },
+    get serverCapabilities() {
+      return serverCapabilities;
+    },
+    get positionEncoding() {
+      return negotiatedPositionEncoding;
+    },
+    get isInitialized() {
+      return initializationState === 'initialized';
+    },
+    initialize(options = {}) {
       if (disposed) return Promise.reject(new Error('LSP client disposed'));
-      const id = nextLspId++;
-      return new Promise((resolve, reject) => {
-        if (token && token.isCancellationRequested) {
-          reject(new Error('Cancelled'));
-          return;
-        }
-        let cancelSub = null;
-        pending.set(id, {
-          resolve: (res) => {
-            if (cancelSub) cancelSub.dispose();
-            resolve(res);
-          },
-          reject: (err) => {
-            if (cancelSub) cancelSub.dispose();
-            reject(err);
-          }
-        });
-        if (token && typeof token.onCancellationRequested === 'function') {
-          cancelSub = token.onCancellationRequested(() => {
-            if (pending.has(id)) {
-              pending.delete(id);
-              processApi
-                .writeStdin(
-                  processId,
-                  encodeLspMessage({ jsonrpc: '2.0', method: '$/cancelRequest', params: { id } })
-                )
-                .catch(() => {});
-              reject(new Error('Cancelled'));
-            }
-          });
-        }
-        const frame = encodeLspMessage({ jsonrpc: '2.0', id, method, params });
-        processApi.writeStdin(processId, frame).catch((err) => {
-          if (pending.delete(id)) {
-            if (cancelSub) cancelSub.dispose();
-            reject(err);
-          }
-        });
+      let params;
+      try {
+        params = buildLspInitializeParams(options);
+      } catch (err) {
+        return Promise.reject(err);
+      }
+      return performInitialize(params).then(async (result) => {
+        await ensureInitializedNotification();
+        return result.capabilities;
       });
     },
+    sendRequest(method, params, token) {
+      if (method === 'initialize') {
+        return performInitialize(params, token);
+      }
+      if (!disposed && initializationState === 'initializing') {
+        return Promise.reject(new Error(`LSP client is initializing; '${method}' request is not allowed yet`));
+      }
+      if (!disposed && initializationState === 'failed') {
+        return Promise.reject(new Error(`LSP client initialization failed; '${method}' request is not allowed`));
+      }
+      return sendRequestInternal(method, params, token);
+    },
     sendNotification(method, params) {
-      if (disposed) return Promise.resolve();
-      const frame = encodeLspMessage({ jsonrpc: '2.0', method, params });
-      return processApi.writeStdin(processId, frame);
+      const written = sendNotificationInternal(method, params);
+      if (method === 'initialized' && !disposed) {
+        initializedNotificationSent = true;
+      }
+      return written;
     },
     onNotification(method, handler) {
       let set = notificationHandlers.get(method);
@@ -1756,6 +1999,7 @@ function createLspClient(processApi, processId, log = null) {
     },
     dispose() {
       disposed = true;
+      initializationState = 'disposed';
       stdoutSub.dispose();
       exitSub.dispose();
       parser.reset();
@@ -1765,6 +2009,8 @@ function createLspClient(processApi, processId, log = null) {
       pending.clear();
       notificationHandlers.clear();
       requestHandlers.clear();
+      initializePromise = null;
+      initializedNotificationPromise = null;
     }
   });
 }
@@ -1790,6 +2036,8 @@ class ExtHostLsp {
       mythicCompletionItemKindToLsp,
       lspCompletionTriggerKindToMythic,
       mythicCompletionTriggerKindToLsp,
+      buildClientCapabilities: buildLspClientCapabilities,
+      buildInitializeParams: buildLspInitializeParams,
       createClient(processId) {
         return createLspClient(processApi, processId, log);
       }

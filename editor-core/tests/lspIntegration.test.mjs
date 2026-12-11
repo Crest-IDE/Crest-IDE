@@ -43,6 +43,7 @@ const MOCK_LSP_SERVER_SCRIPT = `
   const lifecycleLog = [];
   const serverRequestResponses = [];
   const openedDocs = new Map();
+  let lastInitializeParams = null;
   let shutdownRequested = false;
 
   function send(obj) {
@@ -78,19 +79,34 @@ const MOCK_LSP_SERVER_SCRIPT = `
       lifecycleLog.push(msg.method);
 
       if (msg.method === 'initialize') {
-        send({
-          jsonrpc: '2.0',
-          id: msg.id,
-          result: {
-            capabilities: { completionProvider: { triggerCharacters: ['.'] } }
+        lastInitializeParams = msg.params || null;
+        const testMode = msg.params?.initializationOptions?.testMode;
+        const respondInitialize = () => {
+          if (testMode === 'fail-initialize') {
+            send({ jsonrpc: '2.0', id: msg.id, error: { code: -32002, message: 'mock initialize failed' } });
+            return;
           }
-        });
-        // Server-initiated requests: a known handler, an unknown method, a
-        // failing handler, and a disposed handler (with falsy-but-valid id 0).
-        send({ jsonrpc: '2.0', id: 9001, method: 'workspace/configuration', params: { items: [{ scopeUri: 'file:///ws/main.py', section: 'python' }] } });
-        send({ jsonrpc: '2.0', id: 'srv-unknown', method: 'crest/unknownMethod', params: { probe: 'unknown' } });
-        send({ jsonrpc: '2.0', id: 777, method: 'crest/failingMethod', params: { section: 'python' } });
-        send({ jsonrpc: '2.0', id: 0, method: 'crest/disposedMethod', params: { probe: 'disposed' } });
+          const capabilities = { completionProvider: { triggerCharacters: ['.'] } };
+          if (testMode !== 'no-position-encoding') {
+            capabilities.positionEncoding = testMode === 'utf8' ? 'utf-8' : 'utf-16';
+          }
+          send({
+            jsonrpc: '2.0',
+            id: msg.id,
+            result: { capabilities }
+          });
+          // Server-initiated requests: a known handler, an unknown method, a
+          // failing handler, and a disposed handler (with falsy-but-valid id 0).
+          send({ jsonrpc: '2.0', id: 9001, method: 'workspace/configuration', params: { items: [{ scopeUri: 'file:///ws/main.py', section: 'python' }] } });
+          send({ jsonrpc: '2.0', id: 'srv-unknown', method: 'crest/unknownMethod', params: { probe: 'unknown' } });
+          send({ jsonrpc: '2.0', id: 777, method: 'crest/failingMethod', params: { section: 'python' } });
+          send({ jsonrpc: '2.0', id: 0, method: 'crest/disposedMethod', params: { probe: 'disposed' } });
+        };
+        if (testMode === 'delay-initialize') {
+          setTimeout(respondInitialize, 80);
+        } else {
+          respondInitialize();
+        }
       } else if (msg.method === 'initialized') {
         // notification, no response
       } else if (msg.method === 'textDocument/didOpen') {
@@ -134,7 +150,7 @@ const MOCK_LSP_SERVER_SCRIPT = `
             result: {
               isIncomplete: false,
               items: [
-                { label: 'item_' + tag + '_✓_🚀_नमस्ते', kind: 2, detail: docText, lifecycle: lifecycleLog.slice(), serverRequestResponses: serverRequestResponses.slice() }
+                { label: 'item_' + tag + '_✓_🚀_नमस्ते', kind: 2, detail: docText, lifecycle: lifecycleLog.slice(), serverRequestResponses: serverRequestResponses.slice(), initializeParams: lastInitializeParams }
               ]
             }
           });
@@ -829,5 +845,404 @@ test('Server-initiated requests: preserved ids, success, unknown method, handler
 
   host.deactivateExtension('crest.server-requests');
   await new Promise((r) => setTimeout(r, 30));
+  assert.equal(host.childProcesses.size, 0);
+});
+
+test('Managed initialize: central params/capabilities, initialized ordering, repeated calls send one initialize', async () => {
+  const harness = createWorkerHarness();
+  const host = createMockHost(harness);
+
+  const extSource = `
+    exports.activate = async function(context, crest) {
+      const { processId } = await crest.process.spawn('node', []);
+      const client = crest.lsp.createClient(processId);
+      let earlyError = '';
+      const firstPromise = client.initialize({
+        rootPath: '/ws',
+        clientInfo: { name: 'crest-test-client', version: '2.0' }
+      });
+      const stateDuringInit = client.initializationState;
+      try {
+        await client.sendRequest('textDocument/completion', {
+          textDocument: { uri: 'file:///ws/main.py' },
+          position: { line: 0, character: 0 }
+        });
+      } catch (err) {
+        earlyError = err.message;
+      }
+      const firstCaps = await firstPromise;
+      const secondCaps = await client.initialize({ rootPath: '/ignored-after-first' });
+      const thirdCaps = await client.initialize();
+
+      const openSub = crest.editor.onDidOpen(async (ev) => {
+        await client.sendNotification('textDocument/didOpen', {
+          textDocument: { uri: ev.filePath, languageId: ev.languageId, version: 1, text: 'x=1' }
+        });
+      });
+      const compSub = crest.languages.registerCompletionProvider(['plaintext'], {
+        async provideCompletionItems(doc, token) {
+          const res = await client.sendRequest('textDocument/completion', {
+            textDocument: { uri: doc.uri },
+            position: { line: 0, character: 0 }
+          }, token);
+          const it = (res.items || [])[0] || {};
+          return {
+            suggestions: [{
+              label: it.label,
+              initializeParams: it.initializeParams,
+              lifecycle: it.lifecycle,
+              firstCaps,
+              secondCaps,
+              thirdCaps,
+              earlyError,
+              stateDuringInit,
+              state: client.initializationState,
+              encoding: client.positionEncoding,
+              serverCaps: client.serverCapabilities,
+              isInitialized: client.isInitialized
+            }]
+          };
+        }
+      });
+      context.subscriptions.push(openSub, compSub, client, { dispose: () => crest.process.kill(processId) });
+    };
+  `;
+
+  await host.callWorker({
+    jsonrpc: '2.0',
+    id: 'act_managed_init',
+    extensionId: 'crest.managed-init',
+    proxy: 'ExtHostLifecycle',
+    method: 'activate',
+    params: { extensionPath: '/mock', main: 'index.js', source: extSource, token: 'tmi', hasNetwork: false }
+  });
+
+  harness.sendToWorker({
+    jsonrpc: '2.0',
+    extensionId: 'crest.managed-init',
+    proxy: 'ExtHostEditor',
+    method: 'onDidOpen',
+    params: { filePath: '/ws/main.py', languageId: 'python' }
+  });
+  await new Promise((r) => setTimeout(r, 30));
+
+  const handle = [...host.registeredProviders.entries()].find(([, v]) => v.extensionId === 'crest.managed-init')?.[0];
+  const compRes = await host.callWorker({
+    jsonrpc: '2.0',
+    id: 'comp_managed_init',
+    extensionId: 'crest.managed-init',
+    proxy: 'ExtHostLanguageFeatures',
+    method: 'provideCompletionItems',
+    params: { handle, uri: '/ws/main.py', position: { lineNumber: 1, column: 1 }, context: {} }
+  });
+  const item = compRes.suggestions[0];
+
+  assert.equal(item.stateDuringInit, 'initializing');
+  assert.match(item.earlyError, /initializing/);
+
+  const expectedCaps = {
+    completionProvider: { triggerCharacters: ['.'] },
+    positionEncoding: 'utf-16'
+  };
+  assert.deepEqual(item.firstCaps, expectedCaps);
+  assert.deepEqual(item.secondCaps, expectedCaps, 'concurrent/repeated initialize returns cached capabilities');
+  assert.deepEqual(item.thirdCaps, expectedCaps, 'post-success initialize returns cached capabilities');
+  assert.deepEqual(item.serverCaps, expectedCaps);
+  assert.equal(item.state, 'initialized');
+  assert.equal(item.isInitialized, true);
+  assert.equal(item.encoding, 'utf-16');
+
+  const params = item.initializeParams;
+  assert.equal(params.processId, null);
+  assert.deepEqual(params.clientInfo, { name: 'crest-test-client', version: '2.0' });
+  assert.equal(params.rootUri, 'file:///ws');
+  assert.deepEqual(params.workspaceFolders, [{ uri: 'file:///ws', name: 'ws' }]);
+  assert.deepEqual(params.capabilities.general.positionEncodings, ['utf-16']);
+  assert.equal(params.capabilities.textDocument.synchronization.didSave, true);
+  assert.equal(params.capabilities.textDocument.synchronization.willSave, false);
+  assert.equal(params.capabilities.textDocument.completion.completionItem.snippetSupport, true);
+  assert.equal(params.capabilities.textDocument.publishDiagnostics.relatedInformation, true);
+  assert.deepEqual(params.capabilities.textDocument.publishDiagnostics.tagSupport.valueSet, [1, 2]);
+  assert.equal(params.capabilities.workspace.configuration, undefined);
+  assert.equal(params.capabilities.window?.workDoneProgress, undefined);
+
+  const lifecycle = item.lifecycle;
+  assert.equal(lifecycle.filter((m) => m === 'initialize').length, 1, 'exactly one initialize frame');
+  assert.equal(lifecycle.filter((m) => m === 'initialized').length, 1, 'exactly one initialized notification');
+  assert.ok(lifecycle.indexOf('initialize') < lifecycle.indexOf('initialized'));
+  assert.ok(lifecycle.indexOf('initialized') < lifecycle.indexOf('textDocument/didOpen'));
+  assert.equal(lifecycle.filter((m) => m === 'textDocument/completion').length, 1, 'early completion never reached the server');
+
+  host.deactivateExtension('crest.managed-init');
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(host.childProcesses.size, 0);
+});
+
+test('Managed initialize: omitted server positionEncoding defaults to utf-16', async () => {
+  const harness = createWorkerHarness();
+  const host = createMockHost(harness);
+
+  const extSource = `
+    exports.activate = async function(context, crest) {
+      const { processId } = await crest.process.spawn('node', []);
+      const client = crest.lsp.createClient(processId);
+      const caps = await client.initialize({
+        rootPath: '/ws',
+        initializationOptions: { testMode: 'no-position-encoding' }
+      });
+      const compSub = crest.languages.registerCompletionProvider(['plaintext'], {
+        async provideCompletionItems() {
+          return {
+            suggestions: [{
+              label: 'default-encoding',
+              caps,
+              state: client.initializationState,
+              encoding: client.positionEncoding
+            }]
+          };
+        }
+      });
+      context.subscriptions.push(compSub, client, { dispose: () => crest.process.kill(processId) });
+    };
+  `;
+
+  await host.callWorker({
+    jsonrpc: '2.0',
+    id: 'act_default_enc',
+    extensionId: 'crest.default-enc',
+    proxy: 'ExtHostLifecycle',
+    method: 'activate',
+    params: { extensionPath: '/mock', main: 'index.js', source: extSource, token: 'tde', hasNetwork: false }
+  });
+
+  const handle = [...host.registeredProviders.entries()].find(([, v]) => v.extensionId === 'crest.default-enc')?.[0];
+  const res = await host.callWorker({
+    jsonrpc: '2.0',
+    id: 'comp_default_enc',
+    extensionId: 'crest.default-enc',
+    proxy: 'ExtHostLanguageFeatures',
+    method: 'provideCompletionItems',
+    params: { handle, uri: '/ws/main.py', position: { lineNumber: 1, column: 1 }, context: {} }
+  });
+  const item = res.suggestions[0];
+  assert.equal(item.caps.positionEncoding, undefined);
+  assert.equal(item.encoding, 'utf-16');
+  assert.equal(item.state, 'initialized');
+
+  host.deactivateExtension('crest.default-enc');
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(host.childProcesses.size, 0);
+});
+
+test('Managed initialize: server failure rejects, failed state blocks requests, retry succeeds', async () => {
+  const harness = createWorkerHarness();
+  const host = createMockHost(harness);
+
+  const extSource = `
+    exports.activate = async function(context, crest) {
+      const { processId } = await crest.process.spawn('node', []);
+      const client = crest.lsp.createClient(processId);
+      let firstError = '';
+      let stateAfterFailure = '';
+      let afterFailureError = '';
+      try {
+        await client.initialize({ initializationOptions: { testMode: 'fail-initialize' } });
+      } catch (err) {
+        firstError = err.message;
+        stateAfterFailure = client.initializationState;
+      }
+      try {
+        await client.sendRequest('textDocument/completion', {
+          textDocument: { uri: 'file:///ws/main.py' },
+          position: { line: 0, character: 0 }
+        });
+      } catch (err) {
+        afterFailureError = err.message;
+      }
+      const retryCaps = await client.initialize({ rootPath: '/ws' });
+      const compSub = crest.languages.registerCompletionProvider(['plaintext'], {
+        async provideCompletionItems() {
+          return {
+            suggestions: [{
+              label: 'init-failure-info',
+              firstError,
+              stateAfterFailure,
+              afterFailureError,
+              retryCaps,
+              state: client.initializationState,
+              encoding: client.positionEncoding
+            }]
+          };
+        }
+      });
+      context.subscriptions.push(compSub, client, { dispose: () => crest.process.kill(processId) });
+    };
+  `;
+
+  await host.callWorker({
+    jsonrpc: '2.0',
+    id: 'act_init_fail',
+    extensionId: 'crest.init-fail',
+    proxy: 'ExtHostLifecycle',
+    method: 'activate',
+    params: { extensionPath: '/mock', main: 'index.js', source: extSource, token: 'tif', hasNetwork: false }
+  });
+
+  const handle = [...host.registeredProviders.entries()].find(([, v]) => v.extensionId === 'crest.init-fail')?.[0];
+  const res = await host.callWorker({
+    jsonrpc: '2.0',
+    id: 'comp_init_fail',
+    extensionId: 'crest.init-fail',
+    proxy: 'ExtHostLanguageFeatures',
+    method: 'provideCompletionItems',
+    params: { handle, uri: '/ws/main.py', position: { lineNumber: 1, column: 1 }, context: {} }
+  });
+  const item = res.suggestions[0];
+  assert.match(item.firstError, /mock initialize failed/);
+  assert.equal(item.stateAfterFailure, 'failed');
+  assert.match(item.afterFailureError, /initialization failed/);
+  assert.equal(item.retryCaps.positionEncoding, 'utf-16');
+  assert.equal(item.state, 'initialized');
+  assert.equal(item.encoding, 'utf-16');
+
+  host.deactivateExtension('crest.init-fail');
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(host.childProcesses.size, 0);
+});
+
+test('Managed initialize: unsupported utf-8 server encoding is rejected, not stored', async () => {
+  const harness = createWorkerHarness();
+  const host = createMockHost(harness);
+
+  const extSource = `
+    exports.activate = async function(context, crest) {
+      const { processId } = await crest.process.spawn('node', []);
+      const client = crest.lsp.createClient(processId);
+      let utf8Error = '';
+      let stateAfterUtf8 = '';
+      let encodingAfterUtf8 = 'unset';
+      try {
+        await client.initialize({ initializationOptions: { testMode: 'utf8' } });
+      } catch (err) {
+        utf8Error = err.message;
+        stateAfterUtf8 = client.initializationState;
+        encodingAfterUtf8 = client.positionEncoding;
+      }
+      const retryCaps = await client.initialize({ rootPath: '/ws' });
+      const compSub = crest.languages.registerCompletionProvider(['plaintext'], {
+        async provideCompletionItems() {
+          return {
+            suggestions: [{
+              label: 'utf8-info',
+              utf8Error,
+              stateAfterUtf8,
+              encodingAfterUtf8,
+              retryCaps,
+              state: client.initializationState,
+              encoding: client.positionEncoding
+            }]
+          };
+        }
+      });
+      context.subscriptions.push(compSub, client, { dispose: () => crest.process.kill(processId) });
+    };
+  `;
+
+  await host.callWorker({
+    jsonrpc: '2.0',
+    id: 'act_utf8',
+    extensionId: 'crest.utf8-enc',
+    proxy: 'ExtHostLifecycle',
+    method: 'activate',
+    params: { extensionPath: '/mock', main: 'index.js', source: extSource, token: 'tutf8', hasNetwork: false }
+  });
+
+  const handle = [...host.registeredProviders.entries()].find(([, v]) => v.extensionId === 'crest.utf8-enc')?.[0];
+  const res = await host.callWorker({
+    jsonrpc: '2.0',
+    id: 'comp_utf8',
+    extensionId: 'crest.utf8-enc',
+    proxy: 'ExtHostLanguageFeatures',
+    method: 'provideCompletionItems',
+    params: { handle, uri: '/ws/main.py', position: { lineNumber: 1, column: 1 }, context: {} }
+  });
+  const item = res.suggestions[0];
+  assert.match(item.utf8Error, /Unsupported LSP position encoding 'utf-8'/);
+  assert.equal(item.stateAfterUtf8, 'failed');
+  assert.equal(item.encodingAfterUtf8, null);
+  assert.equal(item.retryCaps.positionEncoding, 'utf-16');
+  assert.equal(item.state, 'initialized');
+  assert.equal(item.encoding, 'utf-16');
+
+  host.deactivateExtension('crest.utf8-enc');
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(host.childProcesses.size, 0);
+});
+
+test('Managed initialize: disposal during initialization rejects and leaves no initialized state', async () => {
+  const harness = createWorkerHarness();
+  const host = createMockHost(harness);
+
+  const extSource = `
+    exports.activate = async function(context, crest) {
+      const { processId } = await crest.process.spawn('node', []);
+      const client = crest.lsp.createClient(processId);
+      const pending = client.initialize({
+        rootPath: '/ws',
+        initializationOptions: { testMode: 'delay-initialize' }
+      });
+      const stateDuring = client.initializationState;
+      client.dispose();
+      let disposeError = '';
+      try {
+        await pending;
+      } catch (err) {
+        disposeError = err.message;
+      }
+      const compSub = crest.languages.registerCompletionProvider(['plaintext'], {
+        async provideCompletionItems() {
+          return {
+            suggestions: [{
+              label: 'dispose-info',
+              disposeError,
+              stateDuring,
+              state: client.initializationState,
+              encoding: client.positionEncoding,
+              serverCaps: client.serverCapabilities
+            }]
+          };
+        }
+      });
+      context.subscriptions.push(compSub, { dispose: () => crest.process.kill(processId) });
+    };
+  `;
+
+  await host.callWorker({
+    jsonrpc: '2.0',
+    id: 'act_init_dispose',
+    extensionId: 'crest.init-dispose',
+    proxy: 'ExtHostLifecycle',
+    method: 'activate',
+    params: { extensionPath: '/mock', main: 'index.js', source: extSource, token: 'tid', hasNetwork: false }
+  });
+
+  const handle = [...host.registeredProviders.entries()].find(([, v]) => v.extensionId === 'crest.init-dispose')?.[0];
+  const res = await host.callWorker({
+    jsonrpc: '2.0',
+    id: 'comp_init_dispose',
+    extensionId: 'crest.init-dispose',
+    proxy: 'ExtHostLanguageFeatures',
+    method: 'provideCompletionItems',
+    params: { handle, uri: '/ws/main.py', position: { lineNumber: 1, column: 1 }, context: {} }
+  });
+  const item = res.suggestions[0];
+  assert.equal(item.stateDuring, 'initializing');
+  assert.match(item.disposeError, /disposed/);
+  assert.equal(item.state, 'disposed');
+  assert.equal(item.encoding, null);
+  assert.equal(item.serverCaps, null);
+
+  host.deactivateExtension('crest.init-dispose');
+  await new Promise((r) => setTimeout(r, 120));
   assert.equal(host.childProcesses.size, 0);
 });

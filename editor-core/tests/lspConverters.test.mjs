@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 
 import {
   ExtHostLsp,
+  buildLspClientCapabilities,
+  buildLspInitializeParams,
   crestPositionToLspPosition,
   crestRangeToLspRange,
   convertLspDiagnostics,
@@ -282,6 +284,42 @@ test('Completion trigger kinds: LSP <-> Mythic with safe fallbacks', () => {
   }
 });
 
+test('Initialize params: central capabilities force utf-16 and rootPath converts to rootUri/workspaceFolders', () => {
+  const forced = buildLspClientCapabilities({
+    general: { positionEncodings: ['utf-8', 'utf-32', 'utf-16'] },
+    textDocument: { hover: { dynamicRegistration: false } }
+  });
+  assert.deepEqual(forced.general.positionEncodings, ['utf-16'], 'utf-8/utf-32 overrides are stripped');
+  assert.equal(forced.textDocument.synchronization.didSave, true, 'defaults survive one-level overrides');
+  assert.deepEqual(forced.textDocument.hover, { dynamicRegistration: false });
+
+  const params = buildLspInitializeParams({
+    rootPath: '/data/user/0/com.crestide/files/workspace',
+    processId: 1234
+  });
+  assert.equal(params.processId, 1234);
+  assert.deepEqual(params.clientInfo, { name: 'Crest-IDE', version: '1.0.0' });
+  assert.equal(params.rootUri, 'file:///data/data/com.crestide/files/workspace');
+  assert.deepEqual(params.workspaceFolders, [{
+    uri: 'file:///data/data/com.crestide/files/workspace',
+    name: 'workspace'
+  }]);
+  assert.deepEqual(params.capabilities.general.positionEncodings, ['utf-16']);
+
+  const explicit = buildLspInitializeParams({
+    rootUri: 'file:///ws/one',
+    workspaceFolders: [{ uri: 'file:///ws/two', name: 'two' }],
+    clientInfo: { name: 'custom-client' }
+  });
+  assert.equal(explicit.processId, null);
+  assert.deepEqual(explicit.clientInfo, { name: 'custom-client' });
+  assert.deepEqual(explicit.workspaceFolders, [{ uri: 'file:///ws/two', name: 'two' }]);
+
+  const noRoot = buildLspInitializeParams();
+  assert.equal(noRoot.rootUri, null);
+  assert.equal(noRoot.workspaceFolders, null);
+});
+
 test('ExtHostLsp API exposes converters alongside the existing convertDiagnostics', () => {
   const extHostLsp = new ExtHostLsp({ workerLog() {} });
   const api = extHostLsp.createApi({});
@@ -297,7 +335,9 @@ test('ExtHostLsp API exposes converters alongside the existing convertDiagnostic
     'lspCompletionItemKindToMythic',
     'mythicCompletionItemKindToLsp',
     'lspCompletionTriggerKindToMythic',
-    'mythicCompletionTriggerKindToLsp'
+    'mythicCompletionTriggerKindToLsp',
+    'buildClientCapabilities',
+    'buildInitializeParams'
   ]) {
     assert.equal(typeof api[name], 'function', `${name} should be exposed`);
   }
