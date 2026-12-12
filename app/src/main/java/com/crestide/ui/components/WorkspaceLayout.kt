@@ -95,8 +95,8 @@ fun WorkspaceLayout(
         // Freeze at the *settled target* height, not normalTop: freezing at the keyboard-closed
         // height left the lower split pane behind the keyboard, because the settled height never
         // grew back once the animation ended. The target height is constant for the whole
-        // animation, so the WebView still does not reflow per frame. Terminal height is subtracted
-        // only when it is not focused (a focused terminal already sits below the editor).
+        // animation, so the WebView still does not reflow per frame. settledEditorHKbSafe already
+        // prices in the terminal height (see targetTermY above), so no extra subtraction happens here.
         val editorH = if (splitActive && splitPaneFocused) {
             // The lower (secondary) pane is focused: like the focused terminal (whose height
             // comes from targetBarY, line 69), the editor settles at the keyboard-safe height
@@ -112,8 +112,6 @@ fun WorkspaceLayout(
             // Closing the keyboard reveals it again - no restore step needed because the
             // layout never changed.
             (normalTop - (if (!terminalFocused && term != null) term.height else 0)).coerceAtLeast(0)
-        } else if (isAnimating && targetPx > sourcePx) {
-            (minOf(normalTop, settledEditorHKbSafe) - (if (!terminalFocused && term != null) term.height else 0)).coerceAtLeast(0)
         } else {
             settledEditorHKbSafe
         }
