@@ -19,7 +19,7 @@ android {
         minSdk = 26
         targetSdk = 34
         versionCode = (project.findProperty("crestVersionCode") as String?)?.toIntOrNull() ?: 2
-        versionName = (project.findProperty("crestVersionName") as String?) ?: "0.2.1" // x-release-please-version
+        versionName = (project.findProperty("crestVersionName") as String?) ?: "0.2.2" // x-release-please-version
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
