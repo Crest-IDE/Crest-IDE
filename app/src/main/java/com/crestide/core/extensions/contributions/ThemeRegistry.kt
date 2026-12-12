@@ -35,7 +35,11 @@ class ThemeRegistry {
             id = "vs-dark",
             label = "Dark+ (default dark)",
             uiTheme = "dark",
-            colors = DarkCrestColors
+            colors = DarkCrestColors,
+            // Aligns the Mythic surface with the Android WebView canvas colour
+            // (DarkCrestColors.background) so resize repaints are invisible.
+            // Without this the surface falls back to the CSS default #282c34.
+            mythicCssVars = mapOf("--mythic-editor-bg" to "#1E1E1E")
         ),
         RegisteredTheme(
             id = "vs",

@@ -138,9 +138,11 @@ class MainActivity : ComponentActivity() {
      * Native canvas colour for every editor surface. Kept current from the active
      * theme so the very first frame of a freshly created WebView (before the HTML
      * paints) is the theme background instead of the platform's black default.
+     * Backed by snapshot state so a theme change recomposes and pushes the new
+     * colour into CrestEditorScreen immediately (a plain field lagged until the
+     * next unrelated recomposition).
      */
-    @Volatile
-    private var editorBackgroundColor: Int = 0xFF1E1E1E.toInt()
+    private var editorBackgroundColor: Int by mutableIntStateOf(0xFF1E1E1E.toInt())
 
     /**
      * Idle pre-warmed secondary editor surface.
@@ -296,7 +298,10 @@ class MainActivity : ComponentActivity() {
 
             // Always paint new editor surfaces in the active theme's background.
             SideEffect {
-                editorBackgroundColor = activeTheme.colors.background.toArgb()
+                val background = activeTheme.colors.background.toArgb()
+                if (editorBackgroundColor != background) {
+                    editorBackgroundColor = background
+                }
             }
 
             val panes by viewModel.panes.collectAsState()
