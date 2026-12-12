@@ -3,7 +3,9 @@ package com.crestide.editor
 import android.annotation.SuppressLint
 import android.util.Log
 import android.view.MotionEvent
+import android.view.View
 import android.view.ViewGroup
+import android.view.ViewTreeObserver
 import android.webkit.ConsoleMessage
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
@@ -126,6 +128,22 @@ fun CrestEditorScreen(
     // stale pre-paint colour when the theme changes while the editor stays alive.
     LaunchedEffect(backgroundColor) {
         webView.setBackgroundColor(backgroundColor)
+    }
+
+    // TEMP DIAGNOSTIC (Layer 5): passive size/first-draw logging only; removed after analysis.
+    DisposableEffect(webView) {
+        val layoutListener = View.OnLayoutChangeListener { _, l, t, r, b, ol, ot, orr, ob ->
+            com.crestide.ui.components.TermFlashDiag.onWebViewSize(r - l, b - t, orr - ol, ob - ot)
+        }
+        val drawListener = ViewTreeObserver.OnDrawListener {
+            com.crestide.ui.components.TermFlashDiag.onFirstDraw("editorWebView")
+        }
+        webView.addOnLayoutChangeListener(layoutListener)
+        webView.viewTreeObserver.addOnDrawListener(drawListener)
+        onDispose {
+            webView.removeOnLayoutChangeListener(layoutListener)
+            runCatching { webView.viewTreeObserver.removeOnDrawListener(drawListener) }
+        }
     }
 
     // The surface owns its WebView: destroy it as soon as it leaves composition.

@@ -6,7 +6,9 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.view.View
 import android.view.ViewGroup
+import android.view.ViewTreeObserver
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import com.crestide.core.platform.KeyboardHelper
@@ -42,6 +44,7 @@ import com.crestide.runtime.NativeTerminalClient
 import com.crestide.runtime.RootfsManager
 import com.crestide.runtime.TerminalService
 import com.crestide.runtime.TerminalSessionManager
+import com.crestide.ui.components.TermFlashDiag
 import com.crestide.ui.theme.LocalCrestColors
 
 /**
@@ -284,6 +287,8 @@ fun TerminalScreen(
                                         client.terminalView = terminalViewRef
                                         terminalViewRef?.setTerminalViewClient(client)
                                         terminalViewRef?.attachSession(session)
+                                        // TEMP DIAGNOSTIC (Layer 5)
+                                        TermFlashDiag.logAlways("terminal attachSession (restart)")
                                         terminalViewRef?.requestFocus()
                                         showKeyboard()
                                     }
@@ -397,6 +402,8 @@ fun TerminalScreen(
                         existingClient.terminalView = view
                         view.setTerminalViewClient(existingClient)
                         view.attachSession(existingSession)
+                        // TEMP DIAGNOSTIC (Layer 5)
+                        TermFlashDiag.logAlways("terminal attachSession (existing)")
                         view.requestFocus()
                     }
 
@@ -423,6 +430,8 @@ fun TerminalScreen(
                                 client.terminalView = view
                                 view.setTerminalViewClient(client)
                                 view.attachSession(session)
+                                // TEMP DIAGNOSTIC (Layer 5)
+                                TermFlashDiag.logAlways("terminal attachSession (callback)")
 
                                 view.requestFocus()
                                 showKeyboard()
@@ -445,6 +454,23 @@ fun TerminalScreen(
                     trackColor = colors.background
                 )
             }
+        }
+    }
+
+    // TEMP DIAGNOSTIC (Layer 5): passive size/first-draw logging only; removed after analysis.
+    DisposableEffect(terminalViewRef) {
+        val view = terminalViewRef
+        val layoutListener = View.OnLayoutChangeListener { _, l, t, r, b, ol, ot, orr, ob ->
+            TermFlashDiag.onTerminalSize(r - l, b - t, orr - ol, ob - ot)
+        }
+        val drawListener = ViewTreeObserver.OnDrawListener {
+            TermFlashDiag.onFirstDraw("terminalView")
+        }
+        view?.addOnLayoutChangeListener(layoutListener)
+        view?.viewTreeObserver?.addOnDrawListener(drawListener)
+        onDispose {
+            view?.removeOnLayoutChangeListener(layoutListener)
+            runCatching { view?.viewTreeObserver?.removeOnDrawListener(drawListener) }
         }
     }
 
