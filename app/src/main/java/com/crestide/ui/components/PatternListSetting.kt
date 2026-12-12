@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -179,13 +180,21 @@ fun PatternListSetting(
                 }
             }
         } else {
-            // "+ Add Pattern" Button
+            // "+ Add Pattern" Button: primary action (VS Code's settings list
+            // add button is a primary Button, not secondary), following the
+            // same primary token convention as ModalDialog's DialogActionButton:
+            // button.background -> accentPrimary, hover -> pressed, white text.
+            val addInteractionSource = remember { MutableInteractionSource() }
+            val isAddPressed by addInteractionSource.collectIsPressedAsState()
             Box(
                 modifier = Modifier
                     .clip(RoundedCornerShape(3.dp))
-                    .background(colors.buttonSecondaryBg)
-                    .border(1.dp, colors.buttonSecondaryBorder, RoundedCornerShape(3.dp))
-                    .clickable { isAdding = true }
+                    .background(if (isAddPressed) colors.accentPrimaryPressed else colors.accentPrimary)
+                    .border(1.dp, Color.Transparent, RoundedCornerShape(3.dp))
+                    .clickable(
+                        interactionSource = addInteractionSource,
+                        indication = null
+                    ) { isAdding = true }
                     .padding(horizontal = 10.dp, vertical = 6.dp)
             ) {
                 Row(
@@ -195,14 +204,14 @@ fun PatternListSetting(
                     Icon(
                         imageVector = CrestIcons.Plus,
                         contentDescription = null,
-                        tint = colors.textActive,
+                        tint = Color.White,
                         modifier = Modifier.size(13.dp)
                     )
                     Text(
                         text = "Add Pattern",
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Medium,
-                        color = colors.textActive
+                        color = Color.White
                     )
                 }
             }
