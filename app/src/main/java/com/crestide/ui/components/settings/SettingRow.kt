@@ -12,8 +12,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.ExperimentalTextApi
+import androidx.compose.ui.text.LocalTextStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -32,6 +38,7 @@ import com.crestide.ui.theme.LocalCrestColors
 /**
  * Individual VS Code-style setting item row with modified indicator, context menu, and control.
  */
+@OptIn(ExperimentalTextApi::class)
 @Composable
 internal fun SettingRow(
     definition: SettingDefinition,
@@ -44,6 +51,31 @@ internal fun SettingRow(
     val colors = LocalCrestColors.current
     val context = LocalContext.current
     var showActionMenu by remember { mutableStateOf(false) }
+
+    // Styles mirror the title/key Text parameters below; used only to measure
+    // their natural single-line widths for the header allocation. Measuring
+    // with the current density makes the widths respect fontScale. Merging
+    // LocalTextStyle mirrors how Material3 Text resolves its effective style
+    // (explicit parameters win, unset ones inherit e.g. letterSpacing), so
+    // measured widths match rendered widths. Measurement-side only: the
+    // rendered Text calls below are unchanged.
+    val textMeasurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val localTextStyle = LocalTextStyle.current
+    val titleTextStyle = localTextStyle.merge(
+        TextStyle(
+            color = colors.headerForeground,
+            fontSize = 13.5.sp,
+            fontWeight = FontWeight.SemiBold
+        )
+    )
+    val keyTextStyle = localTextStyle.merge(
+        TextStyle(
+            color = colors.textSecondary,
+            fontFamily = FontFamily.Monospace,
+            fontSize = 11.sp
+        )
+    )
 
     Column(
         modifier = Modifier
@@ -69,93 +101,122 @@ internal fun SettingRow(
                     .weight(1f)
                     .padding(end = 14.dp)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    // Cap + single-line ellipsis: an unbounded title (e.g. the
-                    // generated "Editor: Guides: Highlight Active Indentation")
-                    // otherwise consumes the whole row and starves the
-                    // three-dots button measured after it.
-                    Text(
-                        text = definition.title,
-                        color = colors.headerForeground,
-                        fontSize = 13.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.widthIn(max = 200.dp)
-                    )
+                // Allocate the header width explicitly (Layer 2 contract):
+                // reserve the 24.dp button and two 8.dp gaps first, then let
+                // the title use its natural width while guaranteeing the key
+                // a 35% visibility floor. The spacer below is the only
+                // weighted child in this row, so it absorbs all surplus
+                // (always >= the 8.dp minimum gap) and keeps the button
+                // pinned to the row's end edge at any width/fontScale.
+                BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                    val titleNaturalWidth = with(density) {
+                        textMeasurer.measure(
+                            text = AnnotatedString(definition.title),
+                            style = titleTextStyle,
+                            overflow = TextOverflow.Clip,
+                            softWrap = false,
+                            maxLines = 1
+                        ).size.width.toDp()
+                    }
+                    val keyNaturalWidth = with(density) {
+                        textMeasurer.measure(
+                            text = AnnotatedString(definition.key),
+                            style = keyTextStyle,
+                            overflow = TextOverflow.Clip,
+                            softWrap = false,
+                            maxLines = 1
+                        ).size.width.toDp()
+                    }
 
-                    Spacer(modifier = Modifier.width(8.dp))
+                    val textBudget = (maxWidth - 24.dp - 8.dp - 8.dp).coerceAtLeast(0.dp)
+                    val keyFloorWidth = minOf(keyNaturalWidth, textBudget * 0.35f)
+                    val titleAllocWidth =
+                        minOf(titleNaturalWidth, (textBudget - keyFloorWidth).coerceAtLeast(0.dp))
+                    val keyAllocWidth =
+                        minOf(keyNaturalWidth, (textBudget - titleAllocWidth).coerceAtLeast(0.dp))
 
-                    // Weighted so the long monospace key ellipsizes within the
-                    // leftover space instead of pushing the button out.
-                    Text(
-                        text = definition.key,
-                        color = colors.textSecondary,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 11.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(2f, fill = false)
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = definition.title,
+                            color = colors.headerForeground,
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.widthIn(max = titleAllocWidth)
+                        )
 
-                    Spacer(modifier = Modifier.weight(1f))
+                        Spacer(modifier = Modifier.width(8.dp))
 
-                    Box {
-                        IconButton(
-                            onClick = { showActionMenu = true },
-                            modifier = Modifier.size(24.dp)
-                        ) {
-                            Icon(
-                                imageVector = if (isModified) CrestIcons.RotateCcw else CrestIcons.Ellipsis,
-                                contentDescription = if (isModified) "Reset Setting" else "More",
-                                tint = when {
-                                    isModified -> colors.accentPrimary
-                                    showActionMenu -> colors.textActive
-                                    else -> colors.textSecondary
-                                },
-                                modifier = Modifier
-                                    .menuTriggerHighlight(showActionMenu)
-                                    .size(15.dp)
-                            )
-                        }
+                        Text(
+                            text = definition.key,
+                            color = colors.textSecondary,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.widthIn(max = keyAllocWidth)
+                        )
 
-                        ContextMenu(
-                            expanded = showActionMenu,
-                            onDismissRequest = { showActionMenu = false }
-                        ) {
-                            if (isModified) {
+                        Spacer(modifier = Modifier.weight(1f))
+
+                        Box {
+                            IconButton(
+                                onClick = { showActionMenu = true },
+                                modifier = Modifier.size(24.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (isModified) CrestIcons.RotateCcw else CrestIcons.Ellipsis,
+                                    contentDescription = if (isModified) "Reset Setting" else "More",
+                                    tint = when {
+                                        isModified -> colors.accentPrimary
+                                        showActionMenu -> colors.textActive
+                                        else -> colors.textSecondary
+                                    },
+                                    modifier = Modifier
+                                        .menuTriggerHighlight(showActionMenu)
+                                        .size(15.dp)
+                                )
+                            }
+
+                            ContextMenu(
+                                expanded = showActionMenu,
+                                onDismissRequest = { showActionMenu = false }
+                            ) {
+                                if (isModified) {
+                                    ContextMenuItem(
+                                        text = "Reset Setting",
+                                        icon = CrestIcons.RotateCcw,
+                                        onClick = {
+                                            showActionMenu = false
+                                            onReset()
+                                        }
+                                    )
+                                    ContextMenuSeparator()
+                                }
                                 ContextMenuItem(
-                                    text = "Reset Setting",
-                                    icon = CrestIcons.RotateCcw,
+                                    text = "Copy Setting ID",
+                                    icon = CrestIcons.Copy,
                                     onClick = {
                                         showActionMenu = false
-                                        onReset()
+                                        ClipboardHelper.copyText(context, definition.key, "setting-id")
+                                        Toast.makeText(context, "Copied: ${definition.key}", Toast.LENGTH_SHORT).show()
                                     }
                                 )
-                                ContextMenuSeparator()
+                                ContextMenuItem(
+                                    text = "Copy as JSON",
+                                    icon = CrestIcons.Code,
+                                    onClick = {
+                                        showActionMenu = false
+                                        val jsonSnippet = "\"${definition.key}\": ${if (currentValue is String) "\"$currentValue\"" else currentValue}"
+                                        ClipboardHelper.copyText(context, jsonSnippet, "setting-json")
+                                        Toast.makeText(context, "Copied JSON snippet", Toast.LENGTH_SHORT).show()
+                                    }
+                                )
                             }
-                            ContextMenuItem(
-                                text = "Copy Setting ID",
-                                icon = CrestIcons.Copy,
-                                onClick = {
-                                    showActionMenu = false
-                                    ClipboardHelper.copyText(context, definition.key, "setting-id")
-                                    Toast.makeText(context, "Copied: ${definition.key}", Toast.LENGTH_SHORT).show()
-                                }
-                            )
-                            ContextMenuItem(
-                                text = "Copy as JSON",
-                                icon = CrestIcons.Code,
-                                onClick = {
-                                    showActionMenu = false
-                                    val jsonSnippet = "\"${definition.key}\": ${if (currentValue is String) "\"$currentValue\"" else currentValue}"
-                                    ClipboardHelper.copyText(context, jsonSnippet, "setting-json")
-                                    Toast.makeText(context, "Copied JSON snippet", Toast.LENGTH_SHORT).show()
-                                }
-                            )
                         }
                     }
                 }
