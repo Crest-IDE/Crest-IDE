@@ -73,22 +73,32 @@ internal fun SettingRow(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    // Cap + single-line ellipsis: an unbounded title (e.g. the
+                    // generated "Editor: Guides: Highlight Active Indentation")
+                    // otherwise consumes the whole row and starves the
+                    // three-dots button measured after it.
                     Text(
                         text = definition.title,
                         color = colors.headerForeground,
                         fontSize = 13.5.sp,
-                        fontWeight = FontWeight.SemiBold
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.widthIn(max = 200.dp)
                     )
 
                     Spacer(modifier = Modifier.width(8.dp))
 
+                    // Weighted so the long monospace key ellipsizes within the
+                    // leftover space instead of pushing the button out.
                     Text(
                         text = definition.key,
                         color = colors.textSecondary,
                         fontFamily = FontFamily.Monospace,
                         fontSize = 11.sp,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(2f, fill = false)
                     )
 
                     Spacer(modifier = Modifier.weight(1f))
