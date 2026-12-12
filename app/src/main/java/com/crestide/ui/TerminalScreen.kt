@@ -78,6 +78,7 @@ fun TerminalScreen(
 
     // State for VS Code Splitter & Maximize
     var panelHeightFraction by remember { mutableFloatStateOf(0.40f) } // Exact VS Code 40% default!
+    var isSplitterDragging by remember { mutableStateOf(false) }
     val minHeight = 77.dp // Exact VS Code 77px min height
     val density = LocalDensity.current
     val totalHeightPx = with(density) { totalContainerHeight.toPx() }
@@ -155,7 +156,10 @@ fun TerminalScreen(
                 .background(colors.background)
                 .pointerInput(totalHeightPx) {
                     detectVerticalDragGestures(
+                        onDragStart = { isSplitterDragging = true },
+                        onDragCancel = { isSplitterDragging = false },
                         onDragEnd = {
+                            isSplitterDragging = false
                             // VS Code Snapping Engine:
                             if (panelHeightFraction >= 0.80f) {
                                 // Snap to Top: Maximize panel!
@@ -196,12 +200,16 @@ fun TerminalScreen(
                     .background(colors.rowDivider)
                     .align(Alignment.TopCenter)
             )
-            // Subtle centered grab pill
+            // Subtle centered grab pill (brightens to the sash drag color while dragging)
             Box(
                 modifier = Modifier
                     .width(36.dp)
                     .height(3.dp)
-                    .background(colors.textSecondary.copy(alpha = 0.65f), RoundedCornerShape(1.5.dp))
+                    .background(
+                        if (isSplitterDragging) colors.sashHoverBorder
+                        else colors.textSecondary.copy(alpha = 0.65f),
+                        RoundedCornerShape(1.5.dp)
+                    )
             )
         }
 
