@@ -6,6 +6,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -64,6 +65,7 @@ fun ExplorerPane(
     var contextMenuFromButton by remember { mutableStateOf(false) }
     var showEmptyAreaMenu by remember { mutableStateOf(false) }
     var inlineOpState by remember { mutableStateOf<InlineOpState?>(null) }
+    val explorerListState = rememberLazyListState()
     val density = LocalDensity.current
     var touchOffset by remember { mutableStateOf(DpOffset.Zero) }
     var emptyPressPos by remember { mutableStateOf(IntOffset.Zero) }
@@ -194,7 +196,23 @@ fun ExplorerPane(
                 buildExplorerRowItems(visibleFiles, inlineOpState)
             }
 
+            // LazyColumn only composes visible items, and the inline create/rename
+            // row can land below the fold (deep folder, many root folders expanded,
+            // viewport shrunk by the Open Editors/Outline sections). Without this
+            // scroll the row is never composed, so its focus request never runs and
+            // tapping New File / Rename appears to do nothing. Scrolling to the top
+            // also keeps the row clear of the soft keyboard (window is adjustNothing).
+            LaunchedEffect(inlineOpState, explorerRowItems) {
+                val inlineIndex = explorerRowItems.indexOfFirst {
+                    it is ExplorerRowItem.InlineCreate || it is ExplorerRowItem.InlineRename
+                }
+                if (inlineIndex >= 0) {
+                    explorerListState.scrollToItem(inlineIndex)
+                }
+            }
+
             LazyColumn(
+                state = explorerListState,
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
@@ -462,12 +480,23 @@ private fun OpenEditorsSection(
         )
 
         if (!isCollapsed) {
-            openTabs.forEach { tab ->
-                OpenEditorRow(
-                    tab = tab,
-                    isActive = tab.id == activeTabId,
-                    onClick = { onEditorClick(tab) }
-                )
+            // Capped, scrollable list: an unbounded Column here grows by 32dp per
+            // open tab and, being measured before the weighted file tree, can
+            // squeeze the tree (and the inline create/rename rows inside it) to
+            // zero height once enough files are open.
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 160.dp)
+                    .padding(vertical = 2.dp)
+            ) {
+                items(openTabs, key = { it.id }) { tab ->
+                    OpenEditorRow(
+                        tab = tab,
+                        isActive = tab.id == activeTabId,
+                        onClick = { onEditorClick(tab) }
+                    )
+                }
             }
         }
     }

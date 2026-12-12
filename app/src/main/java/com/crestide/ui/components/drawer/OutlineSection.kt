@@ -88,7 +88,9 @@ fun OutlineSection(
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 240.dp)
+                        // Keep the bottom section bounded so it cannot starve the
+                        // weighted file tree above it of height.
+                        .heightIn(max = 160.dp)
                         .padding(vertical = 2.dp)
                 ) {
                     items(
