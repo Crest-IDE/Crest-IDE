@@ -175,6 +175,58 @@ class SettingsManagerTest {
     }
 
     @Test
+    fun extensionThemeIdAcceptedBySetAndPersisted() {
+        val sm = manager()
+
+        sm.set(SettingsManager.KEY_EDITOR_THEME, "github-dark")
+
+        assertEquals("github-dark", sm.get<String>(SettingsManager.KEY_EDITOR_THEME))
+        val persisted = JSONObject(settingsFile().readText())
+        assertEquals("github-dark", persisted.getString(SettingsManager.KEY_EDITOR_THEME))
+    }
+
+    @Test
+    fun existingExtensionThemeSurvivesLoad() {
+        settingsFile().writeText(
+            JSONObject()
+                .put(SettingsManager.KEY_EDITOR_THEME, "github-dark")
+                .put(SettingsManager.KEY_EDITOR_FONT_SIZE, 20)
+                .toString()
+        )
+        val sm = manager()
+
+        assertEquals("github-dark", sm.get<String>(SettingsManager.KEY_EDITOR_THEME))
+        assertEquals(20, sm.get<Int>(SettingsManager.KEY_EDITOR_FONT_SIZE))
+    }
+
+    @Test
+    fun extensionThemeSurvivesSchemaReplacement() {
+        val sm = manager()
+        sm.set(SettingsManager.KEY_EDITOR_THEME, "github-dark")
+        assertEquals("github-dark", sm.get<String>(SettingsManager.KEY_EDITOR_THEME))
+
+        assertTrue(sm.replaceEditorDefinitions(mythicSchemaJson()))
+
+        assertEquals("github-dark", sm.get<String>(SettingsManager.KEY_EDITOR_THEME))
+        val persisted = JSONObject(settingsFile().readText())
+        assertEquals("github-dark", persisted.getString(SettingsManager.KEY_EDITOR_THEME))
+    }
+
+    @Test
+    fun invalidEnumValuesStillRejected() {
+        val sm = manager()
+        assertTrue(sm.replaceEditorDefinitions(mythicSchemaJson()))
+
+        // Other enum settings keep strict validation.
+        sm.set(SettingsManager.KEY_EDITOR_WORD_WRAP, "bogus")
+        assertEquals("off", sm.get<String>(SettingsManager.KEY_EDITOR_WORD_WRAP))
+
+        // Empty theme id is rejected (non-empty required).
+        sm.set(SettingsManager.KEY_EDITOR_THEME, "")
+        assertEquals("vs-dark", sm.get<String>(SettingsManager.KEY_EDITOR_THEME))
+    }
+
+    @Test
     fun concurrentMergeAndSetsStayConsistent() {
         val sm = manager()
         val errors = java.util.Collections.synchronizedList(mutableListOf<Throwable>())

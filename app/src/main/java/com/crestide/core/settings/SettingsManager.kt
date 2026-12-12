@@ -370,7 +370,12 @@ class SettingsManager internal constructor(
                 }
                 intValue
             }
-            SettingType.ENUM -> (value as? String)?.takeIf { it in def.options }
+            SettingType.ENUM -> (value as? String)?.takeIf {
+                // Theme IDs are owned by ThemeRegistry (built-ins +
+                // extension-contributed themes), not the baked enum options;
+                // accept any non-empty ID and let resolve() fall back safely.
+                if (def.key == KEY_EDITOR_THEME) it.isNotEmpty() else it in def.options
+            }
             SettingType.STRING -> (value as? String)?.takeIf {
                 def.key != KEY_EDITOR_FONT_FAMILY || it.isNotEmpty()
             }
