@@ -8,7 +8,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -58,16 +57,18 @@ data class OutlineSymbolEntry(
 fun OutlineSection(
     symbols: List<OutlineSymbolEntry> = emptyList(),
     onSymbolSelect: (OutlineSymbolEntry) -> Unit = {},
+    isCollapsed: Boolean = true,
+    onToggleCollapse: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    // rememberSaveable: survives the drawer content leaving composition on close.
-    var isCollapsed by rememberSaveable { mutableStateOf(false) }
+    // Collapse state is owned by the caller (ViewModel-persisted); default
+    // matches VS Code, where OUTLINE starts collapsed.
 
     Column(modifier = modifier.fillMaxWidth()) {
         ExplorerSectionHeader(
             title = "OUTLINE",
             isCollapsed = isCollapsed,
-            onToggleCollapse = { isCollapsed = !isCollapsed }
+            onToggleCollapse = onToggleCollapse
         )
 
         if (!isCollapsed) {

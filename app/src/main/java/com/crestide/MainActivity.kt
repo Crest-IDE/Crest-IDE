@@ -59,6 +59,7 @@ import com.crestide.ui.AdoptionPlan
 import com.crestide.ui.PaneKeyRouting
 import com.crestide.ui.SplitSash
 import com.crestide.ui.MainViewModel
+import com.crestide.workspace.WorkspaceStateStore
 import com.crestide.ui.TerminalScreen
 import com.crestide.ui.ExtensionsScreen
 import com.crestide.ui.SettingsScreen
@@ -118,6 +119,9 @@ class MainActivity : ComponentActivity() {
 
     private lateinit var rootfsManager: RootfsManager
     private lateinit var settingsManager: SettingsManager
+
+    /** The single workspace UI-state store instance for this process (created in onCreate). */
+    private lateinit var workspaceStateStore: WorkspaceStateStore
     private var webView: WebView? = null
     /**
      * The live editor surface per pane id.
@@ -250,9 +254,16 @@ class MainActivity : ComponentActivity() {
 
         rootfsManager = RootfsManager(this)
         settingsManager = SettingsManager(applicationContext)
+        workspaceStateStore = WorkspaceStateStore(applicationContext)
 
-        // Pre-warm workspace loading immediately on app launch so file tree is ready before Compose renders
+        // Pre-warm workspace loading immediately on app launch so file tree is ready before Compose renders.
+        // Restoration MUST run before loadWorkspace(): its auto-open step checks
+        // for existing tabs, and persistence collectors start inside restore.
         val initialViewModel = androidx.lifecycle.ViewModelProvider(this)[MainViewModel::class.java]
+        initialViewModel.initWorkspaceState(
+            workspaceStateStore,
+            WorkspaceManager.getWorkspaceDir(applicationContext)
+        )
         initialViewModel.loadWorkspace(applicationContext)
         initialViewModel.initAutoSave(settingsManager)
 
@@ -443,6 +454,8 @@ class MainActivity : ComponentActivity() {
                 val openTabs by viewModel.openTabs.collectAsState()
                 val activeTabId by viewModel.activeTabId.collectAsState()
                 val activeLanguage by viewModel.activeLanguage.collectAsState()
+                val explorerState by viewModel.explorerState.collectAsState()
+                val workspaceTreeLoaded by viewModel.workspaceTreeLoaded.collectAsState()
 
                 LaunchedEffect(activePaneId, panes) {
                     // Route to the *focused* pane only. The old `?: paneWebViews[0]`
@@ -500,6 +513,7 @@ class MainActivity : ComponentActivity() {
                         if (event == Lifecycle.Event.ON_PAUSE) {
                             viewModel.autoSaveActiveDirtyTab(context, webView)
                             viewModel.onWindowFocusLost()
+                            viewModel.flushWorkspaceState()
                         }
                     }
                     lifecycleOwner.lifecycle.addObserver(observer)
@@ -750,6 +764,17 @@ class MainActivity : ComponentActivity() {
                                 activeTabId = activeTabId,
                                 workspaceDir = workspaceDir,
                                 fileClipboard = fileClipboard,
+                                explorerState = explorerState,
+                                workspaceTreeLoaded = workspaceTreeLoaded,
+                                onExplorerStateChange = { transform ->
+                                    viewModel.updateExplorerState(transform)
+                                },
+                                onTreeScrollChanged = { index, offset ->
+                                    viewModel.updateTreeScroll(index, offset)
+                                },
+                                onConsumeTreeScrollRestore = { inlineActive ->
+                                    viewModel.consumeTreeScrollRestore(inlineActive)
+                                },
                                 onFileSelect = { item ->
                                     scope.launch {
                                         drawerState.close()

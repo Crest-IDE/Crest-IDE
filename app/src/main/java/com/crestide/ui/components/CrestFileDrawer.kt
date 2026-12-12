@@ -3,7 +3,6 @@ package com.crestide.ui.components
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -11,6 +10,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.unit.dp
 import com.crestide.core.model.FileTypeRegistry
+import com.crestide.ui.ExplorerUiState
 import com.crestide.ui.components.drawer.*
 import com.crestide.ui.theme.LocalCrestColors
 import java.io.File
@@ -70,11 +70,16 @@ fun CrestFileDrawer(
     onExtensionsClick: () -> Unit = {},
     onTerminalClick: () -> Unit = {},
     onSettingsClick: () -> Unit = {},
-    onCloseDrawer: () -> Unit = {}
+    onCloseDrawer: () -> Unit = {},
+    explorerState: ExplorerUiState = ExplorerUiState(),
+    workspaceTreeLoaded: Boolean = false,
+    onExplorerStateChange: ((ExplorerUiState) -> ExplorerUiState) -> Unit = {},
+    onTreeScrollChanged: (index: Int, offset: Int) -> Unit = { _, _ -> },
+    onConsumeTreeScrollRestore: (inlineActive: Boolean) -> Pair<Int, Int>? = { null }
 ) {
-    // rememberSaveable: drawer content leaves composition on close, plain
-    // remember would reset the selected pane back to EXPLORER on every reopen.
-    var activeView by rememberSaveable { mutableStateOf(SideBarView.EXPLORER) }
+    // Selected pane is owned by the ViewModel's persisted explorer state
+    // (survives drawer close/reopen, config change, and cold restart).
+    val activeView = explorerState.activeView
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
 
@@ -92,7 +97,7 @@ fun CrestFileDrawer(
             onViewSelect = { view ->
                 focusManager.clearFocus()
                 keyboardController?.hide()
-                activeView = view
+                onExplorerStateChange { it.copy(activeView = view) }
             },
             onExtensionsClick = {
                 focusManager.clearFocus()
@@ -129,6 +134,11 @@ fun CrestFileDrawer(
                         activeTabId = activeTabId,
                         workspaceDir = workspaceDir,
                         fileClipboard = fileClipboard,
+                        explorerState = explorerState,
+                        workspaceTreeLoaded = workspaceTreeLoaded,
+                        onExplorerStateChange = onExplorerStateChange,
+                        onTreeScrollChanged = onTreeScrollChanged,
+                        onConsumeTreeScrollRestore = onConsumeTreeScrollRestore,
                         onFileSelect = onFileSelect,
                         onSymbolSelect = onSymbolSelect,
                         onCreateItem = onCreateItem,

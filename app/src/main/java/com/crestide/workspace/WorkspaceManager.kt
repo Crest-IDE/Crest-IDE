@@ -6,6 +6,7 @@ import com.crestide.ui.components.FileTreeItem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.security.MessageDigest
 
 object WorkspaceManager {
 
@@ -26,6 +27,28 @@ object WorkspaceManager {
         }
         return workspace
     }
+
+    /**
+     * Stable per-workspace id derived from the workspace's canonical path.
+     * Today there is a single fixed workspace (`filesDir/workspace`), so this
+     * is constant; it partitions storage correctly if multiple workspaces are
+     * ever supported (mirrors VS Code's per-workspace storage directories).
+     */
+    fun getWorkspaceId(workspaceDir: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+            .digest(workspaceDir.canonicalPath.toByteArray(Charsets.UTF_8))
+        return digest.joinToString("") { "%02x".format(it) }.take(16)
+    }
+
+    /** App-private storage directory scoped to [getWorkspaceDir] (outside the user-visible tree). */
+    fun getWorkspaceStorageDir(context: Context): File {
+        val dir = File(context.filesDir, "workspace-storage/${getWorkspaceId(getWorkspaceDir(context))}")
+        return dir.apply { mkdirs() }
+    }
+
+    /** File holding persisted Explorer/window UI state for the current workspace. */
+    fun getWorkspaceStateFile(context: Context): File =
+        File(getWorkspaceStorageDir(context), "ui-state.json")
 
     private fun ensureStarterFiles(workspace: File) {
         val starterFiles = mapOf(

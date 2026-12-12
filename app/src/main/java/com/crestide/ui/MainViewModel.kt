@@ -9,9 +9,13 @@ import com.crestide.editor.MythicBridge
 import com.crestide.ui.components.CrestTabItem
 import com.crestide.ui.components.FileClipboardItem
 import com.crestide.ui.components.FileTreeItem
+import com.crestide.ui.components.SideBarView
+import com.crestide.workspace.ExplorerSnapshot
+import com.crestide.workspace.PaneSnapshot
 import com.crestide.workspace.ProjectFileIndex
 import com.crestide.workspace.WorkspaceManager
 import com.crestide.workspace.WorkspaceFileWatcher
+import com.crestide.workspace.WorkspaceStateStore
 import com.crestide.core.settings.SettingsManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -37,6 +41,22 @@ data class EditorPaneState(
     val editorGeneration: Int = 0
 )
 
+/**
+ * Persisted Explorer drawer state (runtime form: absolute paths, the same
+ * form [FileTreeItem.path] uses). Mirrored to disk as workspace-relative
+ * paths by [WorkspaceStateStore]; this flow is the runtime truth.
+ */
+data class ExplorerUiState(
+    val activeView: SideBarView = SideBarView.EXPLORER,
+    val projectCollapsed: Boolean = false,
+    val openEditorsCollapsed: Boolean = false,
+    val outlineCollapsed: Boolean = true,
+    val expandedPaths: Set<String> = emptySet(),
+    val activeFolderPath: String? = null,
+    val treeScrollIndex: Int = 0,
+    val treeScrollOffset: Int = 0
+)
+
 class MainViewModel : ViewModel() {
 
     val projectFileIndex = ProjectFileIndex()
@@ -58,6 +78,23 @@ class MainViewModel : ViewModel() {
 
     private val _activeLanguage = MutableStateFlow("javascript")
     val activeLanguage: StateFlow<String> = _activeLanguage.asStateFlow()
+
+    // =========================================================================
+    // WORKSPACE UI PERSISTENCE (disk sidecar owned via initWorkspaceState)
+    // =========================================================================
+
+    private var workspaceStateStore: WorkspaceStateStore? = null
+    private var workspaceStateInitialized = false
+    private var persistPanesDebounceJob: Job? = null
+    private var persistScrollJob: Job? = null
+    private var treeScrollRestorePending = false
+
+    private val _explorerState = MutableStateFlow(ExplorerUiState())
+    val explorerState: StateFlow<ExplorerUiState> = _explorerState.asStateFlow()
+
+    /** True once the full recursive tree list (not the root fast-path) is published. */
+    private val _workspaceTreeLoaded = MutableStateFlow(false)
+    val workspaceTreeLoaded: StateFlow<Boolean> = _workspaceTreeLoaded.asStateFlow()
 
     // =========================================================================
     // SHARED DOCUMENT STATE (split-pane safety)
@@ -397,6 +434,7 @@ class MainViewModel : ViewModel() {
             // 4. Background recursive tree loading for subfolders
             val fullItems = WorkspaceManager.listFilesRecursively(workspaceDir, 0, filesExclude, workspaceDir, showHiddenFiles = showHiddenFiles)
             _fileTreeItems.value = fullItems
+            _workspaceTreeLoaded.value = true
         }
     }
 
@@ -519,7 +557,149 @@ class MainViewModel : ViewModel() {
             }
 
             _fileTreeItems.value = WorkspaceManager.listFilesRecursively(workspaceDir, 0, filesExclude, workspaceDir, showHiddenFiles = showHiddenFiles)
+            _workspaceTreeLoaded.value = true
         }
+    }
+
+    // =========================================================================
+    // WORKSPACE UI PERSISTENCE
+    // Restoration is STATE-ONLY: it must never call openFile(). Restored pane
+    // documents are opened by the existing WebView-ready hooks from pane
+    // state; non-active tabs load lazily on activation through openFile's
+    // normal disk-read + buffer-guard path (dirty buffers are not persisted
+    // and keep today's exact behavior). Persistence collectors start only
+    // AFTER restoration so defaults can never overwrite stored state.
+    // Must be called BEFORE loadWorkspace() (its auto-open step checks tabs).
+    // =========================================================================
+
+    fun initWorkspaceState(store: WorkspaceStateStore, workspaceDir: File) {
+        if (workspaceStateInitialized) return
+        workspaceStateInitialized = true
+        workspaceStateStore = store
+        val snapshot = store.snapshot()
+        val rootAbs = workspaceDir.absolutePath
+
+        val restoredPanes = WorkspaceStateStore.restorePanes(snapshot.panes, rootAbs) { File(it).isFile }
+        if (restoredPanes.isNotEmpty()) {
+            _panes.value = restoredPanes.mapIndexed { index, pane ->
+                EditorPaneState(
+                    id = index,
+                    tabs = pane.tabs.map { CrestTabItem(id = it, title = File(it).name) },
+                    activeTabId = pane.activeTabId,
+                    activeLanguage = if (pane.activeTabId.isNotEmpty()) {
+                        WorkspaceManager.detectLanguage(File(pane.activeTabId).name)
+                    } else "-",
+                    // Fresh secondary surface gets a fresh generation, like splitEditor.
+                    editorGeneration = if (index == 0) 0 else ++editorGenerationCounter
+                )
+            }
+            _activePaneId.value = if (_panes.value.any { it.id == snapshot.activePaneId }) {
+                snapshot.activePaneId
+            } else {
+                _panes.value.first().id
+            }
+            syncLegacyFlowsFromActivePane()
+        }
+
+        _explorerState.value = ExplorerUiState(
+            activeView = runCatching { SideBarView.valueOf(snapshot.activeView) }
+                .getOrDefault(SideBarView.EXPLORER),
+            projectCollapsed = snapshot.projectCollapsed,
+            openEditorsCollapsed = snapshot.openEditorsCollapsed,
+            outlineCollapsed = snapshot.outlineCollapsed,
+            expandedPaths = snapshot.expandedPaths
+                .mapNotNull { WorkspaceStateStore.absolutize(it, rootAbs) }
+                .filter { File(it).isDirectory }
+                .toSet(),
+            activeFolderPath = snapshot.activeFolderPath
+                ?.let { WorkspaceStateStore.absolutize(it, rootAbs) }
+                ?.takeIf { File(it).isDirectory },
+            treeScrollIndex = snapshot.treeScrollIndex,
+            treeScrollOffset = snapshot.treeScrollOffset
+        )
+        treeScrollRestorePending = snapshot.treeScrollIndex > 0 || snapshot.treeScrollOffset > 0
+
+        launchPersistCollectors(store)
+    }
+
+    private fun launchPersistCollectors(store: WorkspaceStateStore) {
+        viewModelScope.launch { _panes.collect { schedulePersistPanes(store) } }
+        viewModelScope.launch { _activePaneId.collect { schedulePersistPanes(store) } }
+    }
+
+    private fun schedulePersistPanes(store: WorkspaceStateStore) {
+        persistPanesDebounceJob?.cancel()
+        persistPanesDebounceJob = viewModelScope.launch {
+            delay(250)
+            savePanesNow(store)
+        }
+    }
+
+    /** Reads CURRENT pane state at write time (never a collector-captured snapshot). */
+    private fun savePanesNow(store: WorkspaceStateStore) {
+        val snapshots = _panes.value.map { pane ->
+            PaneSnapshot(
+                tabs = pane.tabs.mapNotNull { store.relativize(it.id) },
+                activeTabId = store.relativize(pane.activeTabId) ?: ""
+            )
+        }
+        store.savePanes(snapshots, _activePaneId.value)
+    }
+
+    fun updateExplorerState(transform: (ExplorerUiState) -> ExplorerUiState) {
+        val next = transform(_explorerState.value)
+        if (next == _explorerState.value) return
+        _explorerState.value = next
+        persistExplorerState(next)
+    }
+
+    fun updateTreeScroll(index: Int, offset: Int) {
+        val current = _explorerState.value
+        if (current.treeScrollIndex == index && current.treeScrollOffset == offset) return
+        _explorerState.value = current.copy(treeScrollIndex = index, treeScrollOffset = offset)
+        persistScrollJob?.cancel()
+        persistScrollJob = viewModelScope.launch {
+            delay(400)
+            persistExplorerState(_explorerState.value)
+        }
+    }
+
+    private fun persistExplorerState(state: ExplorerUiState) {
+        val store = workspaceStateStore ?: return
+        store.saveExplorer(
+            ExplorerSnapshot(
+                activeView = state.activeView.name,
+                projectCollapsed = state.projectCollapsed,
+                openEditorsCollapsed = state.openEditorsCollapsed,
+                outlineCollapsed = state.outlineCollapsed,
+                expandedPaths = state.expandedPaths.mapNotNull { store.relativize(it) },
+                activeFolderPath = state.activeFolderPath?.let { store.relativize(it) },
+                treeScrollIndex = state.treeScrollIndex,
+                treeScrollOffset = state.treeScrollOffset
+            )
+        )
+    }
+
+    /**
+     * One-shot tree-scroll restore token. Consumed (and dropped) when an
+     * inline create/rename row is active, so a later drawer reopen can never
+     * yank the scroll position away from user-driven scrolling.
+     */
+    fun consumeTreeScrollRestore(inlineActive: Boolean): Pair<Int, Int>? {
+        if (!treeScrollRestorePending) return null
+        treeScrollRestorePending = false
+        if (inlineActive) return null
+        val state = _explorerState.value
+        return state.treeScrollIndex to state.treeScrollOffset
+    }
+
+    /** Synchronous flush for ON_PAUSE: cancel pending debounces, save current state now. */
+    fun flushWorkspaceState() {
+        val store = workspaceStateStore ?: return
+        persistPanesDebounceJob?.cancel()
+        persistScrollJob?.cancel()
+        savePanesNow(store)
+        persistExplorerState(_explorerState.value)
     }
 
     private var pendingClosePaneId: Int = 0

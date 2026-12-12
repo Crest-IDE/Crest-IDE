@@ -12,7 +12,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -26,10 +25,12 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.crestide.icons.CrestIcons
+import com.crestide.ui.ExplorerUiState
 import com.crestide.ui.components.CrestTabItem
 import com.crestide.ui.components.FileClipboardItem
 import com.crestide.ui.components.FileTreeItem
 import com.crestide.ui.theme.LocalCrestColors
+import kotlinx.coroutines.flow.distinctUntilChanged
 import java.io.File
 import kotlin.math.roundToInt
 
@@ -57,14 +58,23 @@ fun ExplorerPane(
     onRefreshClick: () -> Unit = {},
     onDeleteClick: (FileTreeItem) -> Unit = {},
     onTerminalClick: () -> Unit = {},
+    explorerState: ExplorerUiState = ExplorerUiState(),
+    workspaceTreeLoaded: Boolean = false,
+    onExplorerStateChange: ((ExplorerUiState) -> ExplorerUiState) -> Unit = {},
+    onTreeScrollChanged: (index: Int, offset: Int) -> Unit = { _, _ -> },
+    onConsumeTreeScrollRestore: (inlineActive: Boolean) -> Pair<Int, Int>? = { null },
     modifier: Modifier = Modifier
 ) {
-    // rememberSaveable (not plain remember): the drawer content leaves the
-    // composition when the drawer closes, so plain remember resets these to
-    // their defaults (all sections expanded, folders collapsed) on reopen.
-    var isProjectCollapsed by rememberSaveable { mutableStateOf(false) }
-    var expandedPaths by rememberSaveable { mutableStateOf(setOf<String>()) }
-    var activeFolderTreePath by rememberSaveable { mutableStateOf<String?>(null) }
+    // Persisted drawer state is owned by the ViewModel (disk-backed via
+    // WorkspaceStateStore); these are read-only views of it. Transient state
+    // below (context menus, inline create/rename) stays local and non-persistent.
+    val isProjectCollapsed = explorerState.projectCollapsed
+    val expandedPaths = explorerState.expandedPaths
+    val activeFolderTreePath = explorerState.activeFolderPath
+
+    fun updateExpanded(expanded: Set<String>, activeFolder: String?) {
+        onExplorerStateChange { it.copy(expandedPaths = expanded, activeFolderPath = activeFolder) }
+    }
     var contextMenuItem by remember { mutableStateOf<FileTreeItem?>(null) }
     var contextMenuFromButton by remember { mutableStateOf(false) }
     var showEmptyAreaMenu by remember { mutableStateOf(false) }
@@ -76,8 +86,7 @@ fun ExplorerPane(
 
     fun startInlineCreation(isFolder: Boolean, parentPath: String? = null) {
         if (parentPath != null) {
-            expandedPaths = expandedPaths + parentPath
-            activeFolderTreePath = parentPath
+            updateExpanded(expandedPaths + parentPath, parentPath)
         }
         inlineOpState = InlineOpState.Create(isFolder, parentPath)
     }
@@ -89,8 +98,7 @@ fun ExplorerPane(
     fun handlePasteInto(item: FileTreeItem) {
         val targetDir = if (item.isDirectory) {
             if (fileClipboard?.path != item.path) {
-                expandedPaths = expandedPaths + item.path
-                activeFolderTreePath = item.path
+                updateExpanded(expandedPaths + item.path, item.path)
             }
             File(item.path)
         } else {
@@ -106,22 +114,24 @@ fun ExplorerPane(
         }
         if (item.isDirectory) {
             if (expandedPaths.contains(item.path)) {
-                expandedPaths = expandedPaths - item.path
+                val newExpanded = expandedPaths - item.path
                 val activeMatchesSubtree = activeFolderTreePath == item.path ||
                     (activeFolderTreePath != null && activeFolderTreePath!!.startsWith("${item.path}${File.separator}"))
-                if (activeMatchesSubtree) {
+                val newActiveFolder = if (activeMatchesSubtree) {
                     val parentPath = item.path.substringBeforeLast(File.separatorChar, "")
-                    activeFolderTreePath = if (parentPath.isNotEmpty() && expandedPaths.contains(parentPath)) parentPath else null
+                    if (parentPath.isNotEmpty() && newExpanded.contains(parentPath)) parentPath else null
+                } else {
+                    activeFolderTreePath
                 }
+                updateExpanded(newExpanded, newActiveFolder)
             } else {
-                expandedPaths = expandedPaths + item.path
-                activeFolderTreePath = item.path
+                updateExpanded(expandedPaths + item.path, item.path)
             }
         } else {
             onFileSelect(item)
             val parentPath = item.path.substringBeforeLast(File.separatorChar, "")
             if (parentPath.isNotEmpty() && expandedPaths.contains(parentPath)) {
-                activeFolderTreePath = parentPath
+                onExplorerStateChange { it.copy(activeFolderPath = parentPath) }
             }
         }
     }
@@ -130,7 +140,7 @@ fun ExplorerPane(
         if (activeFolderTreePath == null && activeTabId.isNotEmpty()) {
             val parentPath = activeTabId.substringBeforeLast(File.separatorChar, "")
             if (parentPath.isNotEmpty() && expandedPaths.contains(parentPath) && fileList.any { it.path == parentPath && it.isDirectory }) {
-                activeFolderTreePath = parentPath
+                onExplorerStateChange { it.copy(activeFolderPath = parentPath) }
             }
         }
     }
@@ -161,6 +171,10 @@ fun ExplorerPane(
         OpenEditorsSection(
             openTabs = openTabs,
             activeTabId = activeTabId,
+            isCollapsed = explorerState.openEditorsCollapsed,
+            onToggleCollapse = {
+                onExplorerStateChange { it.copy(openEditorsCollapsed = !it.openEditorsCollapsed) }
+            },
             onEditorClick = { tab ->
                 onFileSelect(
                     FileTreeItem(id = tab.id, name = tab.title, isDirectory = false)
@@ -171,13 +185,14 @@ fun ExplorerPane(
         ExplorerProjectHeader(
             projectName = projectName,
             isCollapsed = isProjectCollapsed,
-            onToggleCollapse = { isProjectCollapsed = !isProjectCollapsed },
+            onToggleCollapse = {
+                onExplorerStateChange { it.copy(projectCollapsed = !it.projectCollapsed) }
+            },
             onNewFile = { startInlineCreation(isFolder = false, parentPath = null) },
             onNewFolder = { startInlineCreation(isFolder = true, parentPath = null) },
             onRefresh = onRefreshClick,
             onCollapseAll = {
-                expandedPaths = emptySet()
-                activeFolderTreePath = null
+                updateExpanded(emptySet(), null)
             }
         )
 
@@ -212,6 +227,35 @@ fun ExplorerPane(
                 }
                 if (inlineIndex >= 0) {
                     explorerListState.scrollToItem(inlineIndex)
+                }
+            }
+
+            // One-shot persisted scroll restore. Gated on the FULL tree list
+            // being published (root fast-path indices differ from full-list
+            // indices) and consumed at most once per process (ViewModel-side),
+            // so drawer reopen / recomposition can never re-yank the scroll.
+            var scrollRestoreAttempted by remember { mutableStateOf(false) }
+            LaunchedEffect(workspaceTreeLoaded, explorerRowItems) {
+                if (workspaceTreeLoaded && !scrollRestoreAttempted) {
+                    scrollRestoreAttempted = true
+                    val target = onConsumeTreeScrollRestore(inlineOpState != null)
+                    if (target != null && explorerRowItems.isNotEmpty()) {
+                        val index = target.first.coerceIn(0, explorerRowItems.lastIndex)
+                        explorerListState.scrollToItem(index, target.second.coerceAtLeast(0))
+                    }
+                }
+            }
+
+            // Persist scroll position (debounced disk write in the ViewModel).
+            // Gated on the restore attempt so the initial (0,0) emission can
+            // never overwrite the stored position before it is consumed.
+            LaunchedEffect(scrollRestoreAttempted) {
+                if (!scrollRestoreAttempted) return@LaunchedEffect
+                snapshotFlow {
+                    explorerListState.firstVisibleItemIndex to
+                        explorerListState.firstVisibleItemScrollOffset
+                }.distinctUntilChanged().collect { (index, offset) ->
+                    onTreeScrollChanged(index, offset)
                 }
             }
 
@@ -358,7 +402,11 @@ fun ExplorerPane(
 
         OutlineSection(
             symbols = outlineSymbols,
-            onSymbolSelect = onSymbolSelect
+            onSymbolSelect = onSymbolSelect,
+            isCollapsed = explorerState.outlineCollapsed,
+            onToggleCollapse = {
+                onExplorerStateChange { it.copy(outlineCollapsed = !it.outlineCollapsed) }
+            }
         )
     }
 }
@@ -472,15 +520,16 @@ internal fun ExplorerSectionHeader(
 private fun OpenEditorsSection(
     openTabs: List<CrestTabItem>,
     activeTabId: String,
+    isCollapsed: Boolean,
+    onToggleCollapse: () -> Unit,
     onEditorClick: (CrestTabItem) -> Unit
 ) {
-    var isCollapsed by rememberSaveable { mutableStateOf(false) }
 
     Column(modifier = Modifier.fillMaxWidth()) {
         ExplorerSectionHeader(
             title = "OPEN EDITORS",
             isCollapsed = isCollapsed,
-            onToggleCollapse = { isCollapsed = !isCollapsed }
+            onToggleCollapse = onToggleCollapse
         )
 
         if (!isCollapsed) {
