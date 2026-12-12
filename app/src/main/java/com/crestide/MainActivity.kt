@@ -12,7 +12,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
@@ -1609,7 +1608,7 @@ class MainActivity : ComponentActivity() {
                                                             color = if (isSashDragging) colors.sashHoverBorder
                                                             else colors.editorGroupBorder,
                                                             pillColor = if (isSashDragging) colors.sashHoverBorder
-                                                            else colors.textSecondary.copy(alpha = 0.65f)
+                                                            else colors.editorGroupBorder
                                                         )
                                                         RenderSplitPane(
                                                             pane = panes[1],
@@ -1630,7 +1629,7 @@ class MainActivity : ComponentActivity() {
                                                             color = if (isSashDragging) colors.sashHoverBorder
                                                             else colors.editorGroupBorder,
                                                             pillColor = if (isSashDragging) colors.sashHoverBorder
-                                                            else colors.textSecondary.copy(alpha = 0.65f)
+                                                            else colors.editorGroupBorder
                                                         )
                                                         RenderSplitPane(
                                                             pane = panes[1],
@@ -2049,10 +2048,6 @@ private fun SashSeam(
         )
         // Center grab pill (touch affordance, same language as the terminal
         // splitter pill): draw-only, the sash slot's pointerInput still owns drags.
-        Box(
-            modifier = Modifier
-                .then(if (vertical) Modifier.width(3.dp).height(36.dp) else Modifier.width(36.dp).height(3.dp))
-                .background(pillColor, RoundedCornerShape(1.5.dp))
-        )
+        DividerGrabPill(color = pillColor, vertical = vertical)
     }
 }

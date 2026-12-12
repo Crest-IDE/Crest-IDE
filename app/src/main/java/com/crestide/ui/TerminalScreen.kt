@@ -16,7 +16,6 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -42,6 +41,7 @@ import com.crestide.runtime.NativeTerminalClient
 import com.crestide.runtime.RootfsManager
 import com.crestide.runtime.TerminalService
 import com.crestide.runtime.TerminalSessionManager
+import com.crestide.ui.components.DividerGrabPill
 import com.crestide.ui.theme.LocalCrestColors
 
 /**
@@ -201,15 +201,9 @@ fun TerminalScreen(
                     .align(Alignment.TopCenter)
             )
             // Subtle centered grab pill (brightens to the sash drag color while dragging)
-            Box(
-                modifier = Modifier
-                    .width(36.dp)
-                    .height(3.dp)
-                    .background(
-                        if (isSplitterDragging) colors.sashHoverBorder
-                        else colors.textSecondary.copy(alpha = 0.65f),
-                        RoundedCornerShape(1.5.dp)
-                    )
+            DividerGrabPill(
+                color = if (isSplitterDragging) colors.sashHoverBorder
+                else colors.editorGroupBorder
             )
         }
 
