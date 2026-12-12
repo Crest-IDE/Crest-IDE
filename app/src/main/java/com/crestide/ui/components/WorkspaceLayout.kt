@@ -126,18 +126,6 @@ fun WorkspaceLayout(
         // placement shift is needed (or safe - see the branch comment).
         val editorY = 0
 
-        // TEMP DIAGNOSTIC (Layer 5): window-gated geometry-change logging. No behavior change.
-        TermFlashDiag.logMeasure(
-            editorH = editorH,
-            termY = termY,
-            termH = term?.height ?: -1,
-            imePx = imePx,
-            targetPx = targetPx,
-            sourcePx = sourcePx,
-            animating = isAnimating,
-            terminalFocused = terminalFocused
-        )
-
         layout(w, h) {
             ed.place(0, editorY)
             if (term != null && termY != null) term.place(0, termY)

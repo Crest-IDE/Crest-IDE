@@ -528,8 +528,6 @@ class MainActivity : ComponentActivity() {
                 }
 
                 LaunchedEffect(showTerminal) {
-                    // TEMP DIAGNOSTIC (Layer 5)
-                    TermFlashDiag.trigger("showTerminal=$showTerminal")
                     if (!showTerminal) {
                         isTerminalMaximized = false
                     }
@@ -734,8 +732,6 @@ class MainActivity : ComponentActivity() {
 
                 // Auto-save when editor loses focus (onFocusChange mode)
                 LaunchedEffect(activeFocus) {
-                    // TEMP DIAGNOSTIC (Layer 5)
-                    TermFlashDiag.trigger("activeFocus=$activeFocus")
                     if (activeFocus != ActiveFocus.MONACO) {
                         viewModel.autoSaveActiveDirtyTab(context, webView)
                         viewModel.onEditorFocusLost()
