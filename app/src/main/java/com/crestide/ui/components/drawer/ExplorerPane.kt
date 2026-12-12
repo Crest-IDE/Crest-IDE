@@ -12,6 +12,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -58,9 +59,12 @@ fun ExplorerPane(
     onTerminalClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    var isProjectCollapsed by remember { mutableStateOf(false) }
-    var expandedPaths by remember { mutableStateOf(setOf<String>()) }
-    var activeFolderTreePath by remember { mutableStateOf<String?>(null) }
+    // rememberSaveable (not plain remember): the drawer content leaves the
+    // composition when the drawer closes, so plain remember resets these to
+    // their defaults (all sections expanded, folders collapsed) on reopen.
+    var isProjectCollapsed by rememberSaveable { mutableStateOf(false) }
+    var expandedPaths by rememberSaveable { mutableStateOf(setOf<String>()) }
+    var activeFolderTreePath by rememberSaveable { mutableStateOf<String?>(null) }
     var contextMenuItem by remember { mutableStateOf<FileTreeItem?>(null) }
     var contextMenuFromButton by remember { mutableStateOf(false) }
     var showEmptyAreaMenu by remember { mutableStateOf(false) }
@@ -470,7 +474,7 @@ private fun OpenEditorsSection(
     activeTabId: String,
     onEditorClick: (CrestTabItem) -> Unit
 ) {
-    var isCollapsed by remember { mutableStateOf(false) }
+    var isCollapsed by rememberSaveable { mutableStateOf(false) }
 
     Column(modifier = Modifier.fillMaxWidth()) {
         ExplorerSectionHeader(

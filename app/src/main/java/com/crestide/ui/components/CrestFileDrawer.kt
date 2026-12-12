@@ -3,6 +3,7 @@ package com.crestide.ui.components
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -71,7 +72,9 @@ fun CrestFileDrawer(
     onSettingsClick: () -> Unit = {},
     onCloseDrawer: () -> Unit = {}
 ) {
-    var activeView by remember { mutableStateOf(SideBarView.EXPLORER) }
+    // rememberSaveable: drawer content leaves composition on close, plain
+    // remember would reset the selected pane back to EXPLORER on every reopen.
+    var activeView by rememberSaveable { mutableStateOf(SideBarView.EXPLORER) }
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
 
