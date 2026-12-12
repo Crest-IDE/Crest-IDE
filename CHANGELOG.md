@@ -1,5 +1,81 @@
 # Changelog
 
+## [0.2.2](https://github.com/Crest-IDE/Crest-IDE/compare/Crest-IDE-v0.2.1...Crest-IDE-v0.2.2) (2026-12-12)
+
+
+### Features
+
+* **editor:** add adaptive dual-pane split editor with draggable divider ([51cb9fc](https://github.com/Crest-IDE/Crest-IDE/commit/51cb9fcdfc1a962e6af80840a0ba949c813f442b))
+* **editor:** match VS Code split-pane chrome ([8bd2122](https://github.com/Crest-IDE/Crest-IDE/commit/8bd21229b89f61a8f97640372555ae4c424b4d17))
+* **editor:** port VS Code cursorBlinking modes (smooth, blink, phase, expand, solid) ([bc60ecb](https://github.com/Crest-IDE/Crest-IDE/commit/bc60ecb739f04047876935136d06153d76eb1438))
+* **explorer:** add Open Editors and Outline sections to sidebar ([ab899e9](https://github.com/Crest-IDE/Crest-IDE/commit/ab899e996ad520e05b0af53881758a30c076a271))
+* **explorer:** persist workspace UI state across cold restarts ([f8b4682](https://github.com/Crest-IDE/Crest-IDE/commit/f8b46829ba52972dd050a29916bbc6e615bb0c97))
+* **extensions:** redesign extension cards with compact dense layout and expandable errors ([28bbba6](https://github.com/Crest-IDE/Crest-IDE/commit/28bbba6eb00723bcf1fa3e0ba926d3bf6d871986))
+* **extensions:** support custom extension icons in manifest and card ([0f8e443](https://github.com/Crest-IDE/Crest-IDE/commit/0f8e443dc91ac5830729a8bcd8d949d193d8f0bf))
+* **lsp:** add completion conversion utilities ([3d3d126](https://github.com/Crest-IDE/Crest-IDE/commit/3d3d126e9376a2163580779689ede610627acba9))
+* **lsp:** add protocol conversion utilities ([d85d45e](https://github.com/Crest-IDE/Crest-IDE/commit/d85d45e7337485147920564dee3ce017db6c203d))
+* **lsp:** implement document synchronization ([27a621f](https://github.com/Crest-IDE/Crest-IDE/commit/27a621f44ed47a954f1f07c12f1eef77d71cfc19))
+* **lsp:** manage initialization and capabilities ([f17a454](https://github.com/Crest-IDE/Crest-IDE/commit/f17a4542b1378b486429a29e4397f5a338f45938))
+* **lsp:** support completion item defaults ([3d0e50e](https://github.com/Crest-IDE/Crest-IDE/commit/3d0e50e0dc4f92ad1e9cf5c2a44d8d834f3607c7))
+* **settings:** integrate Mythic settings schema ([e024810](https://github.com/Crest-IDE/Crest-IDE/commit/e024810996f6147289fedc85a7a78996b2b825ad))
+* **settings:** move enum dropdown check tick to the right side ([370d310](https://github.com/Crest-IDE/Crest-IDE/commit/370d310c391afc539869d6722028f2f1c9326a73))
+* **split:** kill the split splash and pre-warm the secondary editor ([786ab96](https://github.com/Crest-IDE/Crest-IDE/commit/786ab965ffb650e0c1f0b692fee960724bda364a))
+* **split:** polish divider grab pills on editor and terminal splits ([815dc20](https://github.com/Crest-IDE/Crest-IDE/commit/815dc204dcbf1baf12604829270d139cbe425cd5))
+* **split:** pre-warm the secondary editor surface ([24a9613](https://github.com/Crest-IDE/Crest-IDE/commit/24a961356a316e344aef648caae427fe7d84d4e9))
+* **split:** shared grab pill for editor and terminal dividers ([8a7453c](https://github.com/Crest-IDE/Crest-IDE/commit/8a7453c7dd9d7a9739b59edcfb360e0d305aa2b9))
+* **theme:** live-preview color themes in the palette like VS Code ([0fecfb7](https://github.com/Crest-IDE/Crest-IDE/commit/0fecfb73bdee9fe7b432bed124d4ac8aa3173f8c))
+* **theme:** live-preview color themes in the palette like VS Code ([6e16b4a](https://github.com/Crest-IDE/Crest-IDE/commit/6e16b4a4dcaa8aeb095f58d93de2ac30696d11a6))
+
+
+### Bug Fixes
+
+* **android:** resolve split editor compilation errors ([768be0b](https://github.com/Crest-IDE/Crest-IDE/commit/768be0b413892bee9dd2de7f5ec07a68591ae8f0))
+* **commands:** close fallback search block and align withContext result ([ea587ab](https://github.com/Crest-IDE/Crest-IDE/commit/ea587abdc2073784c16c77be6fdc68ff04e00a1e))
+* **editor:** declare panes state before theme LaunchedEffect in MainActivity ([74ad764](https://github.com/Crest-IDE/Crest-IDE/commit/74ad764521588982c8f27002002b6b757f918eb0))
+* **editor:** keep split-pane buffers in sync and stop losing unsaved edits ([4b9b02e](https://github.com/Crest-IDE/Crest-IDE/commit/4b9b02e1f3f3f30e60dabcb5461ca183bb6e10bb))
+* **editor:** map tab separators to the VS Code tab.border token ([a1fb7ff](https://github.com/Crest-IDE/Crest-IDE/commit/a1fb7ffb4083e5cd9f1debf37e890cbbf2b07d74))
+* **editor:** split updateOptions calls in applySettings so fontSize and folding apply ([c3f884a](https://github.com/Crest-IDE/Crest-IDE/commit/c3f884ae5facb854d6bfc6ece75d68058b454fdb))
+* **editor:** stop WebView reload flash when toggling split view ([4fc9500](https://github.com/Crest-IDE/Crest-IDE/commit/4fc950004b2b12ec1d6c5c93f30a79a9e01ffb5e))
+* **editor:** wire extra-keys CTRL/ALT modifiers, ESC/arrows, and QuickPick navigation ([0baa9aa](https://github.com/Crest-IDE/Crest-IDE/commit/0baa9aa6e0a7fb00394fcc010367ebdcc91bdb2a))
+* **explorer:** keep inline create/rename row visible in the file tree ([4017c7a](https://github.com/Crest-IDE/Crest-IDE/commit/4017c7ad4d56ca644921deb3606d7affd6cef203))
+* **explorer:** preserve sidebar section state across drawer close ([0a324fb](https://github.com/Crest-IDE/Crest-IDE/commit/0a324fb3523854683d8aebfe0da9eeaa05a4d3ae))
+* **explorer:** wire files.showHiddenFiles toggle into file drawer ([166fba9](https://github.com/Crest-IDE/Crest-IDE/commit/166fba90726a285206d073b05fe755e233bf2e58))
+* **extensions:** hide enable/disable action on invalid manifest cards ([733035f](https://github.com/Crest-IDE/Crest-IDE/commit/733035f865a592ac3627ef1b33a1d6e97901d4ad))
+* **layout:** stop IME-opening editor height double-subtraction ([59ffddc](https://github.com/Crest-IDE/Crest-IDE/commit/59ffddc488a346e17b3afb1bec85637049958a1e))
+* **lsp:** handle server-initiated JSON-RPC requests ([1b383be](https://github.com/Crest-IDE/Crest-IDE/commit/1b383be4e8f248d56378aeb28f2007846f6818ef))
+* **lsp:** normalize text edit conversion ([86f4de4](https://github.com/Crest-IDE/Crest-IDE/commit/86f4de491359d959f20500551b30c775c8c4a6ba))
+* **lsp:** wire document formatting dispatch ([6f6f78e](https://github.com/Crest-IDE/Crest-IDE/commit/6f6f78e2bb005e7157b3bce5be8f0bb3e28d965e))
+* **pyright:** use Crest completion converters ([f2824f6](https://github.com/Crest-IDE/Crest-IDE/commit/f2824f602eeaedbe102a39fcbf962b97061f07e4))
+* **settings:** accept extension theme ids in validation ([88c0849](https://github.com/Crest-IDE/Crest-IDE/commit/88c0849fba890fc5e365d4e180a46163cc9c61ec))
+* **settings:** keep row menu button visible for long setting names ([b7a9c1a](https://github.com/Crest-IDE/Crest-IDE/commit/b7a9c1abfe16903e27cb27804ecf3aea1e5cedc3))
+* **settings:** remove minimap setting and rename editor label ([f007737](https://github.com/Crest-IDE/Crest-IDE/commit/f007737cbb7da3256ab128d17fdd0fe9722082f3))
+* **settings:** use primary tokens for the Add Pattern button ([9753755](https://github.com/Crest-IDE/Crest-IDE/commit/97537559de7aa19a8296457bb8f05f1307b2e764))
+* **split:** blank split pane / blanking primary editor ([68d3041](https://github.com/Crest-IDE/Crest-IDE/commit/68d30413da618a037ad3ea5012551c73ad82629b))
+* **split:** blank split pane and blanking primary editor ([073d89f](https://github.com/Crest-IDE/Crest-IDE/commit/073d89fb058bc983c65bd11d84a5def7773c61e9))
+* **split:** cap editor to keyboard-safe height when terminal unfocused ([f0b7023](https://github.com/Crest-IDE/Crest-IDE/commit/f0b7023f8d7040d623fac448806aaf77d2162468))
+* **split:** keep split geometry under keyboard, overlay instead of shrink ([a24cdf5](https://github.com/Crest-IDE/Crest-IDE/commit/a24cdf5ec6689d73a2770248cee51d6fde8c07d7))
+* **split:** lift split editor above keyboard when secondary pane focused ([1d11a17](https://github.com/Crest-IDE/Crest-IDE/commit/1d11a174e852b6589f1a0d6a052721b06db27f04))
+* **split:** lower split pane no longer hidden behind keyboard ([dd726d7](https://github.com/Crest-IDE/Crest-IDE/commit/dd726d7721f107837d1862e3f12cd0be9ec7d4e6))
+* **split:** sash drag, blank reopen, cross-pane tab close, theme, key routing ([16bcd59](https://github.com/Crest-IDE/Crest-IDE/commit/16bcd59e3bec5efe37a46ca1ba80f234a4e798c0))
+* **split:** sash drag, blank reopen, cross-pane tab close, theme, key routing ([4567582](https://github.com/Crest-IDE/Crest-IDE/commit/4567582f2e78ff0c5c97bb30bd2aa24f9288586d))
+* **split:** settle focused split height instead of shifting placement ([bb31905](https://github.com/Crest-IDE/Crest-IDE/commit/bb3190564c2349702ed6ce6bcfa9123fe66fc0f3))
+* **split:** stop focused split editor sliding under the bars ([85fc274](https://github.com/Crest-IDE/Crest-IDE/commit/85fc274c4e95aadee9764640d9422af00bacd34f))
+* **split:** tab-icon close blanked reopened secondary pane ([afeacd3](https://github.com/Crest-IDE/Crest-IDE/commit/afeacd3ff84bb1bc916b0b49e6308ed0d544e60f))
+* **theme:** align editor canvas and Mythic surface colors ([ec522f5](https://github.com/Crest-IDE/Crest-IDE/commit/ec522f5a03d1408432f9fec8e0ec62a93131db68))
+* **theme:** align vs-dark gutter background with editor background ([53e9b00](https://github.com/Crest-IDE/Crest-IDE/commit/53e9b0054879642eb5a4780e9c452f865ce45cee))
+* **ui:** correct indentation in performFallbackFileSearch parameters ([382dc14](https://github.com/Crest-IDE/Crest-IDE/commit/382dc14dff17dfbeca4b7aaadadf8058e3b7c92f))
+* **ui:** render QuickPickShell as in-window overlay so ExtraKeysToolbar does not auto-dismiss it ([6235f33](https://github.com/Crest-IDE/Crest-IDE/commit/6235f3362c566b4a83b1b1bb2658e6e9278909ef))
+
+
+### Performance Improvements
+
+* **split:** remove the black splash on split and trim pane churn ([219aecd](https://github.com/Crest-IDE/Crest-IDE/commit/219aecd1765bef2c815f4437f3c77b24af35f739))
+
+
+### Reverts
+
+* **diag:** remove temporary terminal flash instrumentation ([e4b7cf0](https://github.com/Crest-IDE/Crest-IDE/commit/e4b7cf0fabe97799ee9a3329372e6017c0b85553))
+
 ## [0.2.1](https://github.com/Crest-IDE/Crest-IDE/compare/Crest-IDE-v0.2.0...Crest-IDE-v0.2.1) (2026-12-08)
 
 
