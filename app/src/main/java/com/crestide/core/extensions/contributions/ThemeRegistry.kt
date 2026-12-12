@@ -39,7 +39,13 @@ class ThemeRegistry {
             // Aligns the Mythic surface with the Android WebView canvas colour
             // (DarkCrestColors.background) so resize repaints are invisible.
             // Without this the surface falls back to the CSS default #282c34.
-            mythicCssVars = mapOf("--mythic-editor-bg" to "#1E1E1E")
+            // The gutter var must follow: Mythic's .mythic-gutter paints
+            // --mythic-gutter-bg (stylesheet default #282c34), so overriding
+            // only the editor bg leaves a visible band behind line numbers.
+            mythicCssVars = mapOf(
+                "--mythic-editor-bg" to "#1E1E1E",
+                "--mythic-gutter-bg" to "#1E1E1E"
+            )
         ),
         RegisteredTheme(
             id = "vs",
