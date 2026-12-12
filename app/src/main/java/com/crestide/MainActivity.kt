@@ -619,6 +619,7 @@ class MainActivity : ComponentActivity() {
                     ).also {
                         it.setExtensionTransport(extensionSystem.transport)
                         it.setLanguageFeaturesHandler(extensionSystem.languageFeaturesHandler)
+                        it.setSettingsManager(settingsManager)
                         it.setModifierHandlers(
                             onConsumeOneShotModifiers = {
                                 if (isCtrlActive && !isCtrlLocked) {
@@ -1093,7 +1094,9 @@ class MainActivity : ComponentActivity() {
                                                                 }
                                                             }
                                                         }
-                                                    )
+                                                    ).also {
+                                                        it.setSettingsManager(settingsManager)
+                                                    }
                                                 }
 
                                                 if (!isLive) {

@@ -5,6 +5,7 @@ import android.util.Log
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
@@ -20,7 +21,8 @@ data class SettingDefinition(
     val defaultValue: Any,
     val options: List<String> = emptyList(),
     val min: Int? = null,
-    val max: Int? = null
+    val max: Int? = null,
+    val scope: SettingScope = SettingScope.APPLICATION
 )
 
 enum class SettingType {
@@ -31,6 +33,11 @@ enum class SettingType {
     PATTERN_MAP
 }
 
+enum class SettingScope {
+    APPLICATION,
+    LANGUAGE
+}
+
 /**
  * VS Code-style Settings Manager for CrestEditor.
  * Stores settings in a persistent `settings.json` file inside the app storage.
@@ -39,17 +46,30 @@ enum class SettingType {
  * 2. Future AI Agents and shell scripts can read/write the JSON file directly.
  * 3. Reactive updates via StateFlow and listeners notify Monaco & Terminal immediately.
  */
-class SettingsManager(private val context: Context) {
+class SettingsManager internal constructor(
+    private val settingsFile: File
+) {
+
+    constructor(context: Context) : this(File(context.filesDir, "settings.json"))
 
     private val TAG = "CrestSettingsManager"
-    private val settingsFile = File(context.filesDir, "settings.json")
 
-    // Reactive state flow of all current settings
+    // Single lock guarding state mutation + persistence. Listener
+    // notification always happens outside the lock (see notifyListeners).
+    private val lock = Any()
+
+    // Reactive state flow of all current settings. Only ever published with
+    // already-persisted (or disk-loaded) maps, so lock-free readers such as
+    // MythicBridge.getInitialSettings() can never observe unpersisted state.
     private val _settingsState = MutableStateFlow<Map<String, Any>>(emptyMap())
     val settingsState: StateFlow<Map<String, Any>> = _settingsState.asStateFlow()
 
-    // Listeners for setting changes
+    // Listeners for setting changes (guarded by lock; notified via snapshot).
     private val changeListeners = mutableListOf<(key: String, value: Any) -> Unit>()
+
+    // True once Mythic's editor schema has replaced the baked-in editor
+    // definitions (one-time seeded-default migration gate). Guarded by lock.
+    private var editorSchemaReplaced = false
 
     companion object {
         // Categories
@@ -76,6 +96,7 @@ class SettingsManager(private val context: Context) {
         const val KEY_EDITOR_THEME = "editor.theme"
         const val KEY_EDITOR_LINE_NUMBERS = "editor.lineNumbers"
         const val KEY_EDITOR_FOLDING = "editor.folding"
+        const val KEY_EDITOR_FONT_FAMILY = "editor.fontFamily"
 
         const val KEY_TERMINAL_FONT_SIZE = "terminal.integrated.fontSize"
         const val KEY_TERMINAL_CURSOR_STYLE = "terminal.integrated.cursorStyle"
@@ -97,7 +118,8 @@ class SettingsManager(private val context: Context) {
             "**/*.code-search" to true
         )
 
-        val SCHEMA: List<SettingDefinition> = listOf(
+        @Volatile
+        var SCHEMA: List<SettingDefinition> = listOf(
             SettingDefinition(
                 key = KEY_FILES_AUTOSAVE,
                 title = "Files: Auto Save",
@@ -256,58 +278,52 @@ class SettingsManager(private val context: Context) {
 
     /**
      * Loads settings from settings.json or initializes defaults.
+     * Invalid persisted entries fall back to their definition default
+     * per key (never discarding unrelated valid values).
      */
-    @Synchronized
     fun loadSettings() {
-        val map = mutableMapOf<String, Any>()
+        synchronized(lock) {
+            val map = mutableMapOf<String, Any>()
 
-        // 1. Fill defaults first
-        SCHEMA.forEach { def ->
-            map[def.key] = def.defaultValue
-        }
+            // 1. Fill defaults first
+            SCHEMA.forEach { def ->
+                map[def.key] = def.defaultValue
+            }
 
-        // 2. Read from settings.json if exists
-        if (settingsFile.exists()) {
-            try {
-                val jsonStr = settingsFile.readText()
-                val json = JSONObject(jsonStr)
-                SCHEMA.forEach { def ->
-                    if (json.has(def.key)) {
-                        when (def.type) {
-                            SettingType.BOOLEAN -> map[def.key] = json.getBoolean(def.key)
-                            SettingType.INT -> map[def.key] = json.getInt(def.key)
-                            SettingType.ENUM, SettingType.STRING -> map[def.key] = json.getString(def.key)
-                            SettingType.PATTERN_MAP -> {
-                                val obj = json.optJSONObject(def.key)
-                                val patternMap = mutableMapOf<String, Boolean>()
-                                if (obj != null) {
-                                    val keys = obj.keys()
-                                    while (keys.hasNext()) {
-                                        val pKey = keys.next()
-                                        patternMap[pKey] = obj.optBoolean(pKey, true)
-                                    }
-                                }
-                                map[def.key] = patternMap
-                            }
+            // 2. Read from settings.json if exists (per-key validation)
+            var needsSeedPersist = false
+            if (settingsFile.exists()) {
+                try {
+                    val json = JSONObject(settingsFile.readText())
+                    SCHEMA.forEach { def ->
+                        if (json.has(def.key)) {
+                            validatedFromJson(def, json.opt(def.key))?.let { map[def.key] = it }
                         }
                     }
+                } catch (e: Exception) {
+                    Log.e(TAG, "Error reading settings.json, recreating with defaults", e)
+                    needsSeedPersist = true
                 }
-            } catch (e: Exception) {
-                Log.e(TAG, "Error reading settings.json, recreating with defaults", e)
-                persistJson(map)
+            } else {
+                needsSeedPersist = true
             }
-        } else {
-            persistJson(map)
-        }
 
-        _settingsState.value = map
+            if (needsSeedPersist) {
+                // Session-only publish if the seed write fails (logged in
+                // persistJsonLocked); the next successful mutation persists
+                // the cumulative map.
+                persistJsonLocked(map)
+            }
+            _settingsState.value = map
+        }
     }
 
     /**
-     * Write settings map to settings.json
+     * Write settings map to settings.json. MUST be called under [lock].
+     * Returns false (already logged) on failure; callers must then keep the
+     * last committed state and skip publishing/notifying.
      */
-    @Synchronized
-    private fun persistJson(map: Map<String, Any>) {
+    private fun persistJsonLocked(map: Map<String, Any>): Boolean {
         try {
             val json = JSONObject()
             map.forEach { (k, v) ->
@@ -322,17 +338,92 @@ class SettingsManager(private val context: Context) {
                 }
             }
             settingsFile.writeText(json.toString(2))
+            return true
         } catch (e: Exception) {
             Log.e(TAG, "Failed to persist settings.json", e)
+            return false
+        }
+    }
+
+    /**
+     * Validates a candidate value against a definition, returning the
+     * normalized value or null when invalid. Never coerces strings into
+     * numbers/booleans. [clampRange] clamps numeric ranges (used by set());
+     * otherwise out-of-range values are invalid (used for disk data).
+     * Empty strings are valid except for editor.fontFamily.
+     */
+    private fun validateValue(def: SettingDefinition, value: Any, clampRange: Boolean): Any? {
+        return when (def.type) {
+            SettingType.BOOLEAN -> value as? Boolean
+            SettingType.INT -> {
+                val number = value as? Number ?: return null
+                val asDouble = number.toDouble()
+                if (!asDouble.isFinite() || asDouble % 1.0 != 0.0) return null
+                if (asDouble < Int.MIN_VALUE || asDouble > Int.MAX_VALUE) return null
+                var intValue = asDouble.toInt()
+                if (clampRange) {
+                    def.min?.let { intValue = maxOf(intValue, it) }
+                    def.max?.let { intValue = minOf(intValue, it) }
+                } else {
+                    if (def.min != null && intValue < def.min) return null
+                    if (def.max != null && intValue > def.max) return null
+                }
+                intValue
+            }
+            SettingType.ENUM -> (value as? String)?.takeIf { it in def.options }
+            SettingType.STRING -> (value as? String)?.takeIf {
+                def.key != KEY_EDITOR_FONT_FAMILY || it.isNotEmpty()
+            }
+            SettingType.PATTERN_MAP -> {
+                val map = value as? Map<*, *> ?: return null
+                val result = mutableMapOf<String, Boolean>()
+                for ((k, v) in map) {
+                    if (k !is String || v !is Boolean) return null
+                    result[k] = v
+                }
+                result
+            }
+        }
+    }
+
+    /** Validates a raw JSON value from disk; null means "keep the default". */
+    private fun validatedFromJson(def: SettingDefinition, raw: Any?): Any? {
+        if (raw == null) return null
+        if (def.type == SettingType.PATTERN_MAP) {
+            val obj = raw as? JSONObject ?: return null
+            val patternMap = mutableMapOf<String, Boolean>()
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                val v = obj.opt(k)
+                if (v is Boolean) patternMap[k] = v
+            }
+            return patternMap
+        }
+        return validateValue(def, raw, clampRange = false)
+    }
+
+    /** Notifies a snapshot of listeners outside [lock]. */
+    private fun notifyListeners(pairs: List<Pair<String, Any>>) {
+        if (pairs.isEmpty()) return
+        val snapshot = synchronized(lock) { changeListeners.toList() }
+        for ((key, value) in pairs) {
+            for (listener in snapshot) {
+                try {
+                    listener(key, value)
+                } catch (e: Exception) {
+                    Log.e(TAG, "Listener error on key: $key", e)
+                }
+            }
         }
     }
 
     fun addChangeListener(listener: (key: String, value: Any) -> Unit) {
-        changeListeners.add(listener)
+        synchronized(lock) { changeListeners.add(listener) }
     }
 
     fun removeChangeListener(listener: (key: String, value: Any) -> Unit) {
-        changeListeners.remove(listener)
+        synchronized(lock) { changeListeners.remove(listener) }
     }
 
     @Suppress("UNCHECKED_CAST")
@@ -351,18 +442,27 @@ class SettingsManager(private val context: Context) {
     }
 
     fun set(key: String, value: Any) {
-        val currentMap = _settingsState.value.toMutableMap()
-        currentMap[key] = value
-        _settingsState.value = currentMap
-        persistJson(currentMap)
-
-        changeListeners.forEach { listener ->
-            try {
-                listener(key, value)
-            } catch (e: Exception) {
-                Log.e(TAG, "Listener error on key: $key", e)
+        val notification: Pair<String, Any>? = synchronized(lock) {
+            val def = SCHEMA.find { it.key == key }
+            if (def == null) {
+                Log.w(TAG, "Ignoring unknown setting key: $key")
+                return@synchronized null
             }
+            val validated = validateValue(def, value, clampRange = true)
+            if (validated == null) {
+                Log.w(TAG, "Rejecting invalid value for $key: $value")
+                return@synchronized null
+            }
+            val newMap = _settingsState.value.toMutableMap()
+            newMap[key] = validated
+            if (!persistJsonLocked(newMap)) {
+                // Keep last committed state; failure already logged.
+                return@synchronized null
+            }
+            _settingsState.value = newMap
+            Pair(key, validated)
         }
+        notification?.let { (k, v) -> notifyListeners(listOf(k to v)) }
     }
 
     fun reset(key: String) {
@@ -371,17 +471,16 @@ class SettingsManager(private val context: Context) {
     }
 
     fun resetAll() {
-        val map = mutableMapOf<String, Any>()
-        SCHEMA.forEach { def ->
-            map[def.key] = def.defaultValue
-        }
-        _settingsState.value = map
-        persistJson(map)
-        SCHEMA.forEach { def ->
-            changeListeners.forEach { listener ->
-                try { listener(def.key, def.defaultValue) } catch (_: Throwable) {}
+        val notifications: List<Pair<String, Any>>? = synchronized(lock) {
+            val map = SCHEMA.associate { it.key to it.defaultValue }.toMutableMap()
+            if (!persistJsonLocked(map)) {
+                null
+            } else {
+                _settingsState.value = map
+                SCHEMA.map { it.key to it.defaultValue }
             }
         }
+        notifications?.let { notifyListeners(it) }
     }
 
     fun isModified(key: String): Boolean {
@@ -391,8 +490,10 @@ class SettingsManager(private val context: Context) {
     }
 
     fun getSettingsFile(): File {
-        if (!settingsFile.exists()) {
-            persistJson(_settingsState.value)
+        synchronized(lock) {
+            if (!settingsFile.exists()) {
+                persistJsonLocked(_settingsState.value)
+            }
         }
         return settingsFile
     }
@@ -408,48 +509,192 @@ class SettingsManager(private val context: Context) {
     }
 
     fun setRawJson(rawJson: String, persistFormatted: Boolean = true): Result<Unit> {
-        return try {
-            val parsed = JSONObject(rawJson)
-            val newMap = _settingsState.value.toMutableMap()
+        val parsed = try {
+            JSONObject(rawJson)
+        } catch (e: Exception) {
+            return Result.failure(e)
+        }
+
+        val notifications: List<Pair<String, Any>>? = synchronized(lock) {
+            val oldMap = _settingsState.value
+            val newMap = oldMap.toMutableMap()
 
             SCHEMA.forEach { def ->
                 if (parsed.has(def.key)) {
-                    when (def.type) {
-                        SettingType.BOOLEAN -> newMap[def.key] = parsed.getBoolean(def.key)
-                        SettingType.INT -> newMap[def.key] = parsed.getInt(def.key)
-                        SettingType.ENUM, SettingType.STRING -> newMap[def.key] = parsed.getString(def.key)
-                        SettingType.PATTERN_MAP -> {
-                            val obj = parsed.optJSONObject(def.key)
-                            val patternMap = mutableMapOf<String, Boolean>()
-                            if (obj != null) {
-                                val keys = obj.keys()
-                                while (keys.hasNext()) {
-                                    val pKey = keys.next()
-                                    patternMap[pKey] = obj.optBoolean(pKey, true)
-                                }
-                            }
-                            newMap[def.key] = patternMap
-                        }
-                    }
+                    // Per-key validation: invalid entries keep the committed value.
+                    validatedFromJson(def, parsed.opt(def.key))?.let { newMap[def.key] = it }
                 }
             }
 
-            _settingsState.value = newMap
-            if (persistFormatted) {
-                settingsFile.writeText(parsed.toString(2))
+            // persistFormatted=false means the caller already committed the file
+            // externally (editor save flow in MainViewModel); publishing then
+            // still reflects committed disk state.
+            val persisted = if (persistFormatted) {
+                persistJsonLocked(newMap)
+            } else {
+                true
             }
-
-            // Notify all
-            newMap.forEach { (k, v) ->
-                changeListeners.forEach { listener ->
-                    try { listener(k, v) } catch (_: Throwable) {}
-                }
+            if (!persisted) {
+                Log.e(TAG, "Failed to persist settings.json in setRawJson; keeping last committed state")
+                null
+            } else {
+                _settingsState.value = newMap
+                newMap.entries
+                    .filter { (k, v) -> oldMap[k]?.toString() != v.toString() }
+                    .map { it.toPair() }
             }
-
-            Result.success(Unit)
-        } catch (e: Exception) {
-            Result.failure(e)
         }
+        if (notifications == null) {
+            return Result.failure(IllegalStateException("Failed to persist settings.json"))
+        }
+        notifyListeners(notifications)
+        return Result.success(Unit)
+    }
+
+    /**
+     * Replaces the baked-in editor definitions with Mythic Editor's schema
+     * (EDITOR_SETTING_DEFINITIONS as JSON). Persisted values are preserved
+     * (R2 validation per key; R3 seeded-default adoption only on the
+     * baked→Mythic transition). Crest-only sections (files/search/terminal
+     * and editor.theme) are untouched. Idempotent and thread-safe: state
+     * mutation + persistence are atomic under [lock]; listeners are
+     * notified afterwards with changed keys only. Returns false (state
+     * unchanged) on malformed schema or persistence failure.
+     */
+    fun replaceEditorDefinitions(schemaJson: String): Boolean {
+        val incoming = parseMythicSchema(schemaJson) ?: return false
+        if (incoming.isEmpty()) return false
+
+        val notifications: List<Pair<String, Any>>? = synchronized(lock) {
+            val currentEditorDefs = SCHEMA.filter {
+                it.key.startsWith("editor.") && it.key != KEY_EDITOR_THEME
+            }
+            if (editorSchemaReplaced && currentEditorDefs == incoming) {
+                return@synchronized emptyList()
+            }
+
+            val oldDefaultsByKey = SCHEMA.associate { it.key to it.defaultValue }
+            val merged = mutableListOf<SettingDefinition>()
+            var insertedIncoming = false
+            for (def in SCHEMA) {
+                if (def.key.startsWith("editor.") && def.key != KEY_EDITOR_THEME) {
+                    if (!insertedIncoming) {
+                        merged.addAll(incoming)
+                        insertedIncoming = true
+                    }
+                    // old editor definition replaced by Mythic's
+                } else {
+                    merged.add(def)
+                }
+            }
+            if (!insertedIncoming) merged.addAll(incoming)
+
+            val oldState = _settingsState.value
+            val transition = !editorSchemaReplaced
+            val newMap = mutableMapOf<String, Any>()
+            for (def in merged) {
+                val current = oldState[def.key]
+                val validated = current?.let { validateValue(def, it, clampRange = false) }
+                newMap[def.key] = when {
+                    validated == null -> def.defaultValue
+                    transition &&
+                        def.key.startsWith("editor.") &&
+                        def.key != KEY_EDITOR_THEME &&
+                        current.toString() == oldDefaultsByKey[def.key]?.toString() ->
+                        // R3: value equals the old baked default (seeded, not
+                        // distinguishable from explicit) → adopt Mythic default.
+                        def.defaultValue
+                    else -> validated
+                }
+            }
+
+            if (!persistJsonLocked(newMap)) {
+                Log.e(TAG, "Failed to persist settings.json in replaceEditorDefinitions; keeping last committed state")
+                return@synchronized null
+            }
+            SCHEMA = merged
+            _settingsState.value = newMap
+            editorSchemaReplaced = true
+            newMap.entries
+                .filter { (k, v) -> oldState[k]?.toString() != v.toString() }
+                .map { it.toPair() }
+        }
+        if (notifications == null) return false
+        notifyListeners(notifications)
+        return true
+    }
+
+    private fun parseMythicSchema(schemaJson: String): List<SettingDefinition>? {
+        val array = try {
+            JSONArray(schemaJson)
+        } catch (e: Exception) {
+            Log.e(TAG, "Invalid settings schema JSON", e)
+            return null
+        }
+        val result = mutableListOf<SettingDefinition>()
+        for (i in 0 until array.length()) {
+            val obj = array.optJSONObject(i) ?: continue
+            val id = obj.optString("id").takeIf { it.isNotEmpty() } ?: continue
+            val type = when (obj.optString("type")) {
+                "boolean" -> SettingType.BOOLEAN
+                "int", "number" -> SettingType.INT
+                "string" -> SettingType.STRING
+                "enum" -> SettingType.ENUM
+                else -> {
+                    Log.w(TAG, "Skipping setting $id with unknown type ${obj.optString("type")}")
+                    continue
+                }
+            }
+            val options = mutableListOf<String>()
+            obj.optJSONArray("options")?.let { arr ->
+                for (j in 0 until arr.length()) options.add(arr.optString(j))
+            }
+            if (type == SettingType.ENUM && options.isEmpty()) {
+                Log.w(TAG, "Skipping enum setting $id without options")
+                continue
+            }
+            val min = if (obj.has("min") && !obj.isNull("min")) obj.optInt("min") else null
+            val max = if (obj.has("max") && !obj.isNull("max")) obj.optInt("max") else null
+            val scope = if (obj.optString("scope") == "language") {
+                SettingScope.LANGUAGE
+            } else {
+                SettingScope.APPLICATION
+            }
+            val def = SettingDefinition(
+                key = id,
+                title = titleFromId(id),
+                category = obj.optString("category", "Text Editor"),
+                description = obj.optString("description"),
+                type = type,
+                defaultValue = Unit,
+                options = options,
+                min = min,
+                max = max,
+                scope = scope
+            )
+            val rawDefault: Any? = when (type) {
+                SettingType.BOOLEAN -> if (obj.has("default")) obj.optBoolean("default") else null
+                SettingType.INT -> obj.opt("default")
+                SettingType.ENUM, SettingType.STRING -> if (obj.has("default")) obj.optString("default") else null
+                SettingType.PATTERN_MAP -> null
+            }
+            val validatedDefault = rawDefault?.let { validateValue(def, it, clampRange = false) }
+            if (validatedDefault == null) {
+                Log.w(TAG, "Skipping setting $id with invalid default")
+                continue
+            }
+            result.add(def.copy(defaultValue = validatedDefault))
+        }
+        return result
+    }
+
+    private fun titleFromId(id: String): String {
+        val remainder = id.removePrefix("editor.")
+        val segments = remainder.split('.').map { segment ->
+            segment.split(Regex("(?<=[a-z0-9])(?=[A-Z])"))
+                .joinToString(" ") { it.replaceFirstChar { c -> c.uppercase() } }
+        }
+        return "Editor: " + segments.joinToString(": ")
     }
 
     // Export JSON object for Monaco / Web bridge

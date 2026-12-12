@@ -11,6 +11,14 @@ import { Selection } from '@mythic/core/model/Selection';
 import { LanguageConfigurationRegistry } from '@mythic/core/language/LanguageConfigurationRegistry';
 import { TreeSitterHighlighter } from '@mythic/syntax/TreeSitterHighlighter';
 import '@mythic/view/editor.css';
+import {
+  EDITOR_SETTING_DEFINITIONS,
+  wrappingIndentFromSetting,
+} from '@mythic/view/EditorSettings';
+import {
+  translateEditorSettings,
+  resolveInitialEditorSettings,
+} from './settingsTranslator.js';
 import './styles.css';
 import { initExtensionHostBridge } from './extensions/ExtensionHostBridge';
 
@@ -126,10 +134,18 @@ import { initExtensionHostBridge } from './extensions/ExtensionHostBridge';
   function initMythicEditor() {
     container.innerHTML = '';
     const initialBuffer = new PieceTreeTextBuffer('', '\n');
+    // Register Mythic's settings schema with the native SettingsManager and
+    // read the migrated effective settings SYNCHRONOUSLY, before constructing
+    // the editor — the first paint already carries the user's settings.
+    const initialSettings = resolveInitialEditorSettings(
+      window.CrestAndroidBridge,
+      EDITOR_SETTING_DEFINITIONS,
+      wrappingIndentFromSetting
+    );
     editorView = new EditorView(container, initialBuffer, {
-      fontSize: 14,
-      fontFamily: 'ui-monospace, SFMono-Regular, "Liberation Mono", Menlo, monospace',
-      wordWrap: 'on',
+      ...initialSettings.font,
+      ...initialSettings.folding,
+      ...initialSettings.layout,
       onDidChangeContent: (buf) => {
         if (window.CrestAndroidBridge && typeof window.CrestAndroidBridge.onContentChanged === 'function') {
           try {
@@ -824,77 +840,8 @@ import { initExtensionHostBridge } from './extensions/ExtensionHostBridge';
     },
     applySettings: function(settings) {
       if (!editorView || !settings) return false;
-      const fontOpts = {};
-      const layoutOpts = {};
-      const foldingOpts = {};
-
-      const rawFontSize = settings['editor.fontSize'] !== undefined ? settings['editor.fontSize'] : settings.fontSize;
-      const fontSize = typeof rawFontSize === 'number' ? rawFontSize : Number(rawFontSize);
-      if (Number.isFinite(fontSize) && fontSize > 0) {
-        fontOpts.fontSize = fontSize;
-      }
-
-      const fontFamily = settings['editor.fontFamily'] !== undefined ? settings['editor.fontFamily'] : settings.fontFamily;
-      if (typeof fontFamily === 'string' && fontFamily.trim().length > 0) {
-        fontOpts.fontFamily = fontFamily;
-      }
-
-      const rawLineHeight = settings['editor.lineHeight'] !== undefined ? settings['editor.lineHeight'] : settings.lineHeight;
-      const lineHeight = typeof rawLineHeight === 'number' ? rawLineHeight : Number(rawLineHeight);
-      if (Number.isFinite(lineHeight) && lineHeight > 0) {
-        fontOpts.lineHeight = lineHeight;
-      }
-
-      const rawTabSize = settings['editor.tabSize'] !== undefined ? settings['editor.tabSize'] : settings.tabSize;
-      const tabSize = typeof rawTabSize === 'number' ? rawTabSize : Number(rawTabSize);
-      if (Number.isFinite(tabSize) && tabSize > 0) {
-        layoutOpts.tabSize = tabSize;
-      }
-
-      const wordWrap = settings['editor.wordWrap'] !== undefined ? settings['editor.wordWrap'] : settings.wordWrap;
-      if (typeof wordWrap === 'string') {
-        const normalized = wordWrap.trim();
-        if (['off', 'on', 'wordWrapColumn', 'bounded'].includes(normalized)) {
-          layoutOpts.wordWrap = normalized;
-        } else if (normalized.toLowerCase() === 'wordwrapcolumn') {
-          layoutOpts.wordWrap = 'wordWrapColumn';
-        } else if (normalized.toLowerCase() === 'off') {
-          layoutOpts.wordWrap = 'off';
-        } else if (normalized.toLowerCase() === 'on') {
-          layoutOpts.wordWrap = 'on';
-        } else if (normalized.toLowerCase() === 'bounded') {
-          layoutOpts.wordWrap = 'bounded';
-        }
-      } else if (typeof wordWrap === 'boolean') {
-        layoutOpts.wordWrap = wordWrap ? 'on' : 'off';
-      }
-
-      const folding = settings['editor.folding'] !== undefined ? settings['editor.folding'] : settings.folding;
-      if (typeof folding === 'boolean') {
-        foldingOpts.folding = folding;
-      } else if (typeof folding === 'string') {
-        const norm = folding.trim().toLowerCase();
-        if (norm === 'true' || norm === 'on') foldingOpts.folding = true;
-        else if (norm === 'false' || norm === 'off') foldingOpts.folding = false;
-      }
-
-      const lineNumbers = settings['editor.lineNumbers'] !== undefined ? settings['editor.lineNumbers'] : settings.lineNumbers;
-      if (typeof lineNumbers === 'string') {
-        const norm = lineNumbers.trim().toLowerCase();
-        if (['on', 'off', 'relative', 'interval'].includes(norm)) {
-          layoutOpts.lineNumbers = norm;
-        }
-      } else if (typeof lineNumbers === 'boolean') {
-        layoutOpts.lineNumbers = lineNumbers ? 'on' : 'off';
-      }
-
-      const cursorBlinking = settings['editor.cursorBlinking'] !== undefined ? settings['editor.cursorBlinking'] : settings.cursorBlinking;
-      if (typeof cursorBlinking === 'string' && container) {
-        const normBlink = cursorBlinking.trim().toLowerCase();
-        if (['smooth', 'blink', 'phase', 'expand', 'solid'].includes(normBlink)) {
-          container.dataset.cursorBlinking = normBlink;
-        }
-      }
+      const { font: fontOpts, folding: foldingOpts, layout: layoutOpts } =
+        translateEditorSettings(settings, EDITOR_SETTING_DEFINITIONS, wrappingIndentFromSetting);
 
       // Apply in separate updateOptions calls because Mythic-Editor's updateOptions
       // returns early after wordWrap/lineNumbers or fontSize/fontFamily branches.

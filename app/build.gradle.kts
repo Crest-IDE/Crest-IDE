@@ -10,6 +10,10 @@ android {
     namespace = "com.crestide"
     compileSdk = 34
 
+    testOptions {
+        unitTests.isReturnDefaultValues = true
+    }
+
     defaultConfig {
         applicationId = "com.crestide"
         minSdk = 26

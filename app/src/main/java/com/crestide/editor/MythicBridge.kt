@@ -7,6 +7,7 @@ import android.webkit.WebView
 import com.crestide.core.extensions.host.LanguageFeaturesRpcHandler
 import com.crestide.core.extensions.host.WebViewExtensionTransport
 import com.crestide.core.platform.ClipboardHelper
+import com.crestide.core.settings.SettingsManager
 import com.crestide.core.platform.KeyboardHelper
 import org.json.JSONObject
 import org.json.JSONTokener
@@ -54,6 +55,35 @@ class MythicBridge(
     fun setExtensionTransport(transport: WebViewExtensionTransport?) {
         this.extensionTransport = transport
         transport?.attachWebView(webView)
+    }
+
+    private var settingsManager: SettingsManager? = null
+
+    fun setSettingsManager(sm: SettingsManager?) {
+        this.settingsManager = sm
+    }
+
+    /**
+     * Synchronous settings-schema handshake (called on the JavaBridge
+     * thread): merges Mythic's editor definitions and migrates persisted
+     * values inside SettingsManager before returning. Pure Kotlin work —
+     * must not touch the WebView or block on the UI thread.
+     */
+    @JavascriptInterface
+    fun updateSettingsSchema(schemaJson: String): Boolean {
+        val sm = settingsManager ?: return false
+        return try {
+            sm.replaceEditorDefinitions(schemaJson)
+        } catch (e: Exception) {
+            Log.e(TAG, "updateSettingsSchema failed", e)
+            false
+        }
+    }
+
+    /** Current effective settings as JSON, read synchronously by the glue before EditorView construction. */
+    @JavascriptInterface
+    fun getInitialSettings(): String {
+        return settingsManager?.getSettingsJsonObject()?.toString() ?: "{}"
     }
 
     fun setLanguageFeaturesHandler(handler: LanguageFeaturesRpcHandler?) {
