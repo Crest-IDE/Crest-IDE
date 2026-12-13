@@ -66,7 +66,9 @@ import com.crestide.ui.PaneKeyRouting
 import com.crestide.ui.SplitSash
 import com.crestide.ui.MainViewModel
 import com.crestide.workspace.WorkspaceStateStore
+import com.crestide.ui.TerminalPresentation
 import com.crestide.ui.TerminalScreen
+import com.crestide.ui.TerminalTabPlan
 import com.crestide.ui.ExtensionsScreen
 import com.crestide.ui.SettingsScreen
 import com.crestide.ui.components.*
@@ -911,7 +913,13 @@ class MainActivity : ComponentActivity() {
                                 .statusBarsPadding()
                         ) {
                                 CrestTopBar(
-                                    projectName = "workspace / " + (openTabs.find { it.id == activeTabId }?.title ?: ""),
+                                    projectName = "workspace / " + (
+                                        if (panes.firstOrNull { it.id == activePaneId }?.terminalTabActive == true) {
+                                            TerminalTabPlan.TERMINAL_TAB_TITLE
+                                        } else {
+                                            openTabs.find { it.id == activeTabId }?.title ?: ""
+                                        }
+                                    ),
                                     onMenuClick = {
                                         scope.launch {
                                             if (drawerState.isClosed) {
@@ -954,18 +962,36 @@ class MainActivity : ComponentActivity() {
                                 )
                                 if ((!showTerminal || !isTerminalMaximized) && panes.size == 1) {
                                     CrestTabBar(
-                                        tabs = openTabs,
-                                        activeTabId = activeTabId,
+                                        // Display lists synthesize the terminal tab (if open in
+                                        // this pane) alongside the file tabs; the pane's own
+                                        // tabs/activeTabId stay file-only underneath.
+                                        tabs = panes.firstOrNull { it.id == activePaneId }
+                                            ?.let { TerminalTabPlan.displayTabs(it) } ?: openTabs,
+                                        activeTabId = panes.firstOrNull { it.id == activePaneId }
+                                            ?.let { TerminalTabPlan.displayActiveTabId(it) } ?: activeTabId,
                                         onTabSelect = { tabId ->
-                                            activeFocus = ActiveFocus.MONACO
-                                            // Flush the outgoing tab before switching so its live
-                                            // buffer is captured even if the user switches fast.
-                                            flushPaneContent(activePaneId) {
-                                                viewModel.openFile(File(tabId), webView, activePaneId)
+                                            if (TerminalTabPlan.isTerminalTabId(tabId)) {
+                                                // Reveal the terminal tab: the editor surface below
+                                                // stays composed (buffer preserved), the terminal
+                                                // re-attaches to its existing session.
+                                                viewModel.activateTerminalTab(activePaneId)
+                                                activeFocus = ActiveFocus.TERMINAL
+                                            } else {
+                                                activeFocus = ActiveFocus.MONACO
+                                                // Flush the outgoing tab before switching so its live
+                                                // buffer is captured even if the user switches fast.
+                                                flushPaneContent(activePaneId) {
+                                                    viewModel.openFile(File(tabId), webView, activePaneId)
+                                                }
                                             }
                                         },
                                         onTabClose = { tabId ->
-                                            viewModel.requestCloseTab(tabId, webView, activePaneId)
+                                            if (TerminalTabPlan.isTerminalTabId(tabId)) {
+                                                viewModel.closeTerminalTab(activePaneId)
+                                                activeFocus = ActiveFocus.MONACO
+                                            } else {
+                                                viewModel.requestCloseTab(tabId, webView, activePaneId)
+                                            }
                                         },
                                         onSplitClick = {
                                             flushPaneContent(activePaneId) { viewModel.splitEditor() }
@@ -1494,6 +1520,27 @@ class MainActivity : ComponentActivity() {
                                                         secondaryPaneEditor(false, secondaryParkedPane)
                                                     }
                                                 }
+                                                // Terminal-as-tab: overlaid on the still-composed editor
+                                                // surface, so switching tabs neither destroys the editor
+                                                // buffer nor recreates the terminal session (the tab's
+                                                // TerminalView re-attaches to the same session).
+                                                if (TerminalTabPlan.host(primaryPane, showTerminal) ==
+                                                    TerminalTabPlan.Host.TAB
+                                                ) {
+                                                    TerminalScreen(
+                                                        presentation = TerminalPresentation.TAB,
+                                                        onClose = {
+                                                            viewModel.closeTerminalTab(primaryPane.id)
+                                                            activeFocus = ActiveFocus.MONACO
+                                                        },
+                                                        initialPath = workspaceDir.absolutePath,
+                                                        totalContainerHeight = totalContainerHeight,
+                                                        isMaximized = false,
+                                                        onMaximizeChange = {},
+                                                        onTerminalFocus = { activeFocus = ActiveFocus.TERMINAL },
+                                                        modifier = Modifier.fillMaxSize()
+                                                    )
+                                                }
                                             }
                                         } else {
                                             // A plain Box (not BoxWithConstraints) keeps pane 0's
@@ -1546,18 +1593,31 @@ class MainActivity : ComponentActivity() {
                                                             .background(colors.background)
                                                     ) {
                                                         CrestTabBar(
-                                                            tabs = pane.tabs,
-                                                            activeTabId = pane.activeTabId,
+                                                            tabs = TerminalTabPlan.displayTabs(pane),
+                                                            activeTabId = TerminalTabPlan.displayActiveTabId(pane),
                                                             isFocused = isPaneActive,
                                                             onTabSelect = { tabId ->
-                                                                viewModel.setActivePane(pane.id)
-                                                                activeFocus = ActiveFocus.MONACO
-                                                                flushPaneContent(pane.id) {
-                                                                    viewModel.openFile(File(tabId), paneWebViews[pane.id], pane.id)
+                                                                if (TerminalTabPlan.isTerminalTabId(tabId)) {
+                                                                    // Same contract as single-pane mode: reveal the
+                                                                    // terminal tab over this pane's still-composed
+                                                                    // editor; the session is untouched.
+                                                                    viewModel.activateTerminalTab(pane.id)
+                                                                    activeFocus = ActiveFocus.TERMINAL
+                                                                } else {
+                                                                    viewModel.setActivePane(pane.id)
+                                                                    activeFocus = ActiveFocus.MONACO
+                                                                    flushPaneContent(pane.id) {
+                                                                        viewModel.openFile(File(tabId), paneWebViews[pane.id], pane.id)
+                                                                    }
                                                                 }
                                                             },
                                                             onTabClose = { tabId ->
-                                                                viewModel.requestCloseTab(tabId, paneWebViews[pane.id], pane.id)
+                                                                if (TerminalTabPlan.isTerminalTabId(tabId)) {
+                                                                    viewModel.closeTerminalTab(pane.id)
+                                                                    activeFocus = ActiveFocus.MONACO
+                                                                } else {
+                                                                    viewModel.requestCloseTab(tabId, paneWebViews[pane.id], pane.id)
+                                                                }
                                                             },
                                                             // Already split: VS Code's split action would add a
                                                             // third group, which this two-pane layout does not
@@ -1580,6 +1640,26 @@ class MainActivity : ComponentActivity() {
                                                                 // warm instance exists it is moved here and
                                                                 // already booted, otherwise it is created now.
                                                                 secondaryPaneEditor(true, pane)
+                                                            }
+                                                            // Terminal-as-tab for this pane only (see the
+                                                            // single-pane overlay): the pane's editor stays
+                                                            // composed underneath, the session is untouched.
+                                                            if (TerminalTabPlan.host(pane, showTerminal) ==
+                                                                TerminalTabPlan.Host.TAB
+                                                            ) {
+                                                                TerminalScreen(
+                                                                    presentation = TerminalPresentation.TAB,
+                                                                    onClose = {
+                                                                        viewModel.closeTerminalTab(pane.id)
+                                                                        activeFocus = ActiveFocus.MONACO
+                                                                    },
+                                                                    initialPath = workspaceDir.absolutePath,
+                                                                    totalContainerHeight = totalContainerHeight,
+                                                                    isMaximized = false,
+                                                                    onMaximizeChange = {},
+                                                                    onTerminalFocus = { activeFocus = ActiveFocus.TERMINAL },
+                                                                    modifier = Modifier.fillMaxSize()
+                                                                )
                                                             }
                                                         }
                                                     }
@@ -1727,6 +1807,12 @@ class MainActivity : ComponentActivity() {
                                     },
                                     terminal = {
                                         TerminalScreen(
+                                            // Three-dot menu entry: move the (same) terminal session
+                                            // into the active editor pane as a tab, hiding this panel.
+                                            onOpenInTab = {
+                                                viewModel.openTerminalInTab()
+                                                activeFocus = ActiveFocus.TERMINAL
+                                            },
                                             onClose = {
                                                 isTerminalMaximized = false
                                                 viewModel.setShowTerminal(false)

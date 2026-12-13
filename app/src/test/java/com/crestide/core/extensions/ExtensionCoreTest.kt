@@ -394,7 +394,7 @@ class ExtensionCoreTest {
             method = "readFile",
             params = JSONObject().put("path", "src/App.kt")
         ).toJson()
-        assertEquals("fun app() {}", JSONObject(host.handleIncomingRpc(readReq)).getString("result"))
+        assertEquals("fun app() {}", JSONObject(host.handleIncomingRpc(readReq).toJson()).getString("result"))
 
         val traversalReq = RpcRequest(
             id = "w2",
@@ -403,7 +403,7 @@ class ExtensionCoreTest {
             method = "readFile",
             params = JSONObject().put("path", "../ext-root/ws-ext/extension.json")
         ).toJson()
-        val traversalErr = JSONObject(host.handleIncomingRpc(traversalReq)).optJSONObject("error")
+        val traversalErr = JSONObject(host.handleIncomingRpc(traversalReq).toJson()).optJSONObject("error")
         assertNotNull(traversalErr)
 
         val writeReq = RpcRequest(
@@ -413,7 +413,7 @@ class ExtensionCoreTest {
             method = "writeFile",
             params = JSONObject().put("path", "out/generated.txt").put("content", "hello")
         ).toJson()
-        assertTrue(JSONObject(host.handleIncomingRpc(writeReq)).getBoolean("result"))
+        assertTrue(JSONObject(host.handleIncomingRpc(writeReq).toJson()).getBoolean("result"))
         assertEquals("hello", File(workspaceRoot, "out/generated.txt").readText())
 
         val findReq = RpcRequest(
@@ -423,7 +423,7 @@ class ExtensionCoreTest {
             method = "findFiles",
             params = JSONObject().put("glob", "**/*.kt")
         ).toJson()
-        val found = JSONObject(host.handleIncomingRpc(findReq)).getJSONArray("result")
+        val found = JSONObject(host.handleIncomingRpc(findReq).toJson()).getJSONArray("result")
         assertEquals(1, found.length())
         assertEquals("src/App.kt", found.getString(0))
     }

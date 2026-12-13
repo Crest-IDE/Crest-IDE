@@ -20,6 +20,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.crestide.core.model.FileTypeRegistry
 import com.crestide.icons.CrestIcons
+import com.crestide.ui.TerminalTabPlan
 import com.crestide.ui.theme.LocalCrestColors
 
 data class CrestTabItem(
@@ -78,7 +79,13 @@ fun CrestTabBar(
                     .padding(horizontal = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                val (tabIcon, tabIconColor) = FileTypeRegistry.getFileIcon(tab.title)
+                // The synthesized terminal tab is identified by its sentinel id,
+                // not by title (a file could also be named "Terminal").
+                val (tabIcon, tabIconColor) = if (TerminalTabPlan.isTerminalTabId(tab.id)) {
+                    CrestIcons.Terminal to FileTypeRegistry.ColorShell
+                } else {
+                    FileTypeRegistry.getFileIcon(tab.title)
+                }
                 Icon(
                     imageVector = tabIcon,
                     contentDescription = null,

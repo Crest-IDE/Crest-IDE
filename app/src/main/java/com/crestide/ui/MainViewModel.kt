@@ -35,6 +35,15 @@ data class EditorPaneState(
     val activeTabId: String = "",
     val activeLanguage: String = "-",
     /**
+     * Terminal-as-editor-tab presence for this pane. Deliberately NOT an entry
+     * in [tabs]: every tab there is a file path, and persistence, content sync,
+     * saves and split adoption all rely on that. The tab strip synthesizes the
+     * terminal tab from this flag (see [TerminalTabPlan.displayTabs]).
+     * [terminalTabActive] additionally requires [hasTerminalTab].
+     */
+    val hasTerminalTab: Boolean = false,
+    val terminalTabActive: Boolean = false,
+    /**
      * Bumped every time this pane slot gets a fresh editor surface (i.e. each split).
      * The UI keys its secondary WebView on it so a collapse followed by another split
      * can never resurrect the previous, already destroyed WebView instance.
@@ -310,23 +319,12 @@ class MainViewModel : ViewModel() {
             return
         }
         val sourcePane = current.firstOrNull { it.id == _activePaneId.value } ?: current.first()
-        val activeTab = sourcePane.tabs.find { it.id == sourcePane.activeTabId }
         // A fresh generation forces a brand-new editor surface for this split, so a
         // WebView destroyed by a previous collapse can never be reused by mistake.
+        // The new pane copies the source's active file tab only; a terminal tab
+        // hosted by the source stays there (one session, one host at a time).
         val generation = ++editorGenerationCounter
-        val newPane = if (activeTab != null) {
-            EditorPaneState(
-                id = 1,
-                // Keep the dirty flag: the in-memory buffer is seeded from the source
-                // pane (including unsaved edits), so the new pane is not "clean".
-                tabs = listOf(activeTab.copy()),
-                activeTabId = activeTab.id,
-                activeLanguage = sourcePane.activeLanguage,
-                editorGeneration = generation
-            )
-        } else {
-            EditorPaneState(id = 1, editorGeneration = generation)
-        }
+        val newPane = TerminalTabPlan.newSplitPane(sourcePane, generation)
         _panes.value = current + newPane
         _activePaneId.value = 1
         syncLegacyFlowsFromActivePane()
@@ -342,13 +340,9 @@ class MainViewModel : ViewModel() {
         val primary = current.firstOrNull { it.id == 0 } ?: current.first { it.id != targetId }
 
         // Move the closing pane's tabs into the primary pane instead of dropping them,
-        // so collapsing a split can never silently discard unsaved work.
-        val mergedTabs = primary.tabs + closing.tabs.filter { tab -> primary.tabs.none { existing -> existing.id == tab.id } }
-        val mergedPrimary = primary.copy(
-            tabs = mergedTabs,
-            activeTabId = primary.activeTabId.ifEmpty { closing.activeTabId },
-            activeLanguage = if (primary.activeTabId.isEmpty()) closing.activeLanguage else primary.activeLanguage
-        )
+        // so collapsing a split can never silently discard unsaved work. The
+        // primary keeps its own terminal-tab state (see TerminalTabPlan).
+        val mergedPrimary = TerminalTabPlan.mergeClosingPaneIntoPrimary(primary, closing)
 
         val remaining = current
             .filterNot { it.id == targetId }
@@ -648,8 +642,10 @@ class MainViewModel : ViewModel() {
     private fun savePanesNow(store: WorkspaceStateStore) {
         val snapshots = _panes.value.map { pane ->
             PaneSnapshot(
-                tabs = pane.tabs.mapNotNull { store.relativize(it.id) },
-                activeTabId = store.relativize(pane.activeTabId) ?: ""
+                // File tabs only: the runtime-only terminal tab is never persisted.
+                tabs = TerminalTabPlan.persistableTabIds(pane)
+                    .mapNotNull { store.relativize(it) },
+                activeTabId = store.relativize(TerminalTabPlan.persistableActiveTabId(pane)) ?: ""
             )
         }
         store.savePanes(snapshots, _activePaneId.value)
@@ -733,7 +729,11 @@ class MainViewModel : ViewModel() {
             // when re-opening a file that is already loaded.
             if (isPathLoaded(webView, path)) {
                 updatePane(targetPane.id) { pane ->
-                    pane.copy(activeTabId = path, activeLanguage = language)
+                    // Showing a file reveals the editor over any terminal tab in
+                    // this pane; the terminal tab itself (and its session) stays.
+                    TerminalTabPlan.withEditorTabActivated(
+                        pane.copy(activeTabId = path, activeLanguage = language)
+                    )
                 }
                 withContext(Dispatchers.Main) {
                     MythicBridge.openFile(webView, path, null, language, existingTab?.isModified == true)
@@ -762,7 +762,7 @@ class MainViewModel : ViewModel() {
             }
 
             updatePane(targetPane.id) { pane ->
-                if (existingTab != null) {
+                val next = if (existingTab != null) {
                     pane.copy(activeTabId = path, activeLanguage = language)
                 } else {
                     pane.copy(
@@ -771,6 +771,8 @@ class MainViewModel : ViewModel() {
                         activeLanguage = language
                     )
                 }
+                // Opening a file shows the editor in this pane again (see above).
+                TerminalTabPlan.withEditorTabActivated(next)
             }
 
             withContext(Dispatchers.Main) {
@@ -784,6 +786,13 @@ class MainViewModel : ViewModel() {
     }
 
     fun closeTab(tabId: String, webView: WebView?, paneId: Int = _activePaneId.value) {
+        // The terminal tab is not a file tab: closing it only removes the tab.
+        // It must not close/clear the editor buffer underneath, and it must not
+        // terminate the (singleton) terminal session.
+        if (TerminalTabPlan.isTerminalTabId(tabId)) {
+            closeTerminalTab(paneId)
+            return
+        }
         val targetPane = _panes.value.firstOrNull { it.id == paneId } ?: return
         val newTabs = targetPane.tabs.filterNot { it.id == tabId }
 
@@ -843,6 +852,11 @@ class MainViewModel : ViewModel() {
     }
 
     fun requestCloseTab(tabId: String, webView: WebView?, paneId: Int = _activePaneId.value) {
+        // Terminal tab: never prompt to save, never touch the editor buffer.
+        if (TerminalTabPlan.isTerminalTabId(tabId)) {
+            closeTerminalTab(paneId)
+            return
+        }
         val pane = _panes.value.firstOrNull { it.id == paneId } ?: return
         val tab = pane.tabs.find { it.id == tabId } ?: return
         if (tab.isModified) {
@@ -1333,6 +1347,52 @@ class MainViewModel : ViewModel() {
 
     fun setShowTerminal(show: Boolean) {
         _showTerminal.value = show
+        if (show && _panes.value.any { it.terminalTabActive }) {
+            // The split panel becomes the one terminal host. Any terminal tab
+            // stays in its pane's strip (inactive); the session is untouched
+            // and re-attaches to the panel's TerminalView.
+            updateAllPanes { TerminalTabPlan.withTerminalTabDeactivated(it) }
+        }
+    }
+
+    /**
+     * Moves the terminal from the split panel into [paneId] (the active pane
+     * by default) as a tab alongside its file tabs, and hides the panel.
+     * Only presentation changes: the session owned by `TerminalSessionManager`
+     * is neither terminated nor recreated — the tab's `TerminalView` attaches
+     * to the same running session.
+     */
+    fun openTerminalInTab(paneId: Int = _activePaneId.value) {
+        activateTerminalTab(paneId)
+        _showTerminal.value = false
+    }
+
+    /**
+     * Makes [paneId]'s terminal tab the active display of that pane (creating
+     * the tab if absent) and deactivates the terminal tab in any other pane,
+     * so at most one pane hosts the terminal at a time.
+     */
+    fun activateTerminalTab(paneId: Int) {
+        if (_panes.value.none { it.id == paneId }) return
+        updateAllPanes { pane ->
+            when {
+                pane.id == paneId -> TerminalTabPlan.withTerminalTabActivated(pane)
+                pane.terminalTabActive -> TerminalTabPlan.withTerminalTabDeactivated(pane)
+                else -> pane
+            }
+        }
+        setActivePane(paneId)
+    }
+
+    /**
+     * Removes [paneId]'s terminal tab, revealing its active file tab again.
+     * Like closing the split panel, this only hides the terminal: the
+     * session keeps running and re-attaches when the terminal is shown
+     * again via the Terminal button or a new terminal tab.
+     */
+    fun closeTerminalTab(paneId: Int) {
+        if (_panes.value.none { it.id == paneId }) return
+        updatePane(paneId) { TerminalTabPlan.withTerminalTabClosed(it) }
     }
 
     fun setShowSettings(show: Boolean) {
