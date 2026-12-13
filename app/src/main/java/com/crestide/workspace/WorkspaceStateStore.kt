@@ -18,6 +18,8 @@ data class ExplorerSnapshot(
     val projectCollapsed: Boolean = false,
     val openEditorsCollapsed: Boolean = false,
     val outlineCollapsed: Boolean = true,
+    val activeFilesVisible: Boolean = true,
+    val outlineVisible: Boolean = true,
     val expandedPaths: List<String> = emptyList(),
     val activeFolderPath: String? = null,
     val treeScrollIndex: Int = 0,
@@ -30,6 +32,8 @@ data class WorkspaceUiState(
     val projectCollapsed: Boolean = false,
     val openEditorsCollapsed: Boolean = false,
     val outlineCollapsed: Boolean = true,
+    val activeFilesVisible: Boolean = true,
+    val outlineVisible: Boolean = true,
     val expandedPaths: List<String> = emptyList(),
     val activeFolderPath: String? = null,
     val treeScrollIndex: Int = 0,
@@ -78,6 +82,8 @@ class WorkspaceStateStore internal constructor(
             projectCollapsed = snapshot.projectCollapsed,
             openEditorsCollapsed = snapshot.openEditorsCollapsed,
             outlineCollapsed = snapshot.outlineCollapsed,
+            activeFilesVisible = snapshot.activeFilesVisible,
+            outlineVisible = snapshot.outlineVisible,
             expandedPaths = snapshot.expandedPaths,
             activeFolderPath = snapshot.activeFolderPath,
             treeScrollIndex = snapshot.treeScrollIndex,
@@ -106,7 +112,7 @@ class WorkspaceStateStore internal constructor(
         return try {
             val json = JSONObject(stateFile.readText())
             // Unknown future schema: fall back to defaults rather than guessing.
-            if (json.optInt(KEY_VERSION, 0) != SCHEMA_VERSION) {
+            if (json.optInt(KEY_VERSION, 0) > SCHEMA_VERSION) {
                 WorkspaceUiState()
             } else {
                 parseState(json)
@@ -146,6 +152,8 @@ class WorkspaceStateStore internal constructor(
             openEditorsCollapsed = sections?.optBoolean(KEY_OPEN_EDITORS, false) ?: false,
             // VS Code parity: Outline is collapsed by default.
             outlineCollapsed = sections?.optBoolean(KEY_OUTLINE, true) ?: true,
+            activeFilesVisible = sections?.optBoolean(KEY_ACTIVE_FILES_VISIBLE, true) ?: true,
+            outlineVisible = sections?.optBoolean(KEY_OUTLINE_VISIBLE, true) ?: true,
             expandedPaths = expanded,
             activeFolderPath = activeFolder,
             treeScrollIndex = (scroll?.optInt(KEY_SCROLL_INDEX, 0) ?: 0).coerceAtLeast(0),
@@ -202,6 +210,8 @@ class WorkspaceStateStore internal constructor(
                     .put(KEY_PROJECT, state.projectCollapsed)
                     .put(KEY_OPEN_EDITORS, state.openEditorsCollapsed)
                     .put(KEY_OUTLINE, state.outlineCollapsed)
+                    .put(KEY_ACTIVE_FILES_VISIBLE, state.activeFilesVisible)
+                    .put(KEY_OUTLINE_VISIBLE, state.outlineVisible)
             )
             .put(KEY_EXPANDED_PATHS, JSONArray(state.expandedPaths))
             .put(KEY_ACTIVE_FOLDER, state.activeFolderPath ?: JSONObject.NULL)
@@ -222,7 +232,7 @@ class WorkspaceStateStore internal constructor(
 
     companion object {
         private const val TAG = "WorkspaceStateStore"
-        private const val SCHEMA_VERSION = 1
+        private const val SCHEMA_VERSION = 2
         private const val TMP_SUFFIX = ".tmp"
 
         const val DEFAULT_ACTIVE_VIEW = "EXPLORER"
@@ -234,6 +244,8 @@ class WorkspaceStateStore internal constructor(
         private const val KEY_PROJECT = "project"
         private const val KEY_OPEN_EDITORS = "openEditors"
         private const val KEY_OUTLINE = "outline"
+        private const val KEY_ACTIVE_FILES_VISIBLE = "activeFilesVisible"
+        private const val KEY_OUTLINE_VISIBLE = "outlineVisible"
         private const val KEY_EXPANDED_PATHS = "expandedPaths"
         private const val KEY_ACTIVE_FOLDER = "activeFolderPath"
         private const val KEY_TREE_SCROLL = "treeScroll"

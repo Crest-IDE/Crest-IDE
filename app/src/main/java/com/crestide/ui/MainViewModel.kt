@@ -52,6 +52,8 @@ data class ExplorerUiState(
     val projectCollapsed: Boolean = false,
     val openEditorsCollapsed: Boolean = false,
     val outlineCollapsed: Boolean = true,
+    val activeFilesVisible: Boolean = true,
+    val outlineVisible: Boolean = true,
     val expandedPaths: Set<String> = emptySet(),
     val activeFolderPath: String? = null,
     val treeScrollIndex: Int = 0,
@@ -612,6 +614,8 @@ class MainViewModel : ViewModel() {
             projectCollapsed = snapshot.projectCollapsed,
             openEditorsCollapsed = snapshot.openEditorsCollapsed,
             outlineCollapsed = snapshot.outlineCollapsed,
+            activeFilesVisible = snapshot.activeFilesVisible,
+            outlineVisible = snapshot.outlineVisible,
             expandedPaths = snapshot.expandedPaths
                 .mapNotNull { WorkspaceStateStore.absolutize(it, rootAbs) }
                 .filter { File(it).isDirectory }
@@ -677,6 +681,8 @@ class MainViewModel : ViewModel() {
                 projectCollapsed = state.projectCollapsed,
                 openEditorsCollapsed = state.openEditorsCollapsed,
                 outlineCollapsed = state.outlineCollapsed,
+                activeFilesVisible = state.activeFilesVisible,
+                outlineVisible = state.outlineVisible,
                 expandedPaths = state.expandedPaths.mapNotNull { store.relativize(it) },
                 activeFolderPath = state.activeFolderPath?.let { store.relativize(it) },
                 treeScrollIndex = state.treeScrollIndex,

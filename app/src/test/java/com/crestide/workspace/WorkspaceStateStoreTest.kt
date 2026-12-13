@@ -194,4 +194,136 @@ class WorkspaceStateStoreTest {
         assertEquals(before, stateFile().readText())
         assertEquals(3, store().snapshot().treeScrollIndex)
     }
+
+    @Test
+    fun `version one state migrates to version two preserving existing fields`() {
+        // A version-1 payload has no activeFilesVisible / outlineVisible keys.
+        val legacy = JSONObject()
+            .put("version", 1)
+            .put("activeView", "SEARCH")
+            .put(
+                "sections", JSONObject()
+                    .put("project", true)
+                    .put("openEditors", true)
+                    .put("outline", false)
+            )
+            .put("expandedPaths", org.json.JSONArray(listOf("app/src")))
+            .put("activeFolderPath", "app/src")
+            .put(
+                "treeScroll", JSONObject()
+                    .put("index", 12)
+                    .put("offset", 40)
+            )
+            .put("activePaneId", 1)
+            .put(
+                "panes", org.json.JSONArray(listOf(
+                    JSONObject().put("activeTabId", "main.js").put("tabs", org.json.JSONArray(listOf("index.html", "main.js")))
+                ))
+            )
+        stateFile().writeText(legacy.toString())
+
+        val reloaded = store().snapshot()
+        // All pre-existing fields survive the migration.
+        assertEquals("SEARCH", reloaded.activeView)
+        assertTrue(reloaded.projectCollapsed)
+        assertTrue(reloaded.openEditorsCollapsed)
+        assertFalse(reloaded.outlineCollapsed)
+        assertEquals(listOf("app/src"), reloaded.expandedPaths)
+        assertEquals("app/src", reloaded.activeFolderPath)
+        assertEquals(12, reloaded.treeScrollIndex)
+        assertEquals(40, reloaded.treeScrollOffset)
+        assertEquals(1, reloaded.activePaneId)
+        assertEquals(1, reloaded.panes.size)
+        assertEquals(listOf("index.html", "main.js"), reloaded.panes[0].tabs)
+        // New visibility fields default to true.
+        assertTrue(reloaded.activeFilesVisible)
+        assertTrue(reloaded.outlineVisible)
+    }
+
+    @Test
+    fun `version two visibility round trips through disk`() {
+        val first = store()
+        assertTrue(
+            first.saveExplorer(
+                ExplorerSnapshot(
+                    activeView = "EXPLORER",
+                    projectCollapsed = false,
+                    openEditorsCollapsed = false,
+                    outlineCollapsed = true,
+                    activeFilesVisible = false,
+                    outlineVisible = false
+                )
+            )
+        )
+
+        val hidden = store().snapshot()
+        assertFalse(hidden.activeFilesVisible)
+        assertFalse(hidden.outlineVisible)
+
+        // Each visibility field persists independently (guards against a copy/paste
+        // bug where both fields are written from the same source).
+        val second = store()
+        assertTrue(
+            second.saveExplorer(
+                ExplorerSnapshot(
+                    activeView = "EXPLORER",
+                    activeFilesVisible = false,
+                    outlineVisible = true
+                )
+            )
+        )
+
+        val mixed = store().snapshot()
+        assertFalse(mixed.activeFilesVisible)
+        assertTrue(mixed.outlineVisible)
+
+        val third = store()
+        assertTrue(
+            third.saveExplorer(
+                ExplorerSnapshot(
+                    activeView = "EXPLORER",
+                    activeFilesVisible = true,
+                    outlineVisible = false
+                )
+            )
+        )
+
+        val flipped = store().snapshot()
+        assertTrue(flipped.activeFilesVisible)
+        assertFalse(flipped.outlineVisible)
+        assertEquals("EXPLORER", flipped.activeView)
+    }
+
+    @Test
+    fun `missing or malformed visibility fields default to true`() {
+        // Missing keys entirely.
+        val missing = JSONObject()
+            .put("version", 2)
+            .put("activeView", "EXPLORER")
+            .put(
+                "sections", JSONObject()
+                    .put("project", false)
+                    .put("openEditors", false)
+                    .put("outline", true)
+            )
+        stateFile().writeText(missing.toString())
+        assertTrue(store().snapshot().activeFilesVisible)
+        assertTrue(store().snapshot().outlineVisible)
+
+        // Malformed (non-boolean) values fall back to the default.
+        val malformed = JSONObject()
+            .put("version", 2)
+            .put("activeView", "EXPLORER")
+            .put(
+                "sections", JSONObject()
+                    .put("project", false)
+                    .put("openEditors", false)
+                    .put("outline", true)
+                    .put("activeFilesVisible", "notaboolean")
+                    .put("outlineVisible", org.json.JSONArray(listOf(1, 2)))
+            )
+        stateFile().writeText(malformed.toString())
+        assertTrue(store().snapshot().activeFilesVisible)
+        assertTrue(store().snapshot().outlineVisible)
+    }
 }

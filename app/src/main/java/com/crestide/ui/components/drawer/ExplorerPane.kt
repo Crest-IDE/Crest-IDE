@@ -26,7 +26,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.crestide.icons.CrestIcons
 import com.crestide.ui.ExplorerUiState
+import com.crestide.ui.components.ContextMenu
+import com.crestide.ui.components.ContextMenuItem
 import com.crestide.ui.components.CrestTabItem
+import com.crestide.ui.components.menuTriggerHighlight
 import com.crestide.ui.components.FileClipboardItem
 import com.crestide.ui.components.FileTreeItem
 import com.crestide.ui.theme.LocalCrestColors
@@ -71,6 +74,9 @@ fun ExplorerPane(
     val isProjectCollapsed = explorerState.projectCollapsed
     val expandedPaths = explorerState.expandedPaths
     val activeFolderTreePath = explorerState.activeFolderPath
+
+    // Transient View Options menu state; not persisted (only visibility values are).
+    var showViewOptions by remember { mutableStateOf(false) }
 
     fun updateExpanded(expanded: Set<String>, activeFolder: String?) {
         onExplorerStateChange { it.copy(expandedPaths = expanded, activeFolderPath = activeFolder) }
@@ -166,21 +172,64 @@ fun ExplorerPane(
                 fontWeight = FontWeight.Bold,
                 letterSpacing = 0.5.sp
             )
+            Spacer(modifier = Modifier.weight(1f))
+            Box(modifier = Modifier.align(Alignment.CenterVertically)) {
+                IconButton(
+                    onClick = { showViewOptions = true },
+                    modifier = Modifier.size(32.dp)
+                ) {
+                    Icon(
+                        imageVector = CrestIcons.Ellipsis,
+                        contentDescription = "View Options",
+                        tint = if (showViewOptions) colors.textActive else colors.textPrimary,
+                        modifier = Modifier
+                            .menuTriggerHighlight(showViewOptions)
+                            .size(18.dp)
+                    )
+                }
+            }
         }
 
-        OpenEditorsSection(
-            openTabs = openTabs,
-            activeTabId = activeTabId,
-            isCollapsed = explorerState.openEditorsCollapsed,
-            onToggleCollapse = {
-                onExplorerStateChange { it.copy(openEditorsCollapsed = !it.openEditorsCollapsed) }
-            },
-            onEditorClick = { tab ->
-                onFileSelect(
-                    FileTreeItem(id = tab.id, name = tab.title, isDirectory = false)
-                )
-            }
-        )
+        ContextMenu(
+            expanded = showViewOptions,
+            onDismissRequest = { showViewOptions = false },
+            offset = DpOffset.Zero
+        ) {
+            ContextMenuItem(
+                text = "Active Files",
+                icon = CrestIcons.Book,
+                isChecked = explorerState.activeFilesVisible,
+                onClick = {
+                    showViewOptions = false
+                    onExplorerStateChange { it.copy(activeFilesVisible = !it.activeFilesVisible) }
+                }
+            )
+            ContextMenuItem(
+                text = "Outline",
+                icon = CrestIcons.Code,
+                isChecked = explorerState.outlineVisible,
+                onClick = {
+                    showViewOptions = false
+                    onExplorerStateChange { it.copy(outlineVisible = !it.outlineVisible) }
+                }
+            )
+        }
+
+        if (explorerState.activeFilesVisible) {
+            OpenEditorsSection(
+                openTabs = openTabs,
+                activeTabId = activeTabId,
+                isCollapsed = explorerState.openEditorsCollapsed,
+                onToggleCollapse = {
+                    onExplorerStateChange { it.copy(openEditorsCollapsed = !it.openEditorsCollapsed) }
+                },
+                onEditorClick = { tab ->
+                    onFileSelect(
+                        FileTreeItem(id = tab.id, name = tab.title, isDirectory = false)
+                    )
+                }
+            )
+        }
 
         ExplorerProjectHeader(
             projectName = projectName,
@@ -400,14 +449,16 @@ fun ExplorerPane(
             Spacer(modifier = Modifier.weight(1f))
         }
 
-        OutlineSection(
-            symbols = outlineSymbols,
-            onSymbolSelect = onSymbolSelect,
-            isCollapsed = explorerState.outlineCollapsed,
-            onToggleCollapse = {
-                onExplorerStateChange { it.copy(outlineCollapsed = !it.outlineCollapsed) }
-            }
-        )
+        if (explorerState.outlineVisible) {
+            OutlineSection(
+                symbols = outlineSymbols,
+                onSymbolSelect = onSymbolSelect,
+                isCollapsed = explorerState.outlineCollapsed,
+                onToggleCollapse = {
+                    onExplorerStateChange { it.copy(outlineCollapsed = !it.outlineCollapsed) }
+                }
+            )
+        }
     }
 }
 
