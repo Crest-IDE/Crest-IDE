@@ -12,7 +12,6 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.unit.dp
@@ -33,6 +32,7 @@ import kotlin.math.abs
  */
 @Composable
 fun SearchPane(
+    settingsManager: SettingsManager,
     fileList: List<FileTreeItem>,
     workspaceRootPath: String? = null,
     @Suppress("UNUSED_PARAMETER") onFileSelect: (FileTreeItem) -> Unit = {},
@@ -40,8 +40,7 @@ fun SearchPane(
     modifier: Modifier = Modifier
 ) {
     val colors = LocalCrestColors.current
-    val context = LocalContext.current
-    val settingsManager = remember { SettingsManager(context) }
+    val settingsState by settingsManager.settingsState.collectAsState()
 
     var searchQuery by remember { mutableStateOf("") }
     var caseSensitive by remember { mutableStateOf(false) }
@@ -51,7 +50,7 @@ fun SearchPane(
     var showDetails by remember { mutableStateOf(false) }
     var filesToInclude by remember { mutableStateOf("") }
     var filesToExclude by remember { mutableStateOf("") }
-    var useExcludeSettings by remember { mutableStateOf(settingsManager.isSearchUseIgnoreFiles()) }
+    val useExcludeSettings = (settingsState[SettingsManager.KEY_SEARCH_USE_IGNORE_FILES] as? Boolean) ?: true
 
     var isSearching by remember { mutableStateOf(false) }
     var searchSummary by remember { mutableStateOf(TextSearchSummary(emptyList(), 0, false)) }
@@ -188,8 +187,8 @@ fun SearchPane(
             },
             useExcludeSettings = useExcludeSettings,
             onToggleUseExcludeSettings = {
-                useExcludeSettings = !useExcludeSettings
-                settingsManager.set(SettingsManager.KEY_SEARCH_USE_IGNORE_FILES, useExcludeSettings)
+                val current = settingsManager.getOrDefault(SettingsManager.KEY_SEARCH_USE_IGNORE_FILES, true)
+                settingsManager.set(SettingsManager.KEY_SEARCH_USE_IGNORE_FILES, !current)
                 searchTrigger = System.currentTimeMillis()
             }
         )

@@ -185,7 +185,7 @@ class MainActivity : ComponentActivity() {
             val wv = webView ?: return
             if (bootedFor === wv) return
             bootedFor = wv
-            runCatching { MythicBridge.applySettings(wv, settingsManager.getSettingsJsonObject()) }
+            runCatching { MythicBridge.applySettings(wv, settingsManager.getEffectiveSettingsJsonObject()) }
         }
 
         /** Drops a destroyed instance so it is never adopted or booted again. */
@@ -266,8 +266,8 @@ class MainActivity : ComponentActivity() {
             workspaceStateStore,
             WorkspaceManager.getWorkspaceDir(applicationContext)
         )
-        initialViewModel.loadWorkspace(applicationContext)
         initialViewModel.initAutoSave(settingsManager)
+        initialViewModel.loadWorkspace(applicationContext)
 
         setContent {
             val context = LocalContext.current
@@ -426,6 +426,7 @@ class MainActivity : ComponentActivity() {
                             if (paneState.id != sourcePaneId && paneState.tabs.any { it.id == path }) {
                                 paneWebViews[paneState.id]?.let { target ->
                                     MythicBridge.syncExternalContent(target, path, content)
+                                    viewModel.noteSettingsBufferDelivered(target, path, content)
                                 }
                             }
                         }
@@ -600,7 +601,7 @@ class MainActivity : ComponentActivity() {
                             // already point at the secondary pane if the user split
                             // before the initial editor finished booting.
                             val paneZeroWv = paneWebViews[0] ?: webView
-                            MythicBridge.applySettings(paneZeroWv, settingsManager.getSettingsJsonObject())
+                            MythicBridge.applySettings(paneZeroWv, settingsManager.getEffectiveSettingsJsonObject())
                             val currentThemeId = currentThemeIdState.value
                             MythicBridge.applyThemeCssVars(
                                 paneZeroWv,
@@ -623,6 +624,7 @@ class MainActivity : ComponentActivity() {
                             val panePath = viewModel.panes.value.firstOrNull { it.id == 0 }?.activeTabId.orEmpty()
                             if (viewModel.activePaneId.value == 0) {
                                 viewModel.markActiveTabModified(true, 0)
+                                viewModel.noteSettingsBufferEdited(0)
                             }
                             if (panePath.isNotEmpty()) {
                                 extensionSystem.notifyDocumentChanged(panePath, versionId)
@@ -673,7 +675,7 @@ class MainActivity : ComponentActivity() {
 
                 DisposableEffect(settingsManager, webView) {
                     val listener: (String, Any) -> Unit = { key, _ ->
-                        val settingsJson = settingsManager.getSettingsJsonObject()
+                        val settingsJson = settingsManager.getEffectiveSettingsJsonObject()
                         paneWebViews.values.filterNotNull().forEach { wv ->
                             MythicBridge.applySettings(wv, settingsJson)
                         }
@@ -763,6 +765,7 @@ class MainActivity : ComponentActivity() {
                             drawerShape = androidx.compose.ui.graphics.RectangleShape
                         ) {
                             CrestFileDrawer(
+                                settingsManager = settingsManager,
                                 projectName = workspaceDir.name,
                                 fileList = fileTreeItems,
                                 openTabs = openTabs,
@@ -1083,7 +1086,7 @@ class MainActivity : ComponentActivity() {
                                                                     runCatching {
                                                                         MythicBridge.applySettings(
                                                                             wv,
-                                                                            settingsManager.getSettingsJsonObject()
+                                                                            settingsManager.getEffectiveSettingsJsonObject()
                                                                         )
                                                                         MythicBridge.applyThemeCssVars(
                                                                             wv,
@@ -1109,6 +1112,7 @@ class MainActivity : ComponentActivity() {
                                                                 val currentPaneId = paneIdState.value
                                                                 if (viewModel.activePaneId.value == currentPaneId) {
                                                                     viewModel.markActiveTabModified(true, currentPaneId)
+                                                                    viewModel.noteSettingsBufferEdited(currentPaneId)
                                                                 }
                                                                 schedulePaneContentSync(currentPaneId)
                                                             }
@@ -1358,7 +1362,7 @@ class MainActivity : ComponentActivity() {
                                                 // the canonical buffer of the tab it displays.
                                                 MythicBridge.applySettings(
                                                     adopted,
-                                                    settingsManager.getSettingsJsonObject()
+                                                    settingsManager.getEffectiveSettingsJsonObject()
                                                 )
                                                 val themeId = currentThemeIdState.value
                                                 MythicBridge.applyThemeCssVars(
@@ -1379,8 +1383,10 @@ class MainActivity : ComponentActivity() {
                                                     // Already on this file: only make its buffer match the
                                                     // canonical one (never disk, that would drop unsaved
                                                     // edits made in pane 0).
-                                                    AdoptionPlan.Step.SyncExistingBuffer ->
+                                                    AdoptionPlan.Step.SyncExistingBuffer -> {
                                                         MythicBridge.syncExternalContent(adopted, path, canonical!!)
+                                                        viewModel.noteSettingsBufferDelivered(adopted, path, canonical!!)
+                                                    }
                                                     // Showing something else, or nothing yet: mount the file
                                                     // properly instead of replacing a foreign buffer behind
                                                     // the editor's back.

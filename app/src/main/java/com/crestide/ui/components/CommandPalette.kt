@@ -1,12 +1,10 @@
 package com.crestide.ui.components
 
 import androidx.compose.runtime.*
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import com.crestide.core.commands.*
 import com.crestide.core.filesystem.GlobMatcher
-import com.crestide.core.settings.SettingsManager
 import com.crestide.workspace.IndexedFile
 import com.crestide.workspace.ProjectFileIndex
 import kotlinx.coroutines.Dispatchers
@@ -29,12 +27,8 @@ fun CommandPalette(
     onNavigateLine: ((line: Int, col: Int) -> Unit)? = null,
     onOpenView: ((viewId: String) -> Unit)? = null
 ) {
-    val context = LocalContext.current
     val resolvedExcludes = remember(effectiveExcludes) {
-        effectiveExcludes ?: run {
-            val sm = SettingsManager(context)
-            if (sm.isSearchUseIgnoreFiles()) sm.getEffectiveSearchExcludes() else emptyMap()
-        }
+        effectiveExcludes ?: emptyMap()
     }
 
     val activeExcludeRegexes = remember(resolvedExcludes) {

@@ -16,6 +16,7 @@ import com.crestide.workspace.ProjectFileIndex
 import com.crestide.workspace.WorkspaceManager
 import com.crestide.workspace.WorkspaceFileWatcher
 import com.crestide.workspace.WorkspaceStateStore
+import com.crestide.core.settings.SettingsBaseState
 import com.crestide.core.settings.SettingsManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -156,12 +157,14 @@ class MainViewModel : ViewModel() {
     fun forgetAllPathsLoaded(webView: WebView?) {
         if (webView == null) return
         surfaceBuffers.onSurfaceCreated(webView)
+        settingsBufferSync.clearSurface(webView)
     }
 
     /** Drops all buffer bookkeeping for a surface that was destroyed. */
     fun forgetSurface(webView: WebView?) {
         if (webView == null) return
         surfaceBuffers.reset(webView)
+        settingsBufferSync.clearSurface(webView)
     }
 
     fun markPathLoaded(webView: WebView?, path: String) {
@@ -397,7 +400,8 @@ class MainViewModel : ViewModel() {
         startFileWatcher(context)
         viewModelScope.launch(Dispatchers.IO) {
             val workspaceDir = WorkspaceManager.getWorkspaceDir(context)
-            val settingsManager = com.crestide.core.settings.SettingsManager(context)
+            val settingsManager = settingsManagerRef
+                ?: error("SettingsManager not initialized: initAutoSave must be called before workspace operations")
             val filesExclude = settingsManager.getFilesExclude()
             val showHiddenFiles = settingsManager.showHiddenFiles
             val gitignoreMatcher = if (settingsManager.isSearchUseIgnoreFiles()) {
@@ -534,7 +538,8 @@ class MainViewModel : ViewModel() {
     fun refreshWorkspace(context: Context) {
         viewModelScope.launch(Dispatchers.IO) {
             val workspaceDir = WorkspaceManager.getWorkspaceDir(context)
-            val settingsManager = com.crestide.core.settings.SettingsManager(context)
+            val settingsManager = settingsManagerRef
+                ?: error("SettingsManager not initialized: initAutoSave must be called before workspace operations")
             val filesExclude = settingsManager.getFilesExclude()
             val showHiddenFiles = settingsManager.showHiddenFiles
             val gitignoreMatcher = if (settingsManager.isSearchUseIgnoreFiles()) {
@@ -765,6 +770,7 @@ class MainViewModel : ViewModel() {
             withContext(Dispatchers.Main) {
                 notePaneContent(path, content)
                 MythicBridge.openFile(webView, path, content, language, (existingTab?.isModified ?: false) || dirtyElsewhere)
+                noteSettingsBufferDelivered(webView, path, content)
                 markPathLoaded(webView, path)
                 markBufferPath(webView, path)
             }
@@ -787,6 +793,9 @@ class MainViewModel : ViewModel() {
         // secondary pane wrote into the primary editor's buffer.
         val paneWebView = resolveWebView(webView, paneId)
         MythicBridge.closeFile(paneWebView, tabId)
+        if (isSettingsPath(tabId)) {
+            paneWebView?.let { settingsBufferSync.clearSurface(it) }
+        }
         // closeFile deleted this surface's model for tabId and, when it was the
         // current file, left an empty buffer with no current file. Invalidate
         // the showing/loaded belief for this surface only, so reopening the
@@ -898,6 +907,15 @@ class MainViewModel : ViewModel() {
             _toastMessage.value = "Editor buffer not ready, save skipped"
             return
         }
+        // settings.json: route through the Layer 4 merge transaction; the tab
+        // closes only on a clean merge (conflict/failure keeps it open+dirty).
+        val settingsSm = settingsManagerRef
+        if (settingsSm != null && isSettingsPath(path)) {
+            saveSettingsContent(settingsSm, path, content, paneId, webView) {
+                closeTab(path, webView, paneId)
+            }
+            return
+        }
         viewModelScope.launch {
             val targetFile = File(path)
             val writeResult = WorkspaceManager.writeFileContent(targetFile, content)
@@ -953,11 +971,118 @@ class MainViewModel : ViewModel() {
     private var settingsManagerRef: SettingsManager? = null
     private var appContextRef: Context? = null
 
+    // Layer 4: per-surface settings buffer sync bookkeeping (Main-confined
+    // processing; the state class itself is internally locked).
+    private val settingsBufferSync = SettingsBufferSyncState<WebView>()
+    private var bufferSyncRegisteredFor: SettingsManager? = null
+    private var bufferSyncInProgress = false
+    private var bufferSyncRerunRequested = false
+    private var bufferSyncRetryJob: Job? = null
+    private var lastConflictToastSignature: String? = null
+    internal var settingsBufferPusher: (WebView, String, String) -> Boolean = { wv, path, content ->
+        if (com.crestide.editor.EditorSurfaceLifecycle.isDestroyed(wv)) {
+            false
+        } else {
+            MythicBridge.syncExternalContent(wv, path, content)
+            true
+        }
+    }
+
     /**
      * Must be called once from MainActivity after SettingsManager is available.
      */
     fun initAutoSave(settingsManager: SettingsManager) {
         settingsManagerRef = settingsManager
+        if (bufferSyncRegisteredFor !== settingsManager) {
+            bufferSyncRegisteredFor = settingsManager
+            settingsManager.addUserModelChangeListener { _, _ ->
+                viewModelScope.launch(Dispatchers.Main) { processSettingsBufferSync() }
+            }
+        }
+    }
+
+    private fun isSettingsPath(path: String): Boolean {
+        val sm = settingsManagerRef ?: return false
+        if (path == sm.settingsFilePath) return true
+        return runCatching { File(path).canonicalPath == File(sm.settingsFilePath).canonicalPath }
+            .getOrElse { false }
+    }
+
+    /** Per-surface dirty marking from pane content-change callbacks (settings path only). */
+    fun noteSettingsBufferEdited(paneId: Int) {
+        val path = _panes.value.firstOrNull { it.id == paneId }?.activeTabId.orEmpty()
+        if (path.isEmpty() || !isSettingsPath(path)) return
+        val surface = webViewForPane?.invoke(paneId) ?: return
+        settingsBufferSync.markDirty(surface, true)
+    }
+
+    /** Records that [content] was just delivered to [surface]'s buffer for [path]. */
+    fun noteSettingsBufferDelivered(surface: WebView?, path: String, content: String) {
+        if (surface == null || !isSettingsPath(path)) return
+        val sm = settingsManagerRef ?: return
+        val parsed = sm.parseUserModelJson(content)
+        if (parsed != null) {
+            settingsBufferSync.recordDelivery(surface, parsed, sm.serializedHashOfModel(parsed))
+        } else {
+            settingsBufferSync.recordDelivery(surface, null, null)
+        }
+    }
+
+    /** Reconciliation entry point for dirty-clear / save / open events (Main-confined). */
+    fun reconcileSettingsBuffer() {
+        viewModelScope.launch(Dispatchers.Main) { processSettingsBufferSync() }
+    }
+
+    private fun processSettingsBufferSync() {
+        if (bufferSyncInProgress) {
+            bufferSyncRerunRequested = true
+            return
+        }
+        val sm = settingsManagerRef ?: return
+        val path = sm.settingsFilePath
+        bufferSyncInProgress = true
+        try {
+            var guard = 0
+            do {
+                bufferSyncRerunRequested = false
+                val failed = settingsBufferSync.reconcileLoop(
+                    snapshotProvider = {
+                        val snap = sm.getUserModelSnapshot()
+                        SettingsBufferSyncState.Input(snap.model, snap.revision, snap.serializedHash, snap.serialized)
+                    },
+                    surfacesProvider = {
+                        _panes.value
+                            .filter { pane -> pane.tabs.any { it.id == path } }
+                            .mapNotNull { pane -> webViewForPane?.invoke(pane.id) }
+                            .distinct()
+                    },
+                    // Per-surface dirty truth tracked from pane content-change
+                    // callbacks; unknown surfaces stay conservative (dirty).
+                    isSurfaceDirty = { surface ->
+                        settingsBufferSync.stateFor(surface)?.bufferDirty ?: true
+                    },
+                    pusher = { surface, serialized -> settingsBufferPusher(surface, path, serialized) }
+                )
+                if (failed.isNotEmpty()) {
+                    val snapHash = sm.getUserModelSnapshot().serializedHash
+                    if (failed.any { !settingsBufferSync.retryExhausted(it, snapHash) }) {
+                        bufferSyncRetryJob?.cancel()
+                        bufferSyncRetryJob = viewModelScope.launch(Dispatchers.Main) {
+                            delay(500)
+                            bufferSyncRetryJob = null
+                            processSettingsBufferSync()
+                        }
+                    }
+                    break
+                }
+            } while (bufferSyncRerunRequested && guard++ < 10)
+        } finally {
+            bufferSyncInProgress = false
+            if (bufferSyncRerunRequested) {
+                bufferSyncRerunRequested = false
+                viewModelScope.launch(Dispatchers.Main) { processSettingsBufferSync() }
+            }
+        }
     }
 
     /** Stash app context for background auto-save (called from loadWorkspace). */
@@ -1047,6 +1172,11 @@ class MainViewModel : ViewModel() {
             _toastMessage.value = "Editor buffer not ready, save skipped"
             return
         }
+        val settingsSm = settingsManagerRef
+        if (settingsSm != null && isSettingsPath(filePath)) {
+            saveSettingsContent(settingsSm, filePath, content, sourcePaneId, sourceSurface)
+            return
+        }
         inFlightSaves.add(filePath)
         viewModelScope.launch {
             val targetFile = File(filePath)
@@ -1070,24 +1200,107 @@ class MainViewModel : ViewModel() {
                     )
                 }
 
-                // Sync live SettingsManager state if settings.json was saved in Mythic Editor
-                val sm = settingsManagerRef
-                if (sm != null) {
-                    val isSettingsFile = runCatching {
-                        targetFile.canonicalPath == sm.getSettingsFile().canonicalPath
-                    }.getOrElse { filePath == sm.getSettingsFile().absolutePath }
-                    if (isSettingsFile) {
-                        val applyResult = sm.setRawJson(content, persistFormatted = false)
-                        if (applyResult.isFailure) {
-                            _toastMessage.value = "settings.json saved, but invalid JSON: ${applyResult.exceptionOrNull()?.message ?: "syntax error"}"
-                        }
-                    }
-                }
-
                 onFileSavedListener?.invoke(filePath)
             }.onFailure { ex ->
                 inFlightSaves.remove(filePath)
                 _toastMessage.value = "Save failed: ${ex.localizedMessage}"
+            }
+        }
+    }
+
+    /**
+     * Layer 4 settings.json save transaction: parse-first, disk adoption,
+     * three-way merge through the canonical manager. The editor buffer is
+     * never blindly overwritten — conflicts keep disk values in the manager
+     * and buffer values in the editor, with the tab left dirty.
+     */
+    private fun saveSettingsContent(
+        sm: SettingsManager,
+        filePath: String,
+        content: String,
+        sourcePaneId: Int,
+        sourceSurface: WebView?,
+        onCleanSuccess: (() -> Unit)? = null
+    ) {
+        inFlightSaves.add(filePath)
+        viewModelScope.launch {
+            val surface = sourceSurface ?: webViewForPane?.invoke(sourcePaneId)
+            val baseState = surface?.let { settingsBufferSync.baseStateFor(it) }
+                ?: SettingsBaseState.Missing
+            val outcome = withContext(Dispatchers.IO) { sm.applyBufferMerge(baseState, content) }
+            inFlightSaves.remove(filePath)
+            when (outcome) {
+                is SettingsManager.BufferMergeOutcome.Success -> {
+                    val mergedText = sm.getUserModelSnapshot().serialized
+                    lastSavedContentHashes[filePath] = mergedText.hashCode()
+                    lastSavedTimestamps[filePath] = File(filePath).lastModified()
+                    notePaneContent(filePath, mergedText)
+                    if (outcome.conflicts.isEmpty()) {
+                        surface?.let {
+                            settingsBufferSync.recordDelivery(it, outcome.mergedModel, outcome.serializedHash)
+                        }
+                        if (surface != null && mergedText != content) {
+                            settingsBufferPusher(surface, filePath, mergedText)
+                        }
+                        lastConflictToastSignature = null
+                    } else {
+                        surface?.let {
+                            settingsBufferSync.advanceBase(it, outcome.nextBase)
+                            settingsBufferSync.setPending(it, true)
+                            settingsBufferSync.markDirty(it, true)
+                        }
+                        val sig = (outcome.conflicts + outcome.invalidKeys).joinToString(",")
+                        if (sig != lastConflictToastSignature) {
+                            lastConflictToastSignature = sig
+                            _toastMessage.value =
+                                "settings.json conflicts — disk values kept for: ${outcome.conflicts.take(5).joinToString(", ")}"
+                        }
+                    }
+                    if (outcome.invalidKeys.isNotEmpty() && outcome.conflicts.isEmpty()) {
+                        _toastMessage.value =
+                            "Invalid settings values kept current settings: ${outcome.invalidKeys.take(5).joinToString(", ")}"
+                    }
+                    // Sync clean panes to the merged state, then recompute dirty per surface.
+                    processSettingsBufferSync()
+                    updateAllPanes { pane ->
+                        pane.copy(
+                            tabs = pane.tabs.map { tab ->
+                                if (tab.id != filePath) {
+                                    tab
+                                } else {
+                                    val paneSurface = webViewForPane?.invoke(pane.id)
+                                    val st = paneSurface?.let { settingsBufferSync.stateFor(it) }
+                                    val synced = st != null &&
+                                        st.lastDeliveredHash == outcome.serializedHash &&
+                                        !st.pending && !st.bufferDirty
+                                    tab.copy(isModified = !synced, isOrphaned = false)
+                                }
+                            }
+                        )
+                    }
+                    onFileSavedListener?.invoke(filePath)
+                    if (outcome.conflicts.isEmpty()) {
+                        onCleanSuccess?.invoke()
+                    }
+                }
+                is SettingsManager.BufferMergeOutcome.ParseFailure -> {
+                    val sig = "parse:${content.hashCode()}"
+                    if (sig != lastConflictToastSignature) {
+                        lastConflictToastSignature = sig
+                        _toastMessage.value =
+                            "settings.json invalid JSON: ${outcome.error.message ?: "syntax error"}"
+                    }
+                }
+                SettingsManager.BufferMergeOutcome.DiskInvalid ->
+                    _toastMessage.value = "settings.json on disk is invalid; fix it or reopen"
+                SettingsManager.BufferMergeOutcome.UntrustedBase ->
+                    _toastMessage.value = "Reopen settings.json to resume safe saving"
+                is SettingsManager.BufferMergeOutcome.PersistFailed ->
+                    _toastMessage.value = if (outcome.diskChangedExhausted) {
+                        "settings.json kept changing on disk; save aborted, buffer kept"
+                    } else {
+                        "Save failed: settings could not be written"
+                    }
             }
         }
     }

@@ -10,6 +10,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.unit.dp
 import com.crestide.core.model.FileTypeRegistry
+import com.crestide.core.settings.SettingsManager
 import com.crestide.ui.ExplorerUiState
 import com.crestide.ui.components.drawer.*
 import com.crestide.ui.theme.LocalCrestColors
@@ -56,6 +57,7 @@ fun CrestFileDrawer(
     outlineSymbols: List<OutlineSymbolEntry> = emptyList(),
     activeTabId: String = "",
     workspaceDir: File? = null,
+    settingsManager: SettingsManager,
     fileClipboard: FileClipboardItem? = null,
     onFileSelect: (FileTreeItem) -> Unit = {},
     onSymbolSelect: (OutlineSymbolEntry) -> Unit = {},
@@ -153,6 +155,7 @@ fun CrestFileDrawer(
                 }
                 SideBarView.SEARCH -> {
                     SearchPane(
+                        settingsManager = settingsManager,
                         fileList = fileList,
                         workspaceRootPath = workspaceDir?.absolutePath,
                         onFileSelect = onFileSelect,

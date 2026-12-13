@@ -83,7 +83,7 @@ class MythicBridge(
     /** Current effective settings as JSON, read synchronously by the glue before EditorView construction. */
     @JavascriptInterface
     fun getInitialSettings(): String {
-        return settingsManager?.getSettingsJsonObject()?.toString() ?: "{}"
+        return settingsManager?.getEffectiveSettingsJsonObject()?.toString() ?: "{}"
     }
 
     fun setLanguageFeaturesHandler(handler: LanguageFeaturesRpcHandler?) {

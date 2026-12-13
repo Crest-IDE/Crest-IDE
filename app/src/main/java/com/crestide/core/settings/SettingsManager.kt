@@ -8,6 +8,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.FileOutputStream
+import java.security.MessageDigest
+import java.util.UUID
 
 /**
  * Definition of a single configurable setting item in CrestEditor.
@@ -58,9 +61,16 @@ class SettingsManager internal constructor(
     // notification always happens outside the lock (see notifyListeners).
     private val lock = Any()
 
-    // Reactive state flow of all current settings. Only ever published with
-    // already-persisted (or disk-loaded) maps, so lock-free readers such as
-    // MythicBridge.getInitialSettings() can never observe unpersisted state.
+    // Persisted user layer: values exactly as stored in settings.json.
+    // Unknown keys are retained verbatim (type-normalized only); defaults
+    // are NEVER written here. Guarded by lock; the only map ever persisted.
+    private var userModel: MutableMap<String, Any> = mutableMapOf()
+
+    // Reactive EffectiveModel: valid user value ?? current default, per
+    // registered key, plus unknown user keys passed through. Only ever
+    // published with already-persisted (or disk-loaded) user state, so
+    // lock-free readers such as MythicBridge.getInitialSettings() can
+    // never observe unpersisted state.
     private val _settingsState = MutableStateFlow<Map<String, Any>>(emptyMap())
     val settingsState: StateFlow<Map<String, Any>> = _settingsState.asStateFlow()
 
@@ -71,7 +81,59 @@ class SettingsManager internal constructor(
     // definitions (one-time seeded-default migration gate). Guarded by lock.
     private var editorSchemaReplaced = false
 
+    // Persisted counterpart of the migration gate, read from the internal
+    // meta file at load: true once the baked→Mythic seeded-default migration
+    // has completed in ANY process, so R3 never re-runs on later restarts.
+    // Guarded by lock.
+    private var persistedSchemaMigrated = false
+
+    // Layer 4: monotonic UserModel revision + hash of its canonical
+    // serialization. Updated together with userModel inside lock at every
+    // commit where the serialized form actually changed. Guarded by lock.
+    private var userModelRevision: Long = 0L
+    private var userModelSerializedHash: String = ""
+
+    // UserModel-change listeners (revision, serializedHash); notified via
+    // snapshot outside lock, after effective listeners. Guarded by lock.
+    private val userModelListeners = mutableListOf<(revision: Long, hash: String) -> Unit>()
+
+    /** Atomic snapshot: deep-copied model + revision + hash + serialized form from ONE lock acquisition. */
+    class UserModelSnapshot(
+        val model: Map<String, Any>,
+        val revision: Long,
+        val serializedHash: String,
+        val serialized: String
+    )
+
+    private sealed interface AtomicWriteOutcome {
+        data class Success(val hash: String) : AtomicWriteOutcome
+        data object DiskChanged : AtomicWriteOutcome
+        data object IoFailure : AtomicWriteOutcome
+    }
+
+    enum class PersistStage { BeforeDiskHashCheck, AfterDiskHashCheck, AfterRename }
+
+    /** Test-only deterministic race seam; always null in production. */
+    internal var persistCheckpointHook: ((PersistStage) -> Unit)? = null
+
+    sealed interface BufferMergeOutcome {
+        data class Success(
+            val mergedModel: Map<String, Any>,
+            val nextBase: Map<String, Any>,
+            val serializedHash: String,
+            val conflicts: List<String>,
+            val invalidKeys: List<String>
+        ) : BufferMergeOutcome
+
+        data class ParseFailure(val error: Exception) : BufferMergeOutcome
+        data object DiskInvalid : BufferMergeOutcome
+        data object UntrustedBase : BufferMergeOutcome
+        data class PersistFailed(val diskChangedExhausted: Boolean) : BufferMergeOutcome
+    }
+
     companion object {
+        private const val ABSENT_DISK_HASH = "<absent>"
+
         // Categories
         const val CAT_COMMONLY_USED = "Commonly Used"
         const val CAT_FILES = "Files (Auto Save)"
@@ -277,71 +339,377 @@ class SettingsManager internal constructor(
     }
 
     /**
+     * Normalizes a parsed settings JSON object into a UserModel map:
+     * registered keys validated (editor keys retain raw when invalid under
+     * the baked def — deferred validation), unknown keys retained verbatim.
+     * Idempotent: normalizing an already-normalized map yields the same map.
+     */
+    private fun normalizeLoadedUserLocked(json: JSONObject): MutableMap<String, Any> {
+        val loadedUser = mutableMapOf<String, Any>()
+        val definedKeys = SCHEMA.map { it.key }.toSet()
+        SCHEMA.forEach { def ->
+            if (json.has(def.key)) {
+                val raw = json.opt(def.key)
+                val validated = validatedFromJson(def, raw)
+                when {
+                    validated != null -> loadedUser[def.key] = validated
+                    def.key.startsWith("editor.") && def.key != KEY_EDITOR_THEME ->
+                        normalizeRawValue(raw)?.let { loadedUser[def.key] = it }
+                    else -> Unit // invalid: omit, effective falls back to default
+                }
+            }
+        }
+        val keys = json.keys()
+        while (keys.hasNext()) {
+            val key = keys.next()
+            if (key !in definedKeys) {
+                normalizeRawValue(json.opt(key))?.let { loadedUser[key] = it }
+            }
+        }
+        return loadedUser
+    }
+
+    /** Parses raw settings JSON into a normalized UserModel map, or null on syntax error. */
+    fun parseUserModelJson(rawJson: String): Map<String, Any>? {
+        val json = try {
+            JSONObject(rawJson)
+        } catch (e: Exception) {
+            return null
+        }
+        return synchronized(lock) { normalizeLoadedUserLocked(json) }
+    }
+
+    /**
      * Loads settings from settings.json or initializes defaults.
      * Invalid persisted entries fall back to their definition default
      * per key (never discarding unrelated valid values).
      */
     fun loadSettings() {
+        var userNotification: Pair<Long, String>? = null
         synchronized(lock) {
-            val map = mutableMapOf<String, Any>()
+            persistedSchemaMigrated = readInternalMetaLocked()
+            val loadedUser = mutableMapOf<String, Any>()
 
-            // 1. Fill defaults first
-            SCHEMA.forEach { def ->
-                map[def.key] = def.defaultValue
-            }
-
-            // 2. Read from settings.json if exists (per-key validation)
-            var needsSeedPersist = false
+            // UserModel = settings.json contents only. Defaults are NOT
+            // filled in here (they live in the runtime DefaultModel and are
+            // overlaid by computeEffectiveLocked); a missing file simply
+            // means an empty UserModel — nothing is seeded or written.
             if (settingsFile.exists()) {
                 try {
                     val json = JSONObject(settingsFile.readText())
-                    SCHEMA.forEach { def ->
-                        if (json.has(def.key)) {
-                            validatedFromJson(def, json.opt(def.key))?.let { map[def.key] = it }
-                        }
-                    }
+                    loadedUser.putAll(normalizeLoadedUserLocked(json))
                 } catch (e: Exception) {
-                    Log.e(TAG, "Error reading settings.json, recreating with defaults", e)
-                    needsSeedPersist = true
+                    // Preserve corrupt file byte-for-byte, recover with an
+                    // empty UserModel (effective defaults in memory only).
+                    // Reseeding here would destroy the user's file before
+                    // they can inspect/fix it; the .bak copy is the recovery
+                    // path. The next successful persist (set(), schema
+                    // handshake, ...) overwrites settings.json.
+                    Log.e(TAG, "Error reading settings.json, preserving file and falling back to defaults", e)
+                    backupCorruptSettingsFileLocked()
                 }
-            } else {
-                needsSeedPersist = true
             }
 
-            if (needsSeedPersist) {
-                // Session-only publish if the seed write fails (logged in
-                // persistJsonLocked); the next successful mutation persists
-                // the cumulative map.
-                persistJsonLocked(map)
-            }
-            _settingsState.value = map
+            userModel = loadedUser
+            _settingsState.value = computeEffectiveLocked()
+            userNotification = updateUserModelMetaLocked()
         }
+        userNotification?.let { (rev, hash) -> notifyUserModelListeners(rev, hash) }
+    }
+
+    /**
+     * EffectiveModel = for each registered key, the user value when valid
+     * under the CURRENT definition, otherwise the definition default;
+     * unknown user keys pass through raw. MUST be called under [lock].
+     * Never persisted — only [userModel] is.
+     */
+    private fun computeEffectiveLocked(): Map<String, Any> {
+        val effective = mutableMapOf<String, Any>()
+        for (def in SCHEMA) {
+            val userValue = userModel[def.key]
+            effective[def.key] = when {
+                userValue == null -> def.defaultValue
+                // Live Mythic schema not registered yet this process: defer
+                // only editor RANGE validation (baked int ranges may be
+                // narrower than Mythic's). Type/enum validation still runs
+                // against the baked def, so wrong-typed values fall back
+                // to the default instead of reaching typed getters.
+                !editorSchemaReplaced &&
+                    def.key.startsWith("editor.") && def.key != KEY_EDITOR_THEME &&
+                    def.type == SettingType.INT && userValue is Number &&
+                    userValue.toDouble().let { it.isFinite() && it % 1.0 == 0.0 } ->
+                    normalizeRawValue(userValue) ?: def.defaultValue
+                else -> validateValue(def, userValue, clampRange = false) ?: def.defaultValue
+            }
+        }
+        for ((key, value) in userModel) {
+            if (key !in effective) {
+                effective[key] = value
+            }
+        }
+        return effective
+    }
+
+    /** Type-normalize a raw JSON/Kotlin value for retention in [userModel]. */
+    private fun normalizeRawValue(raw: Any?): Any? {
+        if (raw == null) return null
+        if (raw is Double && raw.isFinite() && raw % 1.0 == 0.0 &&
+            raw >= Int.MIN_VALUE && raw <= Int.MAX_VALUE
+        ) {
+            return raw.toInt()
+        }
+        return raw
+    }
+
+    /** Canonical UserModel serialization — the single form hash/persist agree on. */
+    private fun serializeUserModelLocked(model: Map<String, Any>): String =
+        toJsonObject(model).toString(2)
+
+    private fun sha256Hex(bytes: ByteArray): String =
+        MessageDigest.getInstance("SHA-256").digest(bytes)
+            .joinToString("") { "%02x".format(it) }
+
+    /**
+     * Recomputes revision/hash after a [userModel] swap. MUST be called under
+     * [lock] immediately after assigning userModel. Returns (revision, hash)
+     * to notify outside the lock, or null when serialization is unchanged.
+     */
+    private fun updateUserModelMetaLocked(): Pair<Long, String>? {
+        val newHash = sha256Hex(serializeUserModelLocked(userModel).toByteArray(Charsets.UTF_8))
+        if (newHash == userModelSerializedHash) return null
+        userModelSerializedHash = newHash
+        userModelRevision++
+        return Pair(userModelRevision, newHash)
+    }
+
+    fun addUserModelChangeListener(listener: (revision: Long, hash: String) -> Unit) {
+        synchronized(lock) { userModelListeners.add(listener) }
+    }
+
+    fun removeUserModelChangeListener(listener: (revision: Long, hash: String) -> Unit) {
+        synchronized(lock) { userModelListeners.remove(listener) }
+    }
+
+    /** Notifies a snapshot of UserModel listeners outside [lock]; failures are isolated per listener. */
+    private fun notifyUserModelListeners(revision: Long, hash: String) {
+        val snapshot = synchronized(lock) { userModelListeners.toList() }
+        for (listener in snapshot) {
+            try {
+                listener(revision, hash)
+            } catch (e: Exception) {
+                Log.e(TAG, "UserModel listener error rev=$revision", e)
+            }
+        }
+    }
+
+    /** Atomic defensive snapshot: deep copy + revision + hash + serialized form from one lock acquisition. */
+    fun getUserModelSnapshot(): UserModelSnapshot = synchronized(lock) {
+        val serialized = serializeUserModelLocked(userModel)
+        UserModelSnapshot(
+            model = deepCopyUserModelLocked(),
+            revision = userModelRevision,
+            serializedHash = sha256Hex(serialized.toByteArray(Charsets.UTF_8)),
+            serialized = serialized
+        )
+    }
+
+    /** Hash of the canonical serialization of an arbitrary model map (e.g. a parsed buffer base). */
+    fun serializedHashOfModel(model: Map<String, Any>): String =
+        sha256Hex(serializeUserModelLocked(model).toByteArray(Charsets.UTF_8))
+
+    private fun deepCopyUserModelLocked(): Map<String, Any> {
+        val copy = LinkedHashMap<String, Any>()
+        for ((key, value) in userModel) {
+            copy[key] = (deepCopyValue(value) ?: JSONObject.NULL) as Any
+        }
+        return copy
+    }
+
+    private fun deepCopyValue(value: Any?): Any? {
+        if (value == null || value === JSONObject.NULL) return value
+        return when (value) {
+            is Map<*, *> -> LinkedHashMap<String, Any>().apply {
+                for ((k, v) in value) {
+                    put(k.toString(), (deepCopyValue(v) ?: JSONObject.NULL) as Any)
+                }
+            }
+            is List<*> -> ArrayList<Any>().apply {
+                for (v in value) add((deepCopyValue(v) ?: JSONObject.NULL) as Any)
+            }
+            is Array<*> -> ArrayList<Any>().apply {
+                for (v in value) add((deepCopyValue(v) ?: JSONObject.NULL) as Any)
+            }
+            is JSONObject -> JSONObject().apply {
+                val keys = value.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    put(k, (deepCopyValue(value.opt(k)) ?: JSONObject.NULL) as Any)
+                }
+            }
+            is JSONArray -> JSONArray().apply {
+                for (i in 0 until value.length()) {
+                    put((deepCopyValue(value.opt(i)) ?: JSONObject.NULL) as Any)
+                }
+            }
+            else -> value
+        }
+    }
+
+    /** Best-effort copy of an unparseable settings file. Called under [lock]. */
+    private fun backupCorruptSettingsFileLocked() {
+        try {
+            val backup = File(settingsFile.parentFile ?: File("."), settingsFile.name + ".bak")
+            settingsFile.copyTo(backup, overwrite = true)
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to back up corrupt settings.json", e)
+        }
+    }
+
+    // Internal migration meta lives in a sibling file, never inside the
+    // user-edited settings.json. Missing/corrupt meta reads as "not migrated"
+    // (fail-safe: R3 may re-run once, exactly like the pre-marker behavior).
+    private fun internalMetaFile(): File =
+        File(settingsFile.parentFile ?: File("."), settingsFile.name + ".meta")
+
+    private fun readInternalMetaLocked(): Boolean {
+        return try {
+            val meta = internalMetaFile()
+            if (!meta.exists()) {
+                false
+            } else {
+                JSONObject(meta.readText()).optBoolean("schemaMigrated", false)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to read internal settings meta", e)
+            false
+        }
+    }
+
+    private fun writeInternalMetaLocked(migrated: Boolean): Boolean {
+        val dir = settingsFile.parentFile ?: File(".")
+        val metaFile = internalMetaFile()
+        val tmpFile = File(dir, metaFile.name + ".tmp." + UUID.randomUUID())
+        var written = false
+        try {
+            dir.mkdirs()
+            FileOutputStream(tmpFile).use { out ->
+                out.write(JSONObject().put("schemaMigrated", migrated).toString(2).toByteArray(Charsets.UTF_8))
+                out.flush()
+                out.fd.sync()
+            }
+            written = tmpFile.renameTo(metaFile)
+            if (!written) {
+                Log.e(TAG, "Failed to rename internal settings meta into place")
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to write internal settings meta", e)
+        }
+        if (tmpFile.exists()) {
+            tmpFile.delete()
+        }
+        return written
     }
 
     /**
      * Write settings map to settings.json. MUST be called under [lock].
      * Returns false (already logged) on failure; callers must then keep the
      * last committed state and skip publishing/notifying.
+     *
+     * Atomic: content is written+fsynced to a unique temp file in the same
+     * directory, then renamed over settings.json, so concurrent readers
+     * (other manager instances, RootfsManager, the editor) only ever observe
+     * a complete old or complete new file — never a truncated/partial one.
      */
     private fun persistJsonLocked(map: Map<String, Any>): Boolean {
+        val json = JSONObject()
+        map.forEach { (k, v) ->
+            if (v is Map<*, *>) {
+                val childObj = JSONObject()
+                v.forEach { (ck, cv) ->
+                    childObj.put(ck.toString(), cv)
+                }
+                json.put(k, childObj)
+            } else {
+                json.put(k, v)
+            }
+        }
+        return atomicWriteLocked(settingsFile, json.toString(2), null) is AtomicWriteOutcome.Success
+    }
+
+    /** (readOk, hashOrNullIfAbsent) for [file]; readOk=false only on I/O error. */
+    private fun readDiskHash(file: File): Pair<Boolean, String?> {
+        return try {
+            if (!file.exists()) {
+                Pair(true, null)
+            } else {
+                Pair(true, sha256Hex(file.readBytes()))
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to read disk hash for ${file.name}", e)
+            Pair(false, null)
+        }
+    }
+
+    /**
+     * Shared atomic core (Layer 0 guarantees: unique temp in same directory,
+     * write+flush+fsync before close, rename, temp cleanup on every path).
+     * With a non-null [expectedDiskHash] the current disk hash is validated
+     * after the temp is synced and immediately before rename, then verified
+     * again after rename; mismatch yields DiskChanged rather than writing.
+     * A null [expectedDiskHash] is exactly the legacy unconditional write.
+     * MUST be called under [lock].
+     */
+    private fun atomicWriteLocked(
+        targetFile: File,
+        content: String,
+        expectedDiskHash: String?
+    ): AtomicWriteOutcome {
+        val dir = targetFile.parentFile ?: File(".")
+        val tmpFile = File(dir, targetFile.name + ".tmp." + UUID.randomUUID())
+        val contentBytes = content.toByteArray(Charsets.UTF_8)
         try {
-            val json = JSONObject()
-            map.forEach { (k, v) ->
-                if (v is Map<*, *>) {
-                    val childObj = JSONObject()
-                    v.forEach { (ck, cv) ->
-                        childObj.put(ck.toString(), cv)
-                    }
-                    json.put(k, childObj)
+            dir.mkdirs()
+            FileOutputStream(tmpFile).use { out ->
+                out.write(contentBytes)
+                out.flush()
+                out.fd.sync()
+            }
+            if (expectedDiskHash != null) {
+                persistCheckpointHook?.invoke(PersistStage.BeforeDiskHashCheck)
+                val (readOk, currentHash) = readDiskHash(targetFile)
+                if (!readOk) {
+                    Log.e(TAG, "Failed to verify disk hash before persist; aborting write")
+                    if (tmpFile.exists()) tmpFile.delete()
+                    return AtomicWriteOutcome.DiskChanged
+                }
+                val matches = if (expectedDiskHash == ABSENT_DISK_HASH) {
+                    currentHash == null
                 } else {
-                    json.put(k, v)
+                    currentHash == expectedDiskHash
+                }
+                if (!matches) {
+                    if (tmpFile.exists()) tmpFile.delete()
+                    return AtomicWriteOutcome.DiskChanged
+                }
+                persistCheckpointHook?.invoke(PersistStage.AfterDiskHashCheck)
+            }
+            if (!tmpFile.renameTo(targetFile)) {
+                Log.e(TAG, "Failed to rename temp settings file into place")
+                if (tmpFile.exists()) tmpFile.delete()
+                return AtomicWriteOutcome.IoFailure
+            }
+            persistCheckpointHook?.invoke(PersistStage.AfterRename)
+            if (expectedDiskHash != null) {
+                val (readOk, verifyHash) = readDiskHash(targetFile)
+                if (!readOk || verifyHash != sha256Hex(contentBytes)) {
+                    return AtomicWriteOutcome.DiskChanged
                 }
             }
-            settingsFile.writeText(json.toString(2))
-            return true
+            return AtomicWriteOutcome.Success(sha256Hex(contentBytes))
         } catch (e: Exception) {
             Log.e(TAG, "Failed to persist settings.json", e)
-            return false
+            if (tmpFile.exists()) tmpFile.delete()
+            return AtomicWriteOutcome.IoFailure
         }
     }
 
@@ -447,70 +815,112 @@ class SettingsManager internal constructor(
     }
 
     fun set(key: String, value: Any) {
+        var userNotification: Pair<Long, String>? = null
         val notification: Pair<String, Any>? = synchronized(lock) {
             val def = SCHEMA.find { it.key == key }
             if (def == null) {
                 Log.w(TAG, "Ignoring unknown setting key: $key")
                 return@synchronized null
             }
-            val validated = validateValue(def, value, clampRange = true)
+            // Before the live Mythic schema is registered this process, editor
+            // INT values are accepted unclamped (range deferred to the live
+            // schema); type/enum validation still runs against the baked def.
+            val validated = if (!editorSchemaReplaced &&
+                def.key.startsWith("editor.") && def.key != KEY_EDITOR_THEME &&
+                def.type == SettingType.INT && value is Number &&
+                value.toDouble().let { it.isFinite() && it % 1.0 == 0.0 }
+            ) {
+                normalizeRawValue(value)
+            } else {
+                validateValue(def, value, clampRange = true)
+            }
             if (validated == null) {
                 Log.w(TAG, "Rejecting invalid value for $key: $value")
                 return@synchronized null
             }
-            val newMap = _settingsState.value.toMutableMap()
-            newMap[key] = validated
-            if (!persistJsonLocked(newMap)) {
+            // Explicit values are stored even when equal to the default;
+            // only reset() removes keys. Persist UserModel only.
+            val newUserModel = userModel.toMutableMap()
+            newUserModel[key] = validated
+            if (!persistJsonLocked(newUserModel)) {
                 // Keep last committed state; failure already logged.
                 return@synchronized null
             }
-            _settingsState.value = newMap
+            userModel = newUserModel
+            _settingsState.value = computeEffectiveLocked()
+            userNotification = updateUserModelMetaLocked()
             Pair(key, validated)
         }
         notification?.let { (k, v) -> notifyListeners(listOf(k to v)) }
+        userNotification?.let { (rev, hash) -> notifyUserModelListeners(rev, hash) }
     }
 
+    /** Removes ONLY [key] from the user layer (effective falls back to its default). */
     fun reset(key: String) {
-        val defaultVal = SCHEMA.find { it.key == key }?.defaultValue ?: return
-        set(key, defaultVal)
+        var userNotification: Pair<Long, String>? = null
+        val notification: Pair<String, Any>? = synchronized(lock) {
+            if (key !in userModel) return@synchronized null
+            val newUserModel = userModel.toMutableMap()
+            newUserModel.remove(key)
+            if (!persistJsonLocked(newUserModel)) {
+                return@synchronized null
+            }
+            userModel = newUserModel
+            val effective = computeEffectiveLocked()
+            _settingsState.value = effective
+            userNotification = updateUserModelMetaLocked()
+            effective[key]?.let { key to it }
+        }
+        notification?.let { (k, v) -> notifyListeners(listOf(k to v)) }
+        userNotification?.let { (rev, hash) -> notifyUserModelListeners(rev, hash) }
     }
 
+    /** Removes every registered key from the user layer; unknown keys are retained. */
     fun resetAll() {
+        var userNotification: Pair<Long, String>? = null
         val notifications: List<Pair<String, Any>>? = synchronized(lock) {
-            val map = SCHEMA.associate { it.key to it.defaultValue }.toMutableMap()
-            if (!persistJsonLocked(map)) {
+            val definedKeys = SCHEMA.map { it.key }.toSet()
+            val newUserModel = userModel.filterKeys { it !in definedKeys }.toMutableMap()
+            if (!persistJsonLocked(newUserModel)) {
                 null
             } else {
-                _settingsState.value = map
-                SCHEMA.map { it.key to it.defaultValue }
+                userModel = newUserModel
+                val effective = computeEffectiveLocked()
+                _settingsState.value = effective
+                userNotification = updateUserModelMetaLocked()
+                SCHEMA.mapNotNull { def -> effective[def.key]?.let { def.key to it } }
             }
         }
         notifications?.let { notifyListeners(it) }
+        userNotification?.let { (rev, hash) -> notifyUserModelListeners(rev, hash) }
     }
 
     fun isModified(key: String): Boolean {
-        val current = _settingsState.value[key] ?: return false
-        val defaultVal = SCHEMA.find { it.key == key }?.defaultValue ?: return false
-        return current.toString() != defaultVal.toString()
+        val userValue = synchronized(lock) { userModel[key] } ?: return false
+        val def = SCHEMA.find { it.key == key } ?: return true
+        return validateValue(def, userValue, clampRange = false) != null
     }
+
+    /** Absolute path of the persisted settings file (no creation side effect). */
+    val settingsFilePath: String
+        get() = settingsFile.absolutePath
 
     fun getSettingsFile(): File {
         synchronized(lock) {
             if (!settingsFile.exists()) {
-                persistJsonLocked(_settingsState.value)
+                // Create the file (possibly "{}") from the user layer only;
+                // defaults are runtime-only and never written.
+                persistJsonLocked(userModel.toMap())
             }
         }
         return settingsFile
     }
 
     fun getRawJson(): String {
-        return if (settingsFile.exists()) {
-            settingsFile.readText()
-        } else {
-            val json = JSONObject()
-            _settingsState.value.forEach { (k, v) -> json.put(k, v) }
-            json.toString(2)
+        if (settingsFile.exists()) {
+            return settingsFile.readText()
         }
+        return toJsonObject(getUserModelSnapshot().model).toString(2)
     }
 
     fun setRawJson(rawJson: String, persistFormatted: Boolean = true): Result<Unit> {
@@ -520,14 +930,24 @@ class SettingsManager internal constructor(
             return Result.failure(e)
         }
 
+        var userNotification: Pair<Long, String>? = null
         val notifications: List<Pair<String, Any>>? = synchronized(lock) {
-            val oldMap = _settingsState.value
-            val newMap = oldMap.toMutableMap()
+            val oldEffective = _settingsState.value
+            val newUserModel = userModel.toMutableMap()
+            val definedKeys = SCHEMA.map { it.key }.toSet()
 
             SCHEMA.forEach { def ->
                 if (parsed.has(def.key)) {
                     // Per-key validation: invalid entries keep the committed value.
-                    validatedFromJson(def, parsed.opt(def.key))?.let { newMap[def.key] = it }
+                    validatedFromJson(def, parsed.opt(def.key))?.let { newUserModel[def.key] = it }
+                }
+            }
+            // Unknown keys from the raw document are retained in the user layer.
+            val parsedKeys = parsed.keys()
+            while (parsedKeys.hasNext()) {
+                val key = parsedKeys.next()
+                if (key !in definedKeys) {
+                    normalizeRawValue(parsed.opt(key))?.let { newUserModel[key] = it }
                 }
             }
 
@@ -535,7 +955,7 @@ class SettingsManager internal constructor(
             // externally (editor save flow in MainViewModel); publishing then
             // still reflects committed disk state.
             val persisted = if (persistFormatted) {
-                persistJsonLocked(newMap)
+                persistJsonLocked(newUserModel)
             } else {
                 true
             }
@@ -543,9 +963,12 @@ class SettingsManager internal constructor(
                 Log.e(TAG, "Failed to persist settings.json in setRawJson; keeping last committed state")
                 null
             } else {
-                _settingsState.value = newMap
-                newMap.entries
-                    .filter { (k, v) -> oldMap[k]?.toString() != v.toString() }
+                userModel = newUserModel
+                val newEffective = computeEffectiveLocked()
+                _settingsState.value = newEffective
+                userNotification = updateUserModelMetaLocked()
+                newEffective.entries
+                    .filter { (k, v) -> oldEffective[k]?.toString() != v.toString() }
                     .map { it.toPair() }
             }
         }
@@ -553,14 +976,216 @@ class SettingsManager internal constructor(
             return Result.failure(IllegalStateException("Failed to persist settings.json"))
         }
         notifyListeners(notifications)
+        userNotification?.let { (rev, hash) -> notifyUserModelListeners(rev, hash) }
         return Result.success(Unit)
+    }
+
+    /**
+     * Layer 4 buffer-save transaction (all under [lock], atomic vs internal writers):
+     * parse buffer → read disk + adopt drift → three-way merge vs [baseState] →
+     * sanitize → conditional persist (expected disk hash, bounded retries on
+     * DiskChanged with merge recompute) → publish. On any failure the buffer
+     * side is never written to disk and manager state stays at last committed.
+     * [forceEditorKeys] resolves named conflicts buffer-wins (accept-editor-all
+     * passes the previously reported conflict paths).
+     */
+    fun applyBufferMerge(
+        baseState: SettingsBaseState,
+        bufferRaw: String,
+        forceEditorKeys: Set<String> = emptySet()
+    ): BufferMergeOutcome {
+        val bufferJson = try {
+            JSONObject(bufferRaw)
+        } catch (e: Exception) {
+            return BufferMergeOutcome.ParseFailure(e)
+        }
+        if (baseState is SettingsBaseState.Missing) {
+            return BufferMergeOutcome.UntrustedBase
+        }
+        @Suppress("UNCHECKED_CAST")
+        val bufferMap = SettingsMerge.normalizeValue(bufferJson) as Map<String, Any>
+        var effNotification: List<Pair<String, Any>>? = null
+        var userNotification: Pair<Long, String>? = null
+        val outcome = synchronized(lock) {
+            val oldEffective = _settingsState.value
+            fun finish(result: BufferMergeOutcome): BufferMergeOutcome {
+                val newEffective = computeEffectiveLocked()
+                _settingsState.value = newEffective
+                userNotification = updateUserModelMetaLocked()
+                effNotification = newEffective.entries
+                    .filter { (k, v) -> oldEffective[k]?.toString() != v.toString() }
+                    .map { it.toPair() }
+                return result
+            }
+            fun adoptDiskBestEffortLocked() {
+                try {
+                    if (settingsFile.exists()) {
+                        val parsed = JSONObject(settingsFile.readText())
+                        userModel = normalizeLoadedUserLocked(parsed)
+                    }
+                } catch (e: Exception) {
+                    Log.w(TAG, "Failed to adopt disk settings after persist race", e)
+                }
+            }
+            fun sanitizeLocked(merged: Map<String, Any>, diskSide: Map<String, Any>): Pair<Map<String, Any>, List<String>> {
+                val candidate = merged.toMutableMap()
+                val invalid = mutableListOf<String>()
+                for (def in SCHEMA) {
+                    if (def.key in merged) {
+                        val validated = validateValue(def, merged[def.key] as Any, clampRange = false)
+                        if (validated != null) {
+                            candidate[def.key] = validated
+                        } else {
+                            invalid.add(def.key)
+                            val diskValue = diskSide[def.key]
+                            if (diskValue != null) candidate[def.key] = diskValue else candidate.remove(def.key)
+                        }
+                    }
+                }
+                return Pair(candidate, invalid)
+            }
+
+            var attempt = 0
+            var finalOutcome: BufferMergeOutcome? = null
+            while (finalOutcome == null) {
+                attempt++
+                val diskExists = settingsFile.exists()
+                val diskBytes: ByteArray? = try {
+                    if (diskExists) settingsFile.readBytes() else null
+                } catch (e: Exception) {
+                    return@synchronized finish(BufferMergeOutcome.DiskInvalid)
+                }
+                val diskHash = diskBytes?.let { sha256Hex(it) }
+                var diskJson: JSONObject? = null
+                var diskParseError: Exception? = null
+                if (diskBytes != null) {
+                    try {
+                        diskJson = JSONObject(String(diskBytes, Charsets.UTF_8))
+                    } catch (e: Exception) {
+                        diskParseError = e
+                    }
+                }
+
+                if (baseState is SettingsBaseState.UntrustedInvalidDisk &&
+                    (diskParseError != null || diskBytes == null)
+                ) {
+                    // Recovery overlay: disk holds no parseable values to lose;
+                    // buffer values overlay current manager state (setRawJson
+                    // semantics), persisted with expected = current disk hash.
+                    val overlay = userModel.toMutableMap()
+                    val invalidOverlay = mutableListOf<String>()
+                    val definedKeys = SCHEMA.map { it.key }.toSet()
+                    for (def in SCHEMA) {
+                        if (def.key in bufferMap) {
+                            val validated = validateValue(def, bufferMap[def.key] as Any, clampRange = false)
+                            if (validated != null) overlay[def.key] = validated else invalidOverlay.add(def.key)
+                        }
+                    }
+                    for ((k, v) in bufferMap) {
+                        if (k !in definedKeys) overlay[k] = v
+                    }
+                    if (overlay == userModel) {
+                        finalOutcome = BufferMergeOutcome.Success(
+                            mergedModel = deepCopyUserModelLocked(),
+                            nextBase = deepCopyUserModelLocked(),
+                            serializedHash = sha256Hex(serializeUserModelLocked(userModel).toByteArray(Charsets.UTF_8)),
+                            conflicts = emptyList(),
+                            invalidKeys = invalidOverlay
+                        )
+                        break
+                    }
+                    when (val w = atomicWriteLocked(
+                        settingsFile,
+                        serializeUserModelLocked(overlay),
+                        diskHash ?: ABSENT_DISK_HASH
+                    )) {
+                        is AtomicWriteOutcome.Success -> {
+                            userModel = overlay
+                            finalOutcome = BufferMergeOutcome.Success(
+                                mergedModel = deepCopyUserModelLocked(),
+                                nextBase = deepCopyUserModelLocked(),
+                                serializedHash = w.hash,
+                                conflicts = emptyList(),
+                                invalidKeys = invalidOverlay
+                            )
+                        }
+                        is AtomicWriteOutcome.DiskChanged -> {
+                            if (attempt < 3) continue
+                            adoptDiskBestEffortLocked()
+                            finalOutcome = BufferMergeOutcome.PersistFailed(diskChangedExhausted = true)
+                        }
+                        is AtomicWriteOutcome.IoFailure ->
+                            finalOutcome = BufferMergeOutcome.PersistFailed(diskChangedExhausted = false)
+                    }
+                    break
+                }
+
+                if (diskParseError != null) {
+                    return@synchronized finish(BufferMergeOutcome.DiskInvalid)
+                }
+                val diskMap = if (diskJson != null) normalizeLoadedUserLocked(diskJson) else mutableMapOf()
+                if (diskMap != userModel) {
+                    userModel = diskMap.toMutableMap()
+                }
+                if (baseState is SettingsBaseState.UntrustedInvalidDisk) {
+                    // Disk became valid (externally fixed): buffer lineage is
+                    // untrusted; require reopen to record a valid base.
+                    return@synchronized finish(BufferMergeOutcome.UntrustedBase)
+                }
+
+                val baseMap = (baseState as SettingsBaseState.Valid).model
+                val merge = SettingsMerge.threeWayMerge(baseMap, userModel, bufferMap, forceEditorKeys)
+                val (candidate, invalidKeys) = sanitizeLocked(merge.merged, userModel)
+                val nextBase = merge.nextBase.toMutableMap()
+                for (key in invalidKeys) {
+                    val candidateValue = candidate[key]
+                    if (candidateValue != null) nextBase[key] = candidateValue else nextBase.remove(key)
+                }
+
+                if (candidate == userModel) {
+                    finalOutcome = BufferMergeOutcome.Success(
+                        mergedModel = deepCopyUserModelLocked(),
+                        nextBase = (deepCopyValue(nextBase) as? Map<String, Any>) ?: nextBase,
+                        serializedHash = sha256Hex(serializeUserModelLocked(userModel).toByteArray(Charsets.UTF_8)),
+                        conflicts = merge.conflicts,
+                        invalidKeys = invalidKeys
+                    )
+                    break
+                }
+                val content = serializeUserModelLocked(candidate)
+                when (val w = atomicWriteLocked(settingsFile, content, diskHash ?: ABSENT_DISK_HASH)) {
+                    is AtomicWriteOutcome.Success -> {
+                        userModel = candidate.toMutableMap()
+                        finalOutcome = BufferMergeOutcome.Success(
+                            mergedModel = deepCopyUserModelLocked(),
+                            nextBase = (deepCopyValue(nextBase) as? Map<String, Any>) ?: nextBase,
+                            serializedHash = w.hash,
+                            conflicts = merge.conflicts,
+                            invalidKeys = invalidKeys
+                        )
+                    }
+                    is AtomicWriteOutcome.DiskChanged -> {
+                        if (attempt < 3) continue
+                        adoptDiskBestEffortLocked()
+                        finalOutcome = BufferMergeOutcome.PersistFailed(diskChangedExhausted = true)
+                    }
+                    is AtomicWriteOutcome.IoFailure ->
+                        finalOutcome = BufferMergeOutcome.PersistFailed(diskChangedExhausted = false)
+                }
+            }
+            finish(finalOutcome!!)
+        }
+        effNotification?.let { if (it.isNotEmpty()) notifyListeners(it) }
+        userNotification?.let { (rev, hash) -> notifyUserModelListeners(rev, hash) }
+        return outcome
     }
 
     /**
      * Replaces the baked-in editor definitions with Mythic Editor's schema
      * (EDITOR_SETTING_DEFINITIONS as JSON). Persisted values are preserved
      * (R2 validation per key; R3 seeded-default adoption only on the
-     * baked→Mythic transition). Crest-only sections (files/search/terminal
+     * first-ever baked→Mythic transition, gated by the persisted internal
+     * meta). Crest-only sections (files/search/terminal
      * and editor.theme) are untouched. Idempotent and thread-safe: state
      * mutation + persistence are atomic under [lock]; listeners are
      * notified afterwards with changed keys only. Returns false (state
@@ -570,6 +1195,7 @@ class SettingsManager internal constructor(
         val incoming = parseMythicSchema(schemaJson) ?: return false
         if (incoming.isEmpty()) return false
 
+        var userNotification: Pair<Long, String>? = null
         val notifications: List<Pair<String, Any>>? = synchronized(lock) {
             val currentEditorDefs = SCHEMA.filter {
                 it.key.startsWith("editor.") && it.key != KEY_EDITOR_THEME
@@ -594,38 +1220,68 @@ class SettingsManager internal constructor(
             }
             if (!insertedIncoming) merged.addAll(incoming)
 
-            val oldState = _settingsState.value
-            val transition = !editorSchemaReplaced
-            val newMap = mutableMapOf<String, Any>()
+            val oldEffective = _settingsState.value
+            val oldSchemaKeys = SCHEMA.map { it.key }.toSet()
+            val mergedKeys = merged.map { it.key }.toSet()
+            // Legacy derivation: a file written by a pre-marker handshake
+            // already contains Mythic-only keys, which proves the migration
+            // ran in an earlier process even without a meta file.
+            val derivedMigrated = !persistedSchemaMigrated &&
+                userModel.keys.any { it in mergedKeys && it !in oldSchemaKeys }
+            val transition = !editorSchemaReplaced && !persistedSchemaMigrated && !derivedMigrated
+            // Rebuild the USER layer against the incoming definitions:
+            // valid user values survive; absent/invalid entries are omitted
+            // (effective falls back to the Mythic default at read time —
+            // defaults themselves are never persisted).
+            val newUserModel = mutableMapOf<String, Any>()
             for (def in merged) {
-                val current = oldState[def.key]
-                val validated = current?.let { validateValue(def, it, clampRange = false) }
-                newMap[def.key] = when {
-                    validated == null -> def.defaultValue
-                    transition &&
+                val userValue = userModel[def.key]
+                val validated = userValue?.let { validateValue(def, it, clampRange = false) }
+                if (validated != null) {
+                    val seededByBakedDefault = transition &&
                         def.key.startsWith("editor.") &&
                         def.key != KEY_EDITOR_THEME &&
-                        current.toString() == oldDefaultsByKey[def.key]?.toString() ->
-                        // R3: value equals the old baked default (seeded, not
-                        // distinguishable from explicit) → adopt Mythic default.
-                        def.defaultValue
-                    else -> validated
+                        userValue.toString() == oldDefaultsByKey[def.key]?.toString()
+                    // R3 (unchanged lifecycle): seeded baked-default values
+                    // adopt the Mythic default by dropping the user key.
+                    if (!seededByBakedDefault) {
+                        newUserModel[def.key] = validated
+                    }
+                }
+            }
+            // Retain keys that were never registered; drop keys whose
+            // definition this replacement removed (obsolete settings).
+            for ((key, value) in userModel) {
+                if (key !in mergedKeys && key !in oldSchemaKeys) {
+                    newUserModel[key] = value
                 }
             }
 
-            if (!persistJsonLocked(newMap)) {
+            // Revalidation only: when the user layer is unchanged, settings.json
+            // is not rewritten at all (valid user values stay byte-identical).
+            if (newUserModel != userModel && !persistJsonLocked(newUserModel)) {
                 Log.e(TAG, "Failed to persist settings.json in replaceEditorDefinitions; keeping last committed state")
                 return@synchronized null
             }
             SCHEMA = merged
-            _settingsState.value = newMap
+            userModel = newUserModel
+            val newEffective = computeEffectiveLocked()
+            _settingsState.value = newEffective
             editorSchemaReplaced = true
-            newMap.entries
-                .filter { (k, v) -> oldState[k]?.toString() != v.toString() }
+            userNotification = updateUserModelMetaLocked()
+            if (!persistedSchemaMigrated) {
+                persistedSchemaMigrated = writeInternalMetaLocked(true)
+                if (!persistedSchemaMigrated) {
+                    Log.w(TAG, "Schema migration marker not persisted; R3 may re-run next process")
+                }
+            }
+            newEffective.entries
+                .filter { (k, v) -> oldEffective[k]?.toString() != v.toString() }
                 .map { it.toPair() }
         }
         if (notifications == null) return false
         notifyListeners(notifications)
+        userNotification?.let { (rev, hash) -> notifyUserModelListeners(rev, hash) }
         return true
     }
 
@@ -702,13 +1358,30 @@ class SettingsManager internal constructor(
         return "Editor: " + segments.joinToString(": ")
     }
 
-    // Export JSON object for Monaco / Web bridge
-    fun getSettingsJsonObject(): JSONObject {
+    private fun toJsonObject(map: Map<String, Any>): JSONObject {
         val json = JSONObject()
-        _settingsState.value.forEach { (k, v) ->
-            json.put(k, v)
+        map.forEach { (k, v) ->
+            if (v is Map<*, *>) {
+                val childObj = JSONObject()
+                v.forEach { (ck, cv) ->
+                    childObj.put(ck.toString(), cv)
+                }
+                json.put(k, childObj)
+            } else {
+                json.put(k, v)
+            }
         }
         return json
+    }
+
+    /** UserModel only: values exactly as persisted in settings.json (no defaults). */
+    fun getSettingsJsonObject(): JSONObject {
+        return toJsonObject(getUserModelSnapshot().model)
+    }
+
+    /** EffectiveModel: defaults overlaid with valid user values. For bridge/UI consumers. */
+    fun getEffectiveSettingsJsonObject(): JSONObject {
+        return toJsonObject(_settingsState.value)
     }
 
     /**
