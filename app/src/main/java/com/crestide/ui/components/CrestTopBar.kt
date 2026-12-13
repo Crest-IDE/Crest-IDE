@@ -16,6 +16,23 @@ import androidx.compose.ui.unit.sp
 import com.crestide.icons.CrestIcons
 import com.crestide.ui.theme.LocalCrestColors
 
+/**
+ * Actions in the top bar's three-dot overflow menu, in display order.
+ *
+ * This is the ONLY overflow menu that offers "Open Terminal in Tab" (it
+ * creates a new independent terminal tab/session in the active editor
+ * pane); the split terminal's own header deliberately has no ellipsis
+ * button. The menu composable renders every entry below, and its `when`
+ * dispatch is exhaustive — a new entry cannot be added without being
+ * rendered and wired here.
+ */
+internal enum class TopBarOverflowAction(val label: String) {
+    Save("Save"),
+    Extensions("Extensions"),
+    OpenTerminalInTab("Open Terminal in Tab"),
+    Settings("Settings")
+}
+
 @Composable
 fun CrestTopBar(
     projectName: String = "Crest Project",
@@ -26,7 +43,8 @@ fun CrestTopBar(
     onRedoClick: () -> Unit = {},
     onSearchClick: () -> Unit = {},
     onExtensionsClick: () -> Unit = {},
-    onSettingsClick: () -> Unit = {}
+    onSettingsClick: () -> Unit = {},
+    onOpenTerminalInTabClick: () -> Unit = {}
 ) {
     val colors = LocalCrestColors.current
 
@@ -172,34 +190,29 @@ fun CrestTopBar(
                 expanded = showMenu,
                 onDismissRequest = { showMenu = false }
             ) {
-                ContextMenuItem(
-                    text = "Save",
-                    icon = CrestIcons.Save,
-                    onClick = {
-                        showMenu = false
-                        onSaveClick()
+                TopBarOverflowAction.entries.forEach { action ->
+                    if (action == TopBarOverflowAction.Settings) {
+                        ContextMenuSeparator()
                     }
-                )
-
-                ContextMenuItem(
-                    text = "Extensions",
-                    icon = CrestIcons.Blocks,
-                    onClick = {
-                        showMenu = false
-                        onExtensionsClick()
-                    }
-                )
-
-                ContextMenuSeparator()
-
-                ContextMenuItem(
-                    text = "Settings",
-                    icon = CrestIcons.SettingsGear,
-                    onClick = {
-                        showMenu = false
-                        onSettingsClick()
-                    }
-                )
+                    ContextMenuItem(
+                        text = action.label,
+                        icon = when (action) {
+                            TopBarOverflowAction.Save -> CrestIcons.Save
+                            TopBarOverflowAction.Extensions -> CrestIcons.Blocks
+                            TopBarOverflowAction.OpenTerminalInTab -> CrestIcons.Terminal
+                            TopBarOverflowAction.Settings -> CrestIcons.SettingsGear
+                        },
+                        onClick = {
+                            showMenu = false
+                            when (action) {
+                                TopBarOverflowAction.Save -> onSaveClick()
+                                TopBarOverflowAction.Extensions -> onExtensionsClick()
+                                TopBarOverflowAction.OpenTerminalInTab -> onOpenTerminalInTabClick()
+                                TopBarOverflowAction.Settings -> onSettingsClick()
+                            }
+                        }
+                    )
+                }
             }
         }
     }

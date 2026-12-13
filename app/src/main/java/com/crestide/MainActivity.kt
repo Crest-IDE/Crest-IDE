@@ -985,6 +985,12 @@ class MainActivity : ComponentActivity() {
                                     onSettingsClick = {
                                         viewModel.setShowSettings(true)
                                     },
+                                    // Top-bar three-dot menu: creates a NEW independent
+                                    // terminal tab (own session) in the active editor
+                                    // pane. The split-panel terminal is untouched.
+                                    onOpenTerminalInTabClick = {
+                                        viewModel.openTerminalInTab()
+                                    },
                                     onSearchClick = {
                                         onToggleCommandPalette?.invoke("")
                                     }
@@ -1885,12 +1891,9 @@ class MainActivity : ComponentActivity() {
                                             // stay here regardless of terminal tabs in the panes.
                                             presentation = TerminalPresentation.PANEL,
                                             sessionInstanceId = TerminalSessionManager.PANEL_INSTANCE_ID,
-                                            // Three-dot menu entry: CREATE a new independent terminal
-                                            // as a tab in the active editor pane. This panel is NOT
-                                            // hidden or converted, and focus stays on the panel.
-                                            onOpenInTab = {
-                                                viewModel.openTerminalInTab()
-                                            },
+                                            // No "Open Terminal in Tab" entry here by design: that
+                                            // action lives in the app top-bar three-dot menu and
+                                            // creates a separate tab instance/session.
                                             onClose = {
                                                 // Hides only the panel; its session keeps running
                                                 // (existing behaviour) and no tab instance is affected.

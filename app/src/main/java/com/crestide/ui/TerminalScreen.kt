@@ -41,10 +41,7 @@ import com.crestide.runtime.NativeTerminalClient
 import com.crestide.runtime.RootfsManager
 import com.crestide.runtime.TerminalService
 import com.crestide.runtime.TerminalSessionManager
-import com.crestide.ui.components.ContextMenu
-import com.crestide.ui.components.ContextMenuItem
 import com.crestide.ui.components.DividerGrabPill
-import com.crestide.ui.components.menuTriggerHighlight
 import com.crestide.ui.theme.LocalCrestColors
 
 /**
@@ -62,6 +59,20 @@ import com.crestide.ui.theme.LocalCrestColors
 enum class TerminalPresentation { PANEL, TAB }
 
 /**
+ * Whether this presentation shows the terminal's internal header bar
+ * (title/status dot, restart, clear, keyboard, maximize, close).
+ *
+ * - [TerminalPresentation.PANEL]: yes — the existing split-panel header is
+ *   preserved exactly (it just has no overflow/ellipsis button; "Open
+ *   Terminal in Tab" lives in the app top-bar menu instead).
+ * - [TerminalPresentation.TAB]: no header at all — the editor tab bar is
+ *   the tab's header (title + close), and the terminal content fills the
+ *   whole pane area.
+ */
+fun TerminalPresentation.showsInternalHeader(): Boolean =
+    this == TerminalPresentation.PANEL
+
+/**
  * Exact VS Code Integrated Terminal Panel (Bottom Docked Overlay).
  * Features:
  * - Default 40% height matching VS Code (preferredHeight = 0.4)
@@ -70,11 +81,12 @@ enum class TerminalPresentation { PANEL, TAB }
  * - Clean VS Code Panel Header with active tab bar & action buttons
  * - Persistent Void Linux shell session in background
  *
- * With [TerminalPresentation.TAB] the same header/body fills its editor pane
- * instead: no splitter, no fractional height and no maximize button (the
- * pane already is the full area). In panel mode, [onOpenInTab] adds the
- * header's three-dot menu entry that creates a NEW, independent terminal
- * in the active editor pane as a tab (this panel is left untouched).
+ * With [TerminalPresentation.TAB] only the body fills its editor pane: no
+ * splitter, no fractional height, and NO internal header at all (see
+ * [showsInternalHeader]) — the editor tab bar titles/closes the tab. The
+ * panel header is preserved in [TerminalPresentation.PANEL], minus any
+ * overflow button: creating a terminal tab is an app top-bar menu action
+ * (`CrestTopBar`), never an entry in this header.
  *
  * [onTerminalFocus] reports this instance's id so the host can route
  * extra-keys/keyboard input to this instance rather than the other one.
@@ -89,7 +101,6 @@ fun TerminalScreen(
     onTerminalFocus: (String) -> Unit = {},
     presentation: TerminalPresentation = TerminalPresentation.PANEL,
     sessionInstanceId: String = TerminalSessionManager.PANEL_INSTANCE_ID,
-    onOpenInTab: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val isTabPresentation = presentation == TerminalPresentation.TAB
@@ -247,8 +258,11 @@ fun TerminalScreen(
 
         // =====================================================================
         // 2. VS Code Panel Header Bar (30dp height)
+        //    PANEL only (see showsInternalHeader): in TAB presentation there
+        //    is no internal header — the editor tab bar is the tab's header
+        //    and the body below fills the whole pane.
         // =====================================================================
-        Row(
+        if (presentation.showsInternalHeader()) Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(30.dp)
@@ -372,21 +386,20 @@ fun TerminalScreen(
                 )
             }
 
-            // Maximize is a panel-only affordance: a tab already fills its pane.
-            if (!isTabPresentation) {
-                Spacer(modifier = Modifier.width(2.dp))
+            // Maximize is a panel-only affordance (this header only renders
+            // in PANEL presentation — see showsInternalHeader).
+            Spacer(modifier = Modifier.width(2.dp))
 
-                IconButton(
-                    onClick = { onMaximizeChange(!isMaximized) },
-                    modifier = Modifier.size(24.dp)
-                ) {
-                    Icon(
-                        imageVector = if (isMaximized) CrestIcons.ChevronDown else CrestIcons.ChevronUp,
-                        contentDescription = if (isMaximized) "Restore Panel" else "Maximize Panel",
-                        tint = colors.textPrimary,
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
+            IconButton(
+                onClick = { onMaximizeChange(!isMaximized) },
+                modifier = Modifier.size(24.dp)
+            ) {
+                Icon(
+                    imageVector = if (isMaximized) CrestIcons.ChevronDown else CrestIcons.ChevronUp,
+                    contentDescription = if (isMaximized) "Restore Panel" else "Maximize Panel",
+                    tint = colors.textPrimary,
+                    modifier = Modifier.size(16.dp)
+                )
             }
 
             Spacer(modifier = Modifier.width(2.dp))
@@ -397,49 +410,10 @@ fun TerminalScreen(
             ) {
                 Icon(
                     imageVector = CrestIcons.Close,
-                    contentDescription = if (isTabPresentation) "Close Terminal Tab" else "Close Panel",
+                    contentDescription = "Close Panel",
                     tint = colors.textPrimary,
                     modifier = Modifier.size(15.dp)
                 )
-            }
-
-            // Three-dot overflow menu (VS Code panel parity). Only offered
-            // while this terminal is the split panel; in tab presentation it
-            // is already in a tab.
-            if (onOpenInTab != null) {
-                var showTerminalMenu by remember { mutableStateOf(false) }
-
-                Spacer(modifier = Modifier.width(2.dp))
-
-                Box {
-                    IconButton(
-                        onClick = { showTerminalMenu = true },
-                        modifier = Modifier.size(24.dp)
-                    ) {
-                        Icon(
-                            imageVector = CrestIcons.Ellipsis,
-                            contentDescription = "Terminal Actions",
-                            tint = if (showTerminalMenu) colors.textActive else colors.textPrimary,
-                            modifier = Modifier
-                                .menuTriggerHighlight(showTerminalMenu)
-                                .size(15.dp)
-                        )
-                    }
-
-                    ContextMenu(
-                        expanded = showTerminalMenu,
-                        onDismissRequest = { showTerminalMenu = false }
-                    ) {
-                        ContextMenuItem(
-                            text = "Open Terminal in Tab",
-                            icon = CrestIcons.Terminal,
-                            onClick = {
-                                showTerminalMenu = false
-                                onOpenInTab.invoke()
-                            }
-                        )
-                    }
-                }
             }
         }
 
