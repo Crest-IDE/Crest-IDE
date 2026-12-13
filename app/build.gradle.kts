@@ -8,7 +8,8 @@ plugins {
 
 android {
     namespace = "com.crestide"
-    compileSdk = 34
+    compileSdk = 37
+    compileSdkMinor = 1
 
     testOptions {
         unitTests.isReturnDefaultValues = true
