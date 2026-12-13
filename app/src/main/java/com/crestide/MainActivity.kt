@@ -12,8 +12,14 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
@@ -64,6 +70,7 @@ import com.crestide.ui.TerminalScreen
 import com.crestide.ui.ExtensionsScreen
 import com.crestide.ui.SettingsScreen
 import com.crestide.ui.components.*
+import com.crestide.ui.components.drawer.ExplorerViewOptionsMenu
 import com.crestide.ui.components.StoragePermissionDialog
 import com.crestide.ui.components.ColorThemePickerDialog
 import com.crestide.ui.components.CommandPalette
@@ -483,6 +490,19 @@ class MainActivity : ComponentActivity() {
                 var isTerminalMaximized by remember { mutableStateOf(false) }
                 var commandPaletteInitialQuery by remember { mutableStateOf(">") }
                 var currentLineCount by remember { mutableStateOf(1) }
+                // Trigger bounds (window coordinates) for the Explorer View Options
+                // menu. Non-null = menu open. The menu is rendered as a same-window
+                // overlay at the root of this composition, above the drawer.
+                var viewOptionsAnchor by remember { mutableStateOf<Rect?>(null) }
+
+                // A captured anchor is only valid while the drawer is open. Close the
+                // View Options menu as soon as the drawer starts closing (gesture,
+                // command, or item selection) so a stale rectangle can never be reused.
+                LaunchedEffect(drawerState.targetValue) {
+                    if (drawerState.targetValue == DrawerValue.Closed) {
+                        viewOptionsAnchor = null
+                    }
+                }
 
                 DisposableEffect(extensionSystem) {
                     viewModel.onFileSavedListener = { path ->
@@ -755,7 +775,25 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                Box(modifier = Modifier.fillMaxSize()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        // While the View Options menu is open, consume Escape before
+                        // Material3's drawer key handler can close the drawer. System
+                        // Back is handled by the overlay's BackHandler.
+                        .onPreviewKeyEvent { event ->
+                            if (viewOptionsAnchor != null && event.key == Key.Escape) {
+                                // Close on key-up, matching the drawer's own trigger, and
+                                // consume down as well so nothing else reacts to it.
+                                if (event.type == KeyEventType.KeyUp) {
+                                    viewOptionsAnchor = null
+                                }
+                                true
+                            } else {
+                                false
+                            }
+                        }
+                ) {
                     ModalNavigationDrawer(
                         drawerState = drawerState,
                         gesturesEnabled = drawerState.isOpen,
@@ -783,6 +821,10 @@ class MainActivity : ComponentActivity() {
                                 onConsumeTreeScrollRestore = { inlineActive ->
                                     viewModel.consumeTreeScrollRestore(inlineActive)
                                 },
+                                onViewOptionsOpen = { anchor ->
+                                    viewOptionsAnchor = anchor
+                                },
+                                viewOptionsOpen = viewOptionsAnchor != null,
                                 onFileSelect = { item ->
                                     scope.launch {
                                         drawerState.close()
@@ -1781,6 +1823,30 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                     }
+                }
+
+                // Explorer View Options: same-window overlay above the drawer. Its
+                // full-window scrim consumes outside taps, so the editor, drawer rows
+                // and the drawer scrim never see the dismissing gesture.
+                viewOptionsAnchor?.let { anchor ->
+                    ExplorerViewOptionsMenu(
+                        anchorBounds = anchor,
+                        activeFilesVisible = explorerState.activeFilesVisible,
+                        outlineVisible = explorerState.outlineVisible,
+                        onDismiss = { viewOptionsAnchor = null },
+                        onToggleActiveFiles = {
+                            viewOptionsAnchor = null
+                            viewModel.updateExplorerState {
+                                it.copy(activeFilesVisible = !it.activeFilesVisible)
+                            }
+                        },
+                        onToggleOutline = {
+                            viewOptionsAnchor = null
+                            viewModel.updateExplorerState {
+                                it.copy(outlineVisible = !it.outlineVisible)
+                            }
+                        }
+                    )
                 }
 
                 androidx.compose.animation.AnimatedVisibility(

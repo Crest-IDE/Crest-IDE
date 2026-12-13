@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalFocusManager
@@ -77,7 +78,9 @@ fun CrestFileDrawer(
     workspaceTreeLoaded: Boolean = false,
     onExplorerStateChange: ((ExplorerUiState) -> ExplorerUiState) -> Unit = {},
     onTreeScrollChanged: (index: Int, offset: Int) -> Unit = { _, _ -> },
-    onConsumeTreeScrollRestore: (inlineActive: Boolean) -> Pair<Int, Int>? = { null }
+    onConsumeTreeScrollRestore: (inlineActive: Boolean) -> Pair<Int, Int>? = { null },
+    onViewOptionsOpen: (Rect) -> Unit = {},
+    viewOptionsOpen: Boolean = false
 ) {
     // Selected pane is owned by the ViewModel's persisted explorer state
     // (survives drawer close/reopen, config change, and cold restart).
@@ -141,6 +144,8 @@ fun CrestFileDrawer(
                         onExplorerStateChange = onExplorerStateChange,
                         onTreeScrollChanged = onTreeScrollChanged,
                         onConsumeTreeScrollRestore = onConsumeTreeScrollRestore,
+                        onViewOptionsOpen = onViewOptionsOpen,
+                        viewOptionsOpen = viewOptionsOpen,
                         onFileSelect = onFileSelect,
                         onSymbolSelect = onSymbolSelect,
                         onCreateItem = onCreateItem,

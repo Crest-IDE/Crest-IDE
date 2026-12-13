@@ -110,7 +110,7 @@ fun ContextMenu(
     }
 }
 
-private class ContextMenuPositionProvider(
+internal class ContextMenuPositionProvider(
     private val offset: DpOffset,
     private val density: Density
 ) : PopupPositionProvider {

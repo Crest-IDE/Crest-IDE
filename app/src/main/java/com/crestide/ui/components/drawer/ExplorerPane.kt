@@ -15,8 +15,11 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -26,8 +29,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.crestide.icons.CrestIcons
 import com.crestide.ui.ExplorerUiState
-import com.crestide.ui.components.ContextMenu
-import com.crestide.ui.components.ContextMenuItem
 import com.crestide.ui.components.CrestTabItem
 import com.crestide.ui.components.menuTriggerHighlight
 import com.crestide.ui.components.FileClipboardItem
@@ -66,6 +67,8 @@ fun ExplorerPane(
     onExplorerStateChange: ((ExplorerUiState) -> ExplorerUiState) -> Unit = {},
     onTreeScrollChanged: (index: Int, offset: Int) -> Unit = { _, _ -> },
     onConsumeTreeScrollRestore: (inlineActive: Boolean) -> Pair<Int, Int>? = { null },
+    onViewOptionsOpen: (Rect) -> Unit = {},
+    viewOptionsOpen: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     // Persisted drawer state is owned by the ViewModel (disk-backed via
@@ -75,8 +78,10 @@ fun ExplorerPane(
     val expandedPaths = explorerState.expandedPaths
     val activeFolderTreePath = explorerState.activeFolderPath
 
-    // Transient View Options menu state; not persisted (only visibility values are).
-    var showViewOptions by remember { mutableStateOf(false) }
+    // Transient trigger bounds for the View Options overlay; not persisted. The
+    // menu itself is hosted next to the drawer (MainActivity) so its scrim can
+    // cover the whole window without creating a focusable Popup window.
+    var viewOptionsTriggerBounds by remember { mutableStateOf(Rect.Zero) }
 
     fun updateExpanded(expanded: Set<String>, activeFolder: String?) {
         onExplorerStateChange { it.copy(expandedPaths = expanded, activeFolderPath = activeFolder) }
@@ -173,45 +178,24 @@ fun ExplorerPane(
                 letterSpacing = 0.5.sp
             )
             Spacer(modifier = Modifier.weight(1f))
-            Box(modifier = Modifier.align(Alignment.CenterVertically)) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterVertically)
+                    .onGloballyPositioned { coordinates ->
+                        viewOptionsTriggerBounds = coordinates.boundsInRoot()
+                    }
+            ) {
                 IconButton(
-                    onClick = { showViewOptions = true },
+                    onClick = { onViewOptionsOpen(viewOptionsTriggerBounds) },
                     modifier = Modifier.size(32.dp)
                 ) {
                     Icon(
                         imageVector = CrestIcons.Ellipsis,
                         contentDescription = "View Options",
-                        tint = if (showViewOptions) colors.textActive else colors.textPrimary,
+                        tint = if (viewOptionsOpen) colors.textActive else colors.textPrimary,
                         modifier = Modifier
-                            .menuTriggerHighlight(showViewOptions)
+                            .menuTriggerHighlight(viewOptionsOpen)
                             .size(18.dp)
-                    )
-                }
-
-                ContextMenu(
-                    expanded = showViewOptions,
-                    onDismissRequest = { showViewOptions = false },
-                    offset = DpOffset.Zero
-                ) {
-                    ContextMenuItem(
-                        text = "Active Files",
-                        icon = CrestIcons.Book,
-                        isChecked = explorerState.activeFilesVisible,
-                        showCheckOnRight = true,
-                        onClick = {
-                            showViewOptions = false
-                            onExplorerStateChange { it.copy(activeFilesVisible = !it.activeFilesVisible) }
-                        }
-                    )
-                    ContextMenuItem(
-                        text = "Outline",
-                        icon = CrestIcons.Code,
-                        isChecked = explorerState.outlineVisible,
-                        showCheckOnRight = true,
-                        onClick = {
-                            showViewOptions = false
-                            onExplorerStateChange { it.copy(outlineVisible = !it.outlineVisible) }
-                        }
                     )
                 }
             }
