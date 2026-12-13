@@ -149,21 +149,75 @@ class TerminalTabPlanTest {
     // ----------------------------------------------------------------- split
 
     @Test
-    fun `splitting a pane whose terminal tab shows copies the file, not the terminal instance`() {
+    fun `splitting a pane whose terminal tab shows copies the file and mints a new terminal instance`() {
         val source = pane(terminalTabInstanceId = "terminal-tab-5", terminalTabActive = true)
 
-        val secondary = TerminalTabPlan.newSplitPane(source, generation = 7)
+        val secondary = TerminalTabPlan.newSplitPane(
+            source, generation = 7, newTerminalInstanceId = "terminal-tab-6"
+        )
 
         assertEquals(1, secondary.id)
         assertEquals(listOf(fileA), secondary.tabs)
         assertEquals(fileA.id, secondary.activeTabId)
         assertEquals(7, secondary.editorGeneration)
-        // No terminal instance is copied or shared with the new pane.
-        assertNull(secondary.terminalTabInstanceId)
-        assertFalse(secondary.terminalTabActive)
-        // Source keeps its instance.
+        // Mirrored display, but a NEW independent instance — never the source's id.
+        assertEquals("terminal-tab-6", secondary.terminalTabInstanceId)
+        assertTrue(secondary.terminalTabActive)
+        assertTrue(TerminalTabPlan.isTabShowing(secondary))
+        // Source keeps its own instance untouched.
         assertEquals("terminal-tab-5", source.terminalTabInstanceId)
         assertTrue(source.terminalTabActive)
+    }
+
+    @Test
+    fun `splitting a terminal-only pane creates a secondary with its own active terminal`() {
+        val source = pane(
+            tabs = emptyList(),
+            activeTabId = "",
+            terminalTabInstanceId = "terminal-tab-5",
+            terminalTabActive = true
+        )
+
+        val secondary = TerminalTabPlan.newSplitPane(
+            source, generation = 7, newTerminalInstanceId = "terminal-tab-6"
+        )
+
+        assertEquals(emptyList<CrestTabItem>(), secondary.tabs)
+        assertEquals("", secondary.activeTabId)
+        assertEquals("terminal-tab-6", secondary.terminalTabInstanceId)
+        assertTrue(TerminalTabPlan.isTabShowing(secondary))
+    }
+
+    @Test
+    fun `splitting does not clone an inactive or absent terminal tab`() {
+        val inactiveSource = pane(terminalTabInstanceId = "terminal-tab-5", terminalTabActive = false)
+        val noTerminalSource = pane()
+
+        val fromInactive = TerminalTabPlan.newSplitPane(
+            inactiveSource, generation = 7, newTerminalInstanceId = "terminal-tab-6"
+        )
+        assertNull(fromInactive.terminalTabInstanceId)
+        assertFalse(fromInactive.terminalTabActive)
+        assertEquals(listOf(fileA), fromInactive.tabs)
+
+        val fromNone = TerminalTabPlan.newSplitPane(
+            noTerminalSource, generation = 7, newTerminalInstanceId = "terminal-tab-6"
+        )
+        assertNull(fromNone.terminalTabInstanceId)
+        assertFalse(fromNone.terminalTabActive)
+        assertEquals(listOf(fileA), fromNone.tabs)
+    }
+
+    @Test
+    fun `splitting a showing terminal without a candidate id creates no terminal`() {
+        val source = pane(terminalTabInstanceId = "terminal-tab-5", terminalTabActive = true)
+
+        val secondary = TerminalTabPlan.newSplitPane(source, generation = 7)
+
+        // Default (no mint): plain file-copy pane, same as before this feature.
+        assertNull(secondary.terminalTabInstanceId)
+        assertFalse(secondary.terminalTabActive)
+        assertEquals(listOf(fileA), secondary.tabs)
     }
 
     @Test

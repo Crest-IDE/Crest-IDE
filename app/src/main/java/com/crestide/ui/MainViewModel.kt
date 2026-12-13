@@ -326,10 +326,17 @@ class MainViewModel : ViewModel() {
         val sourcePane = current.firstOrNull { it.id == _activePaneId.value } ?: current.first()
         // A fresh generation forces a brand-new editor surface for this split, so a
         // WebView destroyed by a previous collapse can never be reused by mistake.
-        // The new pane copies the source's active file tab only; a terminal tab
-        // hosted by the source stays there (one session, one host at a time).
+        // The new pane copies the source's active file tab. If the source's
+        // terminal tab is the active display, the new pane mirrors it with a
+        // NEW independent terminal instance (minted here, only in that case);
+        // the source instance/session is never reused or shared.
         val generation = ++editorGenerationCounter
-        val newPane = TerminalTabPlan.newSplitPane(sourcePane, generation)
+        val newTerminalInstanceId = if (TerminalTabPlan.isTabShowing(sourcePane)) {
+            nextTerminalTabInstanceId()
+        } else {
+            null
+        }
+        val newPane = TerminalTabPlan.newSplitPane(sourcePane, generation, newTerminalInstanceId)
         _panes.value = current + newPane
         _activePaneId.value = 1
         syncLegacyFlowsFromActivePane()

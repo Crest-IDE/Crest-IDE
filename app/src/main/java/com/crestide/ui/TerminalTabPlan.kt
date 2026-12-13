@@ -131,17 +131,27 @@ object TerminalTabPlan {
 
     /**
      * The secondary pane created by splitting [source]. It copies the
-     * source's active *file* tab only: the source's terminal tab instance
-     * stays with the source pane (instances are per-pane and independent;
-     * the split pane can create its own via "Open Terminal in Tab").
+     * source's active *file* tab (including its dirty flag: the in-memory
+     * buffer is seeded from the source pane, so the new pane is not
+     * "clean").
+     *
+     * Terminal mirroring: when [source]'s terminal tab is currently the
+     * active display ([isTabShowing]) and the caller minted
+     * [newTerminalInstanceId], the secondary pane opens with that NEW,
+     * independent terminal instance active — never the source's instance
+     * id, which stays solely with the source pane (independent sessions).
+     * When the source terminal is merely present but inactive, or absent,
+     * no terminal is cloned and the secondary is a plain editor pane.
      */
-    fun newSplitPane(source: EditorPaneState, generation: Int): EditorPaneState {
+    fun newSplitPane(
+        source: EditorPaneState,
+        generation: Int,
+        newTerminalInstanceId: String? = null
+    ): EditorPaneState {
         val activeTab = source.tabs.find { it.id == source.activeTabId }
-        return if (activeTab != null) {
+        val base = if (activeTab != null) {
             EditorPaneState(
                 id = 1,
-                // Keep the dirty flag: the in-memory buffer is seeded from the source
-                // pane (including unsaved edits), so the new pane is not "clean".
                 tabs = listOf(activeTab.copy()),
                 activeTabId = activeTab.id,
                 activeLanguage = source.activeLanguage,
@@ -149,6 +159,14 @@ object TerminalTabPlan {
             )
         } else {
             EditorPaneState(id = 1, editorGeneration = generation)
+        }
+        return if (newTerminalInstanceId != null && isTabShowing(source)) {
+            base.copy(
+                terminalTabInstanceId = newTerminalInstanceId,
+                terminalTabActive = true
+            )
+        } else {
+            base
         }
     }
 

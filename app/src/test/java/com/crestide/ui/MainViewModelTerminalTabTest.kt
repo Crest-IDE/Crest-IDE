@@ -147,9 +147,15 @@ class MainViewModelTerminalTabTest {
         val paneZeroInstance = viewModel.openTerminalInTab(paneId = 0)
 
         viewModel.splitEditor()
-        assertNull(pane(viewModel, 1).terminalTabInstanceId)
+        // Splitting while pane 0's terminal is active already minted pane 1's
+        // own independent instance (distinct from pane 0's).
+        val splitMintedInstance = pane(viewModel, 1).terminalTabInstanceId
+        assertTrue(splitMintedInstance != null)
+        assertNotEquals(paneZeroInstance, splitMintedInstance)
 
         val paneOneInstance = viewModel.openTerminalInTab(paneId = 1)
+        // Re-opening reuses the split-minted instance instead of replacing it.
+        assertEquals(splitMintedInstance, paneOneInstance)
 
         assertTrue(paneZeroInstance != null && paneOneInstance != null)
         assertNotEquals(paneZeroInstance, paneOneInstance)
@@ -191,8 +197,78 @@ class MainViewModelTerminalTabTest {
         assertEquals(2, viewModel.panes.value.size)
         assertEquals(instanceId, pane(viewModel, 0).terminalTabInstanceId)
         assertTrue(TerminalTabPlan.isTabShowing(pane(viewModel, 0)))
-        assertNull(pane(viewModel, 1).terminalTabInstanceId)
-        assertFalse(pane(viewModel, 1).terminalTabActive)
+        // The new pane mirrors the active terminal display with its own NEW
+        // independent instance — distinct id, hence a distinct session.
+        val secondary = pane(viewModel, 1)
+        assertTrue(secondary.terminalTabInstanceId != null)
+        assertNotEquals(instanceId, secondary.terminalTabInstanceId)
+        assertTrue(TerminalTabPlan.isTabShowing(secondary))
+    }
+
+    @Test
+    fun `splitting a terminal-only pane gives the secondary its own active terminal`() {
+        val viewModel = MainViewModel()
+        val sourceInstance = viewModel.openTerminalInTab(paneId = 0)
+        assertTrue(pane(viewModel, 0).tabs.isEmpty())
+        assertTrue(TerminalTabPlan.isTabShowing(pane(viewModel, 0)))
+
+        viewModel.splitEditor()
+
+        assertEquals(2, viewModel.panes.value.size)
+        val secondary = pane(viewModel, 1)
+        assertEquals(emptyList<CrestTabItem>(), secondary.tabs)
+        assertTrue(secondary.terminalTabInstanceId != null)
+        assertNotEquals(sourceInstance, secondary.terminalTabInstanceId)
+        assertTrue(TerminalTabPlan.isTabShowing(secondary))
+        // Source untouched.
+        assertEquals(sourceInstance, pane(viewModel, 0).terminalTabInstanceId)
+    }
+
+    @Test
+    fun `splitting with an inactive terminal tab does not clone it`() {
+        val viewModel = MainViewModel()
+        seedPanes(
+            viewModel,
+            listOf(
+                EditorPaneState(
+                    id = 0,
+                    tabs = listOf(fileA),
+                    activeTabId = fileA.id,
+                    activeLanguage = "kotlin",
+                    terminalTabInstanceId = "terminal-tab-1",
+                    terminalTabActive = false
+                )
+            )
+        )
+        viewModel.setActivePane(0)
+
+        viewModel.splitEditor()
+
+        assertEquals(2, viewModel.panes.value.size)
+        val secondary = pane(viewModel, 1)
+        assertNull(secondary.terminalTabInstanceId)
+        assertFalse(secondary.terminalTabActive)
+        // Existing file-copy behaviour preserved.
+        assertEquals(listOf(fileA), secondary.tabs)
+        assertEquals(fileA.id, secondary.activeTabId)
+    }
+
+    @Test
+    fun `already-split splitEditor only toggles focus and creates no new terminal`() {
+        val viewModel = MainViewModel()
+        val sourceInstance = viewModel.openTerminalInTab()
+        viewModel.splitEditor()
+        val secondaryInstance = pane(viewModel, 1).terminalTabInstanceId
+        assertTrue(secondaryInstance != null)
+        assertEquals(1, viewModel.activePaneId.value)
+
+        viewModel.splitEditor()
+
+        // Focus toggled to the other pane; no third pane, no new instance.
+        assertEquals(2, viewModel.panes.value.size)
+        assertEquals(0, viewModel.activePaneId.value)
+        assertEquals(sourceInstance, pane(viewModel, 0).terminalTabInstanceId)
+        assertEquals(secondaryInstance, pane(viewModel, 1).terminalTabInstanceId)
     }
 
     @Test
