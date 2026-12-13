@@ -197,6 +197,7 @@ fun ExplorerPane(
                         text = "Active Files",
                         icon = CrestIcons.Book,
                         isChecked = explorerState.activeFilesVisible,
+                        showCheckOnRight = true,
                         onClick = {
                             showViewOptions = false
                             onExplorerStateChange { it.copy(activeFilesVisible = !it.activeFilesVisible) }
@@ -206,6 +207,7 @@ fun ExplorerPane(
                         text = "Outline",
                         icon = CrestIcons.Code,
                         isChecked = explorerState.outlineVisible,
+                        showCheckOnRight = true,
                         onClick = {
                             showViewOptions = false
                             onExplorerStateChange { it.copy(outlineVisible = !it.outlineVisible) }
