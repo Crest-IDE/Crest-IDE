@@ -829,9 +829,16 @@ class MainViewModel : ViewModel() {
         // why it kept working). Another pane's surface is not touched.
         forgetClosedBuffer(paneWebView, tabId)
 
-        if (newTabs.isEmpty() && _panes.value.size > 1 && paneId != 0) {
-            // Closing the secondary pane's last tab collapses the split; the primary
-            // pane (id 0) stays open even when empty so editor ids never shift.
+        if (TerminalTabPlan.shouldCollapseSecondaryAfterFileClose(
+                pane = targetPane,
+                remainingFileTabs = newTabs.size,
+                paneCount = _panes.value.size
+            )
+        ) {
+            // Closing the secondary pane's last tab collapses the split — but
+            // only when the pane is genuinely empty (no terminal instance
+            // either; see TerminalTabPlan). The primary pane (id 0) stays
+            // open even when empty so editor ids never shift.
             // Remove the closed tab from the closing pane *first*: closeSplitPane
             // merges the closing pane's remaining tabs into the primary, and
             // merging before this update resurrected the just-closed tab there.
@@ -849,15 +856,21 @@ class MainViewModel : ViewModel() {
                 }
                 openFile(File(newTabs.last().id), paneWebView, paneId)
             } else {
-                updatePane(paneId) {
-                    it.copy(tabs = emptyList(), activeTabId = "", activeLanguage = "-")
-                }
+                // No files left: the pane's terminal tab (if any) becomes the
+                // active display instead of an empty placeholder. Its session
+                // is untouched — only display activation flips.
+                updatePane(paneId) { TerminalTabPlan.paneAfterLastFileClosed(it) }
                 // Only this pane's buffer is cleared; the other pane keeps its file.
                 MythicBridge.clearEditor(paneWebView)
                 forgetClearedBuffer(paneWebView)
             }
         } else {
-            updatePane(paneId) { it.copy(tabs = newTabs) }
+            updatePane(paneId) { pane ->
+                val next = pane.copy(tabs = newTabs)
+                // Background close that empties the pane: same terminal
+                // successor as the active-close path above.
+                if (newTabs.isEmpty()) TerminalTabPlan.withTerminalTabActivated(next) else next
+            }
         }
     }
 
@@ -1408,9 +1421,10 @@ class MainViewModel : ViewModel() {
     }
 
     /**
-     * Removes [paneId]'s terminal tab instance, revealing its active file
-     * tab again, and returns the closed instance id so the caller can
-     * terminate exactly that instance's session. Returns null when the pane
+     * Removes [paneId]'s terminal tab instance and terminates exactly that
+     * instance's session, revealing its active file tab again (or collapsing
+     * the pane when a secondary pane is left genuinely empty: no files and
+     * no terminal). Returns the closed instance id, or null when the pane
      * has no terminal tab. No other terminal (panel or another pane's tab)
      * is affected.
      */
@@ -1422,6 +1436,15 @@ class MainViewModel : ViewModel() {
         // and other panes' terminal tabs own different instance ids in the
         // manager and are untouched. Idempotent for unknown ids.
         TerminalSessionManager.terminateSession(closedInstanceId)
+        // A secondary pane left with neither files nor a terminal is
+        // genuinely empty and collapses, exactly like closing its last file
+        // tab always did. (Explicit closeSplitPane is unaffected.)
+        val updatedPane = _panes.value.firstOrNull { it.id == paneId }
+        if (updatedPane != null &&
+            TerminalTabPlan.isGenuinelyEmptySecondary(updatedPane, _panes.value.size)
+        ) {
+            closeSplitPane(paneId)
+        }
         return closedInstanceId
     }
 

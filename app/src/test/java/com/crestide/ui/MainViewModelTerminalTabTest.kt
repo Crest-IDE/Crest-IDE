@@ -1,5 +1,7 @@
 package com.crestide.ui
 
+import com.crestide.ui.components.CrestTabItem
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -168,7 +170,9 @@ class MainViewModelTerminalTabTest {
         val closedId = viewModel.closeTerminalTab(paneId = 1)
 
         assertEquals(paneOneInstance, closedId)
-        assertNull(pane(viewModel, 1).terminalTabInstanceId)
+        // Pane 1 held no files, so losing its terminal leaves it genuinely
+        // empty and it collapses (existing empty-secondary behaviour).
+        assertEquals(1, viewModel.panes.value.size)
         // Pane 0's instance and display are exactly as before.
         val p0 = pane(viewModel, 0)
         assertEquals(paneZeroInstance, p0.terminalTabInstanceId)
@@ -205,5 +209,200 @@ class MainViewModelTerminalTabTest {
         assertEquals(paneZeroInstance, p0.terminalTabInstanceId)
         assertTrue(TerminalTabPlan.isTabShowing(p0))
         assertTrue(viewModel.showTerminal.value == false)
+    }
+
+    // ------------------------------------------- last-file-close lifecycle
+
+    /**
+     * Seeds pane state directly (no public synchronous API sets file tabs,
+     * and `openFile` needs a Main dispatcher). Pane state is the unit under
+     * test for close successors; bridge calls in `closeTab` are null-safe.
+     */
+    @Suppress("UNCHECKED_CAST")
+    private fun seedPanes(viewModel: MainViewModel, panes: List<EditorPaneState>) {
+        val field = MainViewModel::class.java.getDeclaredField("_panes")
+        field.isAccessible = true
+        (field.get(viewModel) as MutableStateFlow<List<EditorPaneState>>).value = panes
+    }
+
+    private val fileA = CrestTabItem(id = "/w/a.kt", title = "a.kt")
+    private val fileB = CrestTabItem(id = "/w/b.kt", title = "b.kt")
+
+    @Test
+    fun `closing last file in single pane activates inactive terminal tab instead of empty placeholder`() {
+        val viewModel = MainViewModel()
+        seedPanes(
+            viewModel,
+            listOf(
+                EditorPaneState(
+                    id = 0,
+                    tabs = listOf(fileA),
+                    activeTabId = fileA.id,
+                    activeLanguage = "kotlin",
+                    terminalTabInstanceId = "terminal-tab-1",
+                    terminalTabActive = false
+                )
+            )
+        )
+
+        viewModel.closeTab(fileA.id, null, paneId = 0)
+
+        val p = pane(viewModel, 0)
+        assertEquals(emptyList<CrestTabItem>(), p.tabs)
+        assertEquals("", p.activeTabId)
+        // Same instance (session untouched), now the active display.
+        assertEquals("terminal-tab-1", p.terminalTabInstanceId)
+        assertTrue(TerminalTabPlan.isTabShowing(p))
+        assertEquals(
+            TerminalTabPlan.TERMINAL_TAB_ID,
+            TerminalTabPlan.displayActiveTabId(p)
+        )
+    }
+
+    @Test
+    fun `closing last file without a terminal leaves the pane empty as before`() {
+        val viewModel = MainViewModel()
+        seedPanes(
+            viewModel,
+            listOf(
+                EditorPaneState(
+                    id = 0,
+                    tabs = listOf(fileA),
+                    activeTabId = fileA.id,
+                    activeLanguage = "kotlin"
+                )
+            )
+        )
+
+        viewModel.closeTab(fileA.id, null, paneId = 0)
+
+        val p = pane(viewModel, 0)
+        assertEquals(emptyList<CrestTabItem>(), p.tabs)
+        assertEquals("", p.activeTabId)
+        assertNull(p.terminalTabInstanceId)
+        assertFalse(TerminalTabPlan.isTabShowing(p))
+    }
+
+    @Test
+    fun `closing last file in secondary pane keeps pane and activates its terminal instead of collapsing`() {
+        val viewModel = MainViewModel()
+        seedPanes(
+            viewModel,
+            listOf(
+                EditorPaneState(
+                    id = 0,
+                    tabs = listOf(fileB),
+                    activeTabId = fileB.id,
+                    activeLanguage = "kotlin"
+                ),
+                EditorPaneState(
+                    id = 1,
+                    tabs = listOf(fileA),
+                    activeTabId = fileA.id,
+                    activeLanguage = "kotlin",
+                    terminalTabInstanceId = "terminal-tab-2",
+                    terminalTabActive = false
+                )
+            )
+        )
+
+        viewModel.closeTab(fileA.id, null, paneId = 1)
+
+        // No collapse, no termination of the instance: pane stays, terminal shows.
+        assertEquals(2, viewModel.panes.value.size)
+        val p1 = pane(viewModel, 1)
+        assertEquals(emptyList<CrestTabItem>(), p1.tabs)
+        assertEquals("terminal-tab-2", p1.terminalTabInstanceId)
+        assertTrue(TerminalTabPlan.isTabShowing(p1))
+        // Primary pane untouched.
+        val p0 = pane(viewModel, 0)
+        assertEquals(listOf(fileB), p0.tabs)
+        assertEquals(fileB.id, p0.activeTabId)
+    }
+
+    @Test
+    fun `closing last file in secondary pane without a terminal still collapses as before`() {
+        val viewModel = MainViewModel()
+        seedPanes(
+            viewModel,
+            listOf(
+                EditorPaneState(
+                    id = 0,
+                    tabs = listOf(fileB),
+                    activeTabId = fileB.id,
+                    activeLanguage = "kotlin"
+                ),
+                EditorPaneState(
+                    id = 1,
+                    tabs = listOf(fileA),
+                    activeTabId = fileA.id,
+                    activeLanguage = "kotlin"
+                )
+            )
+        )
+
+        viewModel.closeTab(fileA.id, null, paneId = 1)
+
+        assertEquals(1, viewModel.panes.value.size)
+        assertEquals(listOf(fileB), pane(viewModel, 0).tabs)
+    }
+
+    @Test
+    fun `closing terminal tab in an empty secondary pane collapses that pane`() {
+        val viewModel = MainViewModel()
+        viewModel.splitEditor()
+        val instanceId = viewModel.openTerminalInTab(paneId = 1)
+        assertEquals(2, viewModel.panes.value.size)
+        assertTrue(TerminalTabPlan.isTabShowing(pane(viewModel, 1)))
+
+        val closedId = viewModel.closeTerminalTab(paneId = 1)
+
+        assertEquals(instanceId, closedId)
+        // Genuinely empty secondary (no files, no terminal) collapses.
+        assertEquals(1, viewModel.panes.value.size)
+        assertNull(pane(viewModel, 0).terminalTabInstanceId)
+    }
+
+    @Test
+    fun `closing terminal tab in a secondary pane with files does not collapse it`() {
+        val viewModel = MainViewModel()
+        seedPanes(
+            viewModel,
+            listOf(
+                EditorPaneState(id = 0, tabs = listOf(fileB), activeTabId = fileB.id),
+                EditorPaneState(
+                    id = 1,
+                    tabs = listOf(fileA),
+                    activeTabId = fileA.id,
+                    terminalTabInstanceId = "terminal-tab-3",
+                    terminalTabActive = true
+                )
+            )
+        )
+
+        val closedId = viewModel.closeTerminalTab(paneId = 1)
+
+        assertEquals("terminal-tab-3", closedId)
+        assertEquals(2, viewModel.panes.value.size)
+        val p1 = pane(viewModel, 1)
+        assertNull(p1.terminalTabInstanceId)
+        assertEquals(listOf(fileA), p1.tabs)
+        assertEquals(fileA.id, p1.activeTabId)
+    }
+
+    @Test
+    fun `explicit split close still removes the secondary pane and its terminal instance`() {
+        val viewModel = MainViewModel()
+        val paneZeroInstance = viewModel.openTerminalInTab(paneId = 0)
+        viewModel.splitEditor()
+        viewModel.openTerminalInTab(paneId = 1)
+
+        // Explicit closeSplitPane (sash X): unchanged by the file-close guard.
+        viewModel.closeSplitPane(paneId = 1)
+
+        assertEquals(1, viewModel.panes.value.size)
+        val p0 = pane(viewModel, 0)
+        assertEquals(paneZeroInstance, p0.terminalTabInstanceId)
+        assertTrue(TerminalTabPlan.isTabShowing(p0))
     }
 }

@@ -1400,8 +1400,12 @@ class MainActivity : ComponentActivity() {
                                                         // two branches draw opaque placeholders over the editor,
                                                         // and acting on a stale pane value blanks the whole pane
                                                         // (the split "blank file" symptom).
-                                                        val liveTabs = viewModel.panes.value
-                                                            .firstOrNull { it.id == paneId }?.tabs.orEmpty()
+                                                        val livePane = viewModel.panes.value
+                                                            .firstOrNull { it.id == paneId }
+                                                        val liveTabs = livePane?.tabs.orEmpty()
+                                                        val liveTabShowing = livePane?.let {
+                                                            TerminalTabPlan.isTabShowing(it)
+                                                        } ?: false
                                                         // Adopted-while-warm surfaces need no ghost: their editor
                                                         // is already mounted and painted.
                                                         val editorReady = editorBooted || slot.isAdoptable
@@ -1414,7 +1418,11 @@ class MainActivity : ComponentActivity() {
                                                                 seedContent = bootContent
                                                             )
                                                         }
-                                                        if (liveTabs.isEmpty()) {
+                                                        // No placeholder while this pane's terminal tab is
+                                                        // showing: the terminal (not the empty editor) is
+                                                        // the pane's display. File-tab emptiness alone does
+                                                        // not mean the pane displays nothing.
+                                                        if (liveTabs.isEmpty() && !liveTabShowing) {
                                                             EmptyEditorPlaceholder(colors)
                                                         }
                                                     }
@@ -1559,7 +1567,10 @@ class MainActivity : ComponentActivity() {
                                                     ?: EditorPaneState(id = 0)
                                                 primaryPaneEditor(
                                                     primaryPane,
-                                                    !showTerminal && primaryPane.tabs.isEmpty()
+                                                    // No placeholder while the terminal tab is the
+                                                    // pane's active display (it overlays this editor).
+                                                    !showTerminal && primaryPane.tabs.isEmpty() &&
+                                                        !TerminalTabPlan.isTabShowing(primaryPane)
                                                 )
                                                 if (hasBeenResumed && primaryPane.tabs.isNotEmpty()) {
                                                     // The parked slot stays composed for as long as this
@@ -1711,7 +1722,11 @@ class MainActivity : ComponentActivity() {
                                                             if (pane.id == 0) {
                                                                 // Reuse the movable pane-0 editor instead of
                                                                 // building a second WebView for the same file.
-                                                                primaryPaneEditor(pane, pane.tabs.isEmpty())
+                                                                primaryPaneEditor(
+                                                                    pane,
+                                                                    pane.tabs.isEmpty() &&
+                                                                        !TerminalTabPlan.isTabShowing(pane)
+                                                                )
                                                             } else {
                                                                 // Same slot the parked surface lives in: when a
                                                                 // warm instance exists it is moved here and

@@ -87,6 +87,42 @@ object TerminalTabPlan {
     fun withTerminalTabClosed(pane: EditorPaneState): EditorPaneState =
         pane.copy(terminalTabInstanceId = null, terminalTabActive = false)
 
+    /**
+     * Pane state after its last file tab closed: file tabs empty (the caller
+     * already removed the closed tab's buffer), and the pane's terminal
+     * instance — when one exists — becomes the active display instead of an
+     * empty placeholder. Without an instance this is just the empty pane.
+     */
+    fun paneAfterLastFileClosed(pane: EditorPaneState): EditorPaneState =
+        withTerminalTabActivated(
+            pane.copy(tabs = emptyList(), activeTabId = "", activeLanguage = "-")
+        )
+
+    /**
+     * Whether closing a file tab that leaves [remainingFileTabs] in [pane]
+     * should collapse a secondary pane. Only a *genuinely* empty secondary
+     * pane collapses: one still hosting a terminal instance stays alive and
+     * shows that terminal (see [paneAfterLastFileClosed]) instead of being
+     * torn down (which would also terminate its session).
+     */
+    fun shouldCollapseSecondaryAfterFileClose(
+        pane: EditorPaneState,
+        remainingFileTabs: Int,
+        paneCount: Int
+    ): Boolean =
+        paneCount > 1 && pane.id != 0 && remainingFileTabs == 0 &&
+            pane.terminalTabInstanceId == null
+
+    /**
+     * Whether [pane] is a genuinely empty secondary pane (no file tabs and
+     * no terminal instance) that should collapse — e.g. after its terminal
+     * tab was closed while it held no files. The primary pane (id 0) never
+     * collapses, and explicit split-close is unaffected by this predicate.
+     */
+    fun isGenuinelyEmptySecondary(pane: EditorPaneState, paneCount: Int): Boolean =
+        paneCount > 1 && pane.id != 0 && pane.tabs.isEmpty() &&
+            pane.terminalTabInstanceId == null
+
     /** Absolute file-tab ids to persist. The terminal tab is runtime-only and is never persisted. */
     fun persistableTabIds(pane: EditorPaneState): List<String> = pane.tabs.map { it.id }
 

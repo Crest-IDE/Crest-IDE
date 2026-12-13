@@ -206,4 +206,91 @@ class TerminalTabPlanTest {
         assertNull(merged.terminalTabInstanceId)
         assertFalse(merged.terminalTabActive)
     }
+
+    // ------------------------------------------- last-file-close successor
+
+    @Test
+    fun `after last file closed an existing terminal instance becomes the display successor`() {
+        val p = pane(
+            tabs = listOf(fileA),
+            activeTabId = fileA.id,
+            terminalTabInstanceId = "terminal-tab-4",
+            terminalTabActive = false
+        )
+
+        val next = TerminalTabPlan.paneAfterLastFileClosed(p)
+
+        assertEquals(emptyList<CrestTabItem>(), next.tabs)
+        assertEquals("", next.activeTabId)
+        assertEquals("terminal-tab-4", next.terminalTabInstanceId)
+        assertTrue(next.terminalTabActive)
+        assertTrue(TerminalTabPlan.isTabShowing(next))
+        assertEquals(
+            TerminalTabPlan.TERMINAL_TAB_ID,
+            TerminalTabPlan.displayActiveTabId(next)
+        )
+    }
+
+    @Test
+    fun `after last file closed without a terminal instance the pane is simply empty`() {
+        val p = pane(tabs = listOf(fileA), activeTabId = fileA.id)
+
+        val next = TerminalTabPlan.paneAfterLastFileClosed(p)
+
+        assertEquals(emptyList<CrestTabItem>(), next.tabs)
+        assertEquals("", next.activeTabId)
+        assertNull(next.terminalTabInstanceId)
+        assertFalse(next.terminalTabActive)
+        assertFalse(TerminalTabPlan.isTabShowing(next))
+    }
+
+    @Test
+    fun `secondary collapse after file close requires a genuinely empty pane`() {
+        val secondaryWithTerminal = EditorPaneState(
+            id = 1,
+            tabs = listOf(fileA),
+            activeTabId = fileA.id,
+            terminalTabInstanceId = "terminal-tab-2",
+            terminalTabActive = true
+        )
+        val secondaryPlain = secondaryWithTerminal.copy(terminalTabInstanceId = null, terminalTabActive = false)
+        val primary = secondaryWithTerminal.copy(id = 0, terminalTabInstanceId = null, terminalTabActive = false)
+
+        // Last file closes, terminal instance present: keep the pane.
+        assertFalse(
+            TerminalTabPlan.shouldCollapseSecondaryAfterFileClose(secondaryWithTerminal, 0, paneCount = 2)
+        )
+        // Last file closes, no terminal: existing collapse behaviour.
+        assertTrue(
+            TerminalTabPlan.shouldCollapseSecondaryAfterFileClose(secondaryPlain, 0, paneCount = 2)
+        )
+        // Files remain: never collapse.
+        assertFalse(
+            TerminalTabPlan.shouldCollapseSecondaryAfterFileClose(secondaryPlain, 1, paneCount = 2)
+        )
+        // Primary pane never collapses; single-pane layout has nothing to collapse.
+        assertFalse(
+            TerminalTabPlan.shouldCollapseSecondaryAfterFileClose(primary, 0, paneCount = 2)
+        )
+        assertFalse(
+            TerminalTabPlan.shouldCollapseSecondaryAfterFileClose(secondaryPlain, 0, paneCount = 1)
+        )
+    }
+
+    @Test
+    fun `genuinely empty secondary detection covers terminal-close collapse`() {
+        val emptySecondary = EditorPaneState(id = 1)
+        val secondaryWithTerminal = emptySecondary.copy(terminalTabInstanceId = "terminal-tab-3")
+        val secondaryWithFile = emptySecondary.copy(tabs = listOf(fileA), activeTabId = fileA.id)
+
+        assertTrue(TerminalTabPlan.isGenuinelyEmptySecondary(emptySecondary, paneCount = 2))
+        assertFalse(TerminalTabPlan.isGenuinelyEmptySecondary(secondaryWithTerminal, paneCount = 2))
+        assertFalse(TerminalTabPlan.isGenuinelyEmptySecondary(secondaryWithFile, paneCount = 2))
+        assertFalse(
+            TerminalTabPlan.isGenuinelyEmptySecondary(
+                emptySecondary.copy(id = 0), paneCount = 2
+            )
+        )
+        assertFalse(TerminalTabPlan.isGenuinelyEmptySecondary(emptySecondary, paneCount = 1))
+    }
 }
