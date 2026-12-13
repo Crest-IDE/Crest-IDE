@@ -48,11 +48,16 @@ import com.crestide.ui.components.menuTriggerHighlight
 import com.crestide.ui.theme.LocalCrestColors
 
 /**
- * Where the terminal is hosted. [PANEL] is the existing VS Code-style bottom
- * dock (split-screen, resizable, maximizable). [TAB] fills an editor pane as
- * one of its tabs. Neither presentation owns the session: both attach to the
- * running session in `TerminalSessionManager`, so moving between them (or
- * switching away and back) never terminates or recreates it.
+ * Where a terminal instance is hosted. [PANEL] is the existing VS Code-style
+ * bottom dock (split-screen, resizable, maximizable). [TAB] fills an editor
+ * pane as one of its tabs.
+ *
+ * The two presentations are INDEPENDENT terminal instances, not two views
+ * of one terminal: each `TerminalScreen` binds to exactly one
+ * [sessionInstanceId] in `TerminalSessionManager` and owns its session,
+ * client, view binding, header status and lifecycle. The panel terminal
+ * stays in the panel with its session when a tab terminal is created, and
+ * vice versa.
  */
 enum class TerminalPresentation { PANEL, TAB }
 
@@ -67,9 +72,12 @@ enum class TerminalPresentation { PANEL, TAB }
  *
  * With [TerminalPresentation.TAB] the same header/body fills its editor pane
  * instead: no splitter, no fractional height and no maximize button (the
- * pane already is the full area). [onOpenInTab], when supplied in panel
- * mode, adds the header's three-dot menu entry that moves this terminal
- * into the active editor pane as a tab.
+ * pane already is the full area). In panel mode, [onOpenInTab] adds the
+ * header's three-dot menu entry that creates a NEW, independent terminal
+ * in the active editor pane as a tab (this panel is left untouched).
+ *
+ * [onTerminalFocus] reports this instance's id so the host can route
+ * extra-keys/keyboard input to this instance rather than the other one.
  */
 @Composable
 fun TerminalScreen(
@@ -78,8 +86,9 @@ fun TerminalScreen(
     totalContainerHeight: Dp = 600.dp,
     isMaximized: Boolean = false,
     onMaximizeChange: (Boolean) -> Unit = {},
-    onTerminalFocus: () -> Unit = {},
+    onTerminalFocus: (String) -> Unit = {},
     presentation: TerminalPresentation = TerminalPresentation.PANEL,
+    sessionInstanceId: String = TerminalSessionManager.PANEL_INSTANCE_ID,
     onOpenInTab: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
@@ -91,9 +100,10 @@ fun TerminalScreen(
 
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
     var statusText by remember { mutableStateOf("Initializing...") }
-    var currentSession by remember { mutableStateOf(TerminalSessionManager.activeSession?.takeIf { it.isRunning }) }
+    // This instance's session/client only — never another terminal's.
+    var currentSession by remember { mutableStateOf(TerminalSessionManager.sessionFor(sessionInstanceId)?.takeIf { it.isRunning }) }
     var terminalViewRef by remember { mutableStateOf<TerminalView?>(null) }
-    var clientRef by remember { mutableStateOf(TerminalSessionManager.activeClient) }
+    var clientRef by remember { mutableStateOf(TerminalSessionManager.clientFor(sessionInstanceId)) }
 
     val rootfsManager = remember { RootfsManager(context) }
 
@@ -117,7 +127,7 @@ fun TerminalScreen(
     }
 
     fun showKeyboard() {
-        currentOnTerminalFocus()
+        currentOnTerminalFocus(sessionInstanceId)
         terminalViewRef?.let { view ->
             KeyboardHelper.show(view)
         }
@@ -300,16 +310,18 @@ fun TerminalScreen(
                 onClick = {
                     currentSession = null
                     postStatus("Restarting Void Linux Session...")
+                    // Restart this instance only.
                     TerminalSessionManager.restartSession(
+                        instanceId = sessionInstanceId,
                         context = context,
                         initialPath = initialPath,
                         onStatusUpdate = { postStatus(it) },
                         onSessionReady = { session ->
                             mainHandler.post {
                                 currentSession = session
-                                clientRef = TerminalSessionManager.activeClient
+                                clientRef = TerminalSessionManager.clientFor(sessionInstanceId)
                                 terminalViewRef?.post {
-                                    val client = TerminalSessionManager.activeClient
+                                    val client = TerminalSessionManager.clientFor(sessionInstanceId)
                                     if (client != null) {
                                         client.terminalView = terminalViewRef
                                         terminalViewRef?.setTerminalViewClient(client)
@@ -452,7 +464,7 @@ fun TerminalScreen(
                         isFocusableInTouchMode = true
                         setOnTouchListener { v, event ->
                             if (event.action == android.view.MotionEvent.ACTION_DOWN) {
-                                currentOnTerminalFocus()
+                                currentOnTerminalFocus(sessionInstanceId)
                                 if (!v.hasFocus()) v.requestFocus()
                             }
                             false
@@ -460,9 +472,9 @@ fun TerminalScreen(
                     }
                     terminalViewRef = view
 
-                    // If active session already exists and is running, attach immediately
-                    val existingSession = TerminalSessionManager.activeSession
-                    val existingClient = TerminalSessionManager.activeClient
+                    // If THIS instance's session already exists and is running, attach immediately.
+                    val existingSession = TerminalSessionManager.sessionFor(sessionInstanceId)
+                    val existingClient = TerminalSessionManager.clientFor(sessionInstanceId)
                     if (existingSession != null && existingSession.isRunning && existingClient != null) {
                         currentSession = existingSession
                         clientRef = existingClient
@@ -473,6 +485,7 @@ fun TerminalScreen(
                     }
 
                     TerminalSessionManager.getOrCreateSession(
+                        instanceId = sessionInstanceId,
                         context = ctx,
                         initialPath = initialPath,
                         onStatusUpdate = { status ->
@@ -481,7 +494,7 @@ fun TerminalScreen(
                         onSessionReady = { session ->
                             mainHandler.post {
                                 currentSession = session
-                                val client = TerminalSessionManager.activeClient
+                                val client = TerminalSessionManager.clientFor(sessionInstanceId)
                                 clientRef = client
                                 if (client == null) {
                                     android.util.Log.e(

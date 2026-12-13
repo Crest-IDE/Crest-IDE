@@ -447,13 +447,24 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
+                // Which terminal instance currently owns input when a terminal
+                // is focused: the split-panel terminal or one pane's terminal
+                // tab. Extra-keys/keyboard routing must target this instance
+                // only — the two terminals coexist with separate sessions.
+                var focusedTerminalInstanceId by remember {
+                    mutableStateOf(TerminalSessionManager.PANEL_INSTANCE_ID)
+                }
+                val focusedTerminalClient: () -> com.crestide.runtime.NativeTerminalClient? = {
+                    TerminalSessionManager.clientFor(focusedTerminalInstanceId)
+                }
+
                 val hideKeyboardForSidebar = {
                     keyboardController?.hide()
                     val focusedView = this@MainActivity.currentFocus ?: localView
                     KeyboardHelper.hide(focusedView)
                     focusManager.clearFocus()
                     webView?.clearFocus()
-                    TerminalSessionManager.activeClient?.terminalView?.clearFocus()
+                    focusedTerminalClient()?.terminalView?.clearFocus()
                 }
 
                 // Automatically dismiss soft keyboard whenever the left sidebar starts opening
@@ -668,11 +679,11 @@ class MainActivity : ComponentActivity() {
                             onConsumeOneShotModifiers = {
                                 if (isCtrlActive && !isCtrlLocked) {
                                     isCtrlActive = false
-                                    TerminalSessionManager.activeClient?.isCtrlActive = false
+                                    TerminalSessionManager.allClients().forEach { it.isCtrlActive = false }
                                 }
                                 if (isAltActive && !isAltLocked) {
                                     isAltActive = false
-                                    TerminalSessionManager.activeClient?.isAltActive = false
+                                    TerminalSessionManager.allClients().forEach { it.isAltActive = false }
                                 }
                                 MythicBridge.setModifiers(webView, isCtrlActive, isAltActive)
                             },
@@ -754,6 +765,20 @@ class MainActivity : ComponentActivity() {
                 }
 
                 var activeFocus by remember { mutableStateOf(ActiveFocus.NONE) }
+
+                // If the focused terminal-tab instance disappears without going
+                // through a tab close (e.g. its split pane collapses), fall back
+                // to the panel instance instead of routing input to a dead id.
+                LaunchedEffect(panes, focusedTerminalInstanceId) {
+                    if (focusedTerminalInstanceId != TerminalSessionManager.PANEL_INSTANCE_ID &&
+                        panes.none { it.terminalTabInstanceId == focusedTerminalInstanceId }
+                    ) {
+                        focusedTerminalInstanceId = TerminalSessionManager.PANEL_INSTANCE_ID
+                        if (activeFocus == ActiveFocus.TERMINAL) {
+                            activeFocus = ActiveFocus.MONACO
+                        }
+                    }
+                }
 
                 // Auto-save when editor loses focus (onFocusChange mode)
                 LaunchedEffect(activeFocus) {
@@ -884,7 +909,11 @@ class MainActivity : ComponentActivity() {
                                 onTerminalClick = {
                                     scope.launch {
                                         drawerState.close()
+                                        // Existing Terminal button behaviour: show the split
+                                        // PANEL terminal (its own session). Terminal tabs in
+                                        // panes are separate instances and stay untouched.
                                         viewModel.setShowTerminal(true)
+                                        focusedTerminalInstanceId = TerminalSessionManager.PANEL_INSTANCE_ID
                                         activeFocus = ActiveFocus.TERMINAL
                                     }
                                 },
@@ -971,10 +1000,13 @@ class MainActivity : ComponentActivity() {
                                             ?.let { TerminalTabPlan.displayActiveTabId(it) } ?: activeTabId,
                                         onTabSelect = { tabId ->
                                             if (TerminalTabPlan.isTerminalTabId(tabId)) {
-                                                // Reveal the terminal tab: the editor surface below
-                                                // stays composed (buffer preserved), the terminal
-                                                // re-attaches to its existing session.
-                                                viewModel.activateTerminalTab(activePaneId)
+                                                // Reveal this pane's terminal tab instance: the editor
+                                                // surface below stays composed (buffer preserved) and
+                                                // the tab re-attaches to ITS session. The split-panel
+                                                // terminal, if visible, is a different instance.
+                                                viewModel.activateTerminalTab(activePaneId)?.let {
+                                                    focusedTerminalInstanceId = it
+                                                }
                                                 activeFocus = ActiveFocus.TERMINAL
                                             } else {
                                                 activeFocus = ActiveFocus.MONACO
@@ -987,8 +1019,16 @@ class MainActivity : ComponentActivity() {
                                         },
                                         onTabClose = { tabId ->
                                             if (TerminalTabPlan.isTerminalTabId(tabId)) {
-                                                viewModel.closeTerminalTab(activePaneId)
-                                                activeFocus = ActiveFocus.MONACO
+                                                // Terminates only this tab instance's session (in the
+                                                // ViewModel); the panel terminal is unaffected.
+                                                val closedId = viewModel.closeTerminalTab(activePaneId)
+                                                if (closedId != null &&
+                                                    focusedTerminalInstanceId == closedId
+                                                ) {
+                                                    focusedTerminalInstanceId =
+                                                        TerminalSessionManager.PANEL_INSTANCE_ID
+                                                    activeFocus = ActiveFocus.MONACO
+                                                }
                                             } else {
                                                 viewModel.requestCloseTab(tabId, webView, activePaneId)
                                             }
@@ -1520,26 +1560,39 @@ class MainActivity : ComponentActivity() {
                                                         secondaryPaneEditor(false, secondaryParkedPane)
                                                     }
                                                 }
-                                                // Terminal-as-tab: overlaid on the still-composed editor
-                                                // surface, so switching tabs neither destroys the editor
-                                                // buffer nor recreates the terminal session (the tab's
-                                                // TerminalView re-attaches to the same session).
-                                                if (TerminalTabPlan.host(primaryPane, showTerminal) ==
-                                                    TerminalTabPlan.Host.TAB
-                                                ) {
-                                                    TerminalScreen(
-                                                        presentation = TerminalPresentation.TAB,
-                                                        onClose = {
-                                                            viewModel.closeTerminalTab(primaryPane.id)
-                                                            activeFocus = ActiveFocus.MONACO
-                                                        },
-                                                        initialPath = workspaceDir.absolutePath,
-                                                        totalContainerHeight = totalContainerHeight,
-                                                        isMaximized = false,
-                                                        onMaximizeChange = {},
-                                                        onTerminalFocus = { activeFocus = ActiveFocus.TERMINAL },
-                                                        modifier = Modifier.fillMaxSize()
-                                                    )
+                                                // Terminal-as-tab: this pane's INDEPENDENT terminal
+                                                // instance, overlaid on the still-composed editor
+                                                // surface. It coexists with the split-panel terminal
+                                                // (own session, below); switching tabs neither destroys
+                                                // the editor buffer nor recreates this tab's session.
+                                                if (TerminalTabPlan.isTabShowing(primaryPane)) {
+                                                    val tabInstanceId = primaryPane.terminalTabInstanceId!!
+                                                    key(tabInstanceId) {
+                                                        TerminalScreen(
+                                                            presentation = TerminalPresentation.TAB,
+                                                            sessionInstanceId = tabInstanceId,
+                                                            onClose = {
+                                                                val closedId =
+                                                                    viewModel.closeTerminalTab(primaryPane.id)
+                                                                if (closedId != null &&
+                                                                    focusedTerminalInstanceId == closedId
+                                                                ) {
+                                                                    focusedTerminalInstanceId =
+                                                                        TerminalSessionManager.PANEL_INSTANCE_ID
+                                                                    activeFocus = ActiveFocus.MONACO
+                                                                }
+                                                            },
+                                                            initialPath = workspaceDir.absolutePath,
+                                                            totalContainerHeight = totalContainerHeight,
+                                                            isMaximized = false,
+                                                            onMaximizeChange = {},
+                                                            onTerminalFocus = { instanceId ->
+                                                                focusedTerminalInstanceId = instanceId
+                                                                activeFocus = ActiveFocus.TERMINAL
+                                                            },
+                                                            modifier = Modifier.fillMaxSize()
+                                                        )
+                                                    }
                                                 }
                                             }
                                         } else {
@@ -1598,10 +1651,13 @@ class MainActivity : ComponentActivity() {
                                                             isFocused = isPaneActive,
                                                             onTabSelect = { tabId ->
                                                                 if (TerminalTabPlan.isTerminalTabId(tabId)) {
-                                                                    // Same contract as single-pane mode: reveal the
-                                                                    // terminal tab over this pane's still-composed
-                                                                    // editor; the session is untouched.
-                                                                    viewModel.activateTerminalTab(pane.id)
+                                                                    // Same contract as single-pane mode: reveal THIS
+                                                                    // pane's terminal tab instance over its
+                                                                    // still-composed editor. Other panes' tabs and
+                                                                    // the panel terminal are separate instances.
+                                                                    viewModel.activateTerminalTab(pane.id)?.let {
+                                                                        focusedTerminalInstanceId = it
+                                                                    }
                                                                     activeFocus = ActiveFocus.TERMINAL
                                                                 } else {
                                                                     viewModel.setActivePane(pane.id)
@@ -1613,8 +1669,14 @@ class MainActivity : ComponentActivity() {
                                                             },
                                                             onTabClose = { tabId ->
                                                                 if (TerminalTabPlan.isTerminalTabId(tabId)) {
-                                                                    viewModel.closeTerminalTab(pane.id)
-                                                                    activeFocus = ActiveFocus.MONACO
+                                                                    val closedId = viewModel.closeTerminalTab(pane.id)
+                                                                    if (closedId != null &&
+                                                                        focusedTerminalInstanceId == closedId
+                                                                    ) {
+                                                                        focusedTerminalInstanceId =
+                                                                            TerminalSessionManager.PANEL_INSTANCE_ID
+                                                                        activeFocus = ActiveFocus.MONACO
+                                                                    }
                                                                 } else {
                                                                     viewModel.requestCloseTab(tabId, paneWebViews[pane.id], pane.id)
                                                                 }
@@ -1642,24 +1704,36 @@ class MainActivity : ComponentActivity() {
                                                                 secondaryPaneEditor(true, pane)
                                                             }
                                                             // Terminal-as-tab for this pane only (see the
-                                                            // single-pane overlay): the pane's editor stays
-                                                            // composed underneath, the session is untouched.
-                                                            if (TerminalTabPlan.host(pane, showTerminal) ==
-                                                                TerminalTabPlan.Host.TAB
-                                                            ) {
-                                                                TerminalScreen(
-                                                                    presentation = TerminalPresentation.TAB,
-                                                                    onClose = {
-                                                                        viewModel.closeTerminalTab(pane.id)
-                                                                        activeFocus = ActiveFocus.MONACO
-                                                                    },
-                                                                    initialPath = workspaceDir.absolutePath,
-                                                                    totalContainerHeight = totalContainerHeight,
-                                                                    isMaximized = false,
-                                                                    onMaximizeChange = {},
-                                                                    onTerminalFocus = { activeFocus = ActiveFocus.TERMINAL },
-                                                                    modifier = Modifier.fillMaxSize()
-                                                                )
+                                                            // single-pane overlay): this pane's independent
+                                                            // instance over its still-composed editor.
+                                                            if (TerminalTabPlan.isTabShowing(pane)) {
+                                                                val tabInstanceId = pane.terminalTabInstanceId!!
+                                                                key(tabInstanceId) {
+                                                                    TerminalScreen(
+                                                                        presentation = TerminalPresentation.TAB,
+                                                                        sessionInstanceId = tabInstanceId,
+                                                                        onClose = {
+                                                                            val closedId =
+                                                                                viewModel.closeTerminalTab(pane.id)
+                                                                            if (closedId != null &&
+                                                                                focusedTerminalInstanceId == closedId
+                                                                            ) {
+                                                                                focusedTerminalInstanceId =
+                                                                                    TerminalSessionManager.PANEL_INSTANCE_ID
+                                                                                activeFocus = ActiveFocus.MONACO
+                                                                            }
+                                                                        },
+                                                                        initialPath = workspaceDir.absolutePath,
+                                                                        totalContainerHeight = totalContainerHeight,
+                                                                        isMaximized = false,
+                                                                        onMaximizeChange = {},
+                                                                        onTerminalFocus = { instanceId ->
+                                                                            focusedTerminalInstanceId = instanceId
+                                                                            activeFocus = ActiveFocus.TERMINAL
+                                                                        },
+                                                                        modifier = Modifier.fillMaxSize()
+                                                                    )
+                                                                }
                                                             }
                                                         }
                                                     }
@@ -1807,13 +1881,19 @@ class MainActivity : ComponentActivity() {
                                     },
                                     terminal = {
                                         TerminalScreen(
-                                            // Three-dot menu entry: move the (same) terminal session
-                                            // into the active editor pane as a tab, hiding this panel.
+                                            // The split-panel terminal instance. Its session/header
+                                            // stay here regardless of terminal tabs in the panes.
+                                            presentation = TerminalPresentation.PANEL,
+                                            sessionInstanceId = TerminalSessionManager.PANEL_INSTANCE_ID,
+                                            // Three-dot menu entry: CREATE a new independent terminal
+                                            // as a tab in the active editor pane. This panel is NOT
+                                            // hidden or converted, and focus stays on the panel.
                                             onOpenInTab = {
                                                 viewModel.openTerminalInTab()
-                                                activeFocus = ActiveFocus.TERMINAL
                                             },
                                             onClose = {
+                                                // Hides only the panel; its session keeps running
+                                                // (existing behaviour) and no tab instance is affected.
                                                 isTerminalMaximized = false
                                                 viewModel.setShowTerminal(false)
                                                 activeFocus = ActiveFocus.MONACO
@@ -1822,7 +1902,10 @@ class MainActivity : ComponentActivity() {
                                             totalContainerHeight = totalContainerHeight,
                                             isMaximized = isTerminalMaximized,
                                             onMaximizeChange = { isTerminalMaximized = it },
-                                            onTerminalFocus = { activeFocus = ActiveFocus.TERMINAL }
+                                            onTerminalFocus = { instanceId ->
+                                                focusedTerminalInstanceId = instanceId
+                                                activeFocus = ActiveFocus.TERMINAL
+                                            }
                                         )
                                     },
                                     bottomBar = {
@@ -1840,15 +1923,15 @@ class MainActivity : ComponentActivity() {
                                             isCtrlActive = true
                                             isCtrlLocked = false
                                         }
-                                        TerminalSessionManager.activeClient?.isCtrlActive = isCtrlActive
-                                        TerminalSessionManager.activeClient?.isCtrlLocked = isCtrlLocked
+                                        TerminalSessionManager.allClients().forEach { it.isCtrlActive = isCtrlActive }
+                                        TerminalSessionManager.allClients().forEach { it.isCtrlLocked = isCtrlLocked }
                                         MythicBridge.setModifiers(webView, isCtrlActive, isAltActive)
                                     },
                                     onLockCtrl = {
                                         isCtrlActive = true
                                         isCtrlLocked = true
-                                        TerminalSessionManager.activeClient?.isCtrlActive = true
-                                        TerminalSessionManager.activeClient?.isCtrlLocked = true
+                                        TerminalSessionManager.allClients().forEach { it.isCtrlActive = true }
+                                        TerminalSessionManager.allClients().forEach { it.isCtrlLocked = true }
                                         MythicBridge.setModifiers(webView, true, isAltActive)
                                     },
                                     onToggleAlt = {
@@ -1859,20 +1942,20 @@ class MainActivity : ComponentActivity() {
                                             isAltActive = true
                                             isAltLocked = false
                                         }
-                                        TerminalSessionManager.activeClient?.isAltActive = isAltActive
-                                        TerminalSessionManager.activeClient?.isAltLocked = isAltLocked
+                                        TerminalSessionManager.allClients().forEach { it.isAltActive = isAltActive }
+                                        TerminalSessionManager.allClients().forEach { it.isAltLocked = isAltLocked }
                                         MythicBridge.setModifiers(webView, isCtrlActive, isAltActive)
                                     },
                                     onLockAlt = {
                                         isAltActive = true
                                         isAltLocked = true
-                                        TerminalSessionManager.activeClient?.isAltActive = true
-                                        TerminalSessionManager.activeClient?.isAltLocked = true
+                                        TerminalSessionManager.allClients().forEach { it.isAltActive = true }
+                                        TerminalSessionManager.allClients().forEach { it.isAltLocked = true }
                                         MythicBridge.setModifiers(webView, isCtrlActive, true)
                                     },
                                     onToggleKeyboard = {
                                         val targetView = if (activeFocus == ActiveFocus.TERMINAL) {
-                                            TerminalSessionManager.activeClient?.terminalView
+                                            focusedTerminalClient()?.terminalView
                                         } else {
                                             webView
                                         }
@@ -1902,7 +1985,7 @@ class MainActivity : ComponentActivity() {
                                         }
                                         if (!quickPickHandled) {
                                             if (activeFocus == ActiveFocus.TERMINAL) {
-                                                TerminalSessionManager.activeSession?.write(key)
+                                                TerminalSessionManager.sessionFor(focusedTerminalInstanceId)?.write(key)
                                             } else {
                                                 when (key) {
                                                     "\u001b" -> MythicBridge.handleKey(keyTarget, "ESCAPE", isCtrlActive, isAltActive)
@@ -1928,11 +2011,11 @@ class MainActivity : ComponentActivity() {
                                         // Deactivate single-tap (non-locked) modifiers after key action
                                         if (isCtrlActive && !isCtrlLocked) {
                                             isCtrlActive = false
-                                            TerminalSessionManager.activeClient?.isCtrlActive = false
+                                            TerminalSessionManager.allClients().forEach { it.isCtrlActive = false }
                                         }
                                         if (isAltActive && !isAltLocked) {
                                             isAltActive = false
-                                            TerminalSessionManager.activeClient?.isAltActive = false
+                                            TerminalSessionManager.allClients().forEach { it.isAltActive = false }
                                         }
                                         MythicBridge.setModifiers(keyTarget, isCtrlActive, isAltActive)
                                     }

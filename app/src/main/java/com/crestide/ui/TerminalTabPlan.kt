@@ -3,82 +3,89 @@ package com.crestide.ui
 import com.crestide.ui.components.CrestTabItem
 
 /**
- * Pure pane/tab transitions for the terminal hosted as an editor tab.
+ * Pure pane/tab transitions for the *independent* terminal hosted as an
+ * editor tab.
+ *
+ * There are two unrelated terminals in the workspace:
+ *  - the split-panel terminal (shown/hidden by the existing Terminal
+ *    button, session key `panel` in `TerminalSessionManager`), and
+ *  - one terminal tab per editor pane (created by "Open Terminal in Tab",
+ *    identified by [EditorPaneState.terminalTabInstanceId]).
+ *
+ * They coexist: opening one never converts, replaces, hides or attaches to
+ * the other. Each owns its own `TerminalSession`/`NativeTerminalClient`
+ * binding under its own instance id; this plan only decides tab presence
+ * and activation, never session creation or panel visibility.
  *
  * The terminal tab is deliberately NOT an entry in [EditorPaneState.tabs]:
  * every entry there is a file path, and consumers such as persistence,
- * content sync, save/auto-save, rename/delete and split adoption all rely on
- * that invariant. A terminal entry mixed into that list would have to be
- * special-cased at each of those sites. Instead the pane keeps two extra
- * booleans ([EditorPaneState.hasTerminalTab] /
- * [EditorPaneState.terminalTabActive]) and the tab strip synthesizes the
- * terminal tab from them (see [displayTabs]).
- *
- * Session lifecycle is intentionally absent here: none of these transitions
- * create, terminate or restart a terminal session. The session is owned by
- * the `TerminalSessionManager` singleton, and a presentation only decides
- * which host (split panel below the editor, or tab inside a pane) displays
- * it. Switching hosts therefore re-attaches the same session to a new
- * `TerminalView` instead of recreating it. [host] pins the rule that at
- * most one host displays the terminal at a time, with the split panel
- * taking precedence.
+ * content sync, save/auto-save, rename/delete and split adoption all rely
+ * on that invariant. The tab strip synthesizes the terminal tab from the
+ * instance id instead (see [displayTabs]).
  *
  * Plain Kotlin over the existing data classes (same style as
  * [AdoptionPlan]) so the transitions are unit-testable without Android.
  */
 object TerminalTabPlan {
 
-    /** Sentinel tab id for the synthesized terminal tab. File tab ids are absolute paths, so this can never collide with one. */
+    /** Display sentinel for the synthesized terminal tab within one pane's tab strip. File tab ids are absolute paths, so this cannot collide with one. (Session ownership uses the per-pane instance id, not this.) */
     const val TERMINAL_TAB_ID = "crest://terminal"
 
     const val TERMINAL_TAB_TITLE = "Terminal"
-
-    /** Which presentation, if any, is currently showing the terminal. */
-    enum class Host {
-        NONE,
-        PANEL,
-        TAB
-    }
 
     fun isTerminalTabId(tabId: String): Boolean = tabId == TERMINAL_TAB_ID
 
     fun terminalTabItem(): CrestTabItem =
         CrestTabItem(id = TERMINAL_TAB_ID, title = TERMINAL_TAB_TITLE)
 
-    /** File tabs plus the synthesized terminal tab at the end, when the pane has one. */
+    /** File tabs plus the synthesized terminal tab at the end, when this pane has a terminal tab instance. */
     fun displayTabs(pane: EditorPaneState): List<CrestTabItem> =
-        if (pane.hasTerminalTab) pane.tabs + terminalTabItem() else pane.tabs
+        if (pane.terminalTabInstanceId != null) pane.tabs + terminalTabItem() else pane.tabs
 
-    /** Tab-strip active id: the terminal sentinel while the terminal tab is active, else the active file tab. */
+    /** Tab-strip active id: the terminal sentinel while this pane's terminal tab is active, else the active file tab. */
     fun displayActiveTabId(pane: EditorPaneState): String =
-        if (pane.terminalTabActive && pane.hasTerminalTab) TERMINAL_TAB_ID else pane.activeTabId
+        if (isTabShowing(pane)) TERMINAL_TAB_ID else pane.activeTabId
 
-    /** Opens the terminal tab (if absent) and makes it the pane's active display. File-tab state is untouched. */
+    /**
+     * Whether this pane currently displays its terminal tab. Independent of
+     * the split panel: panel and tab terminals are separate instances and
+     * may be visible at the same time.
+     */
+    fun isTabShowing(pane: EditorPaneState): Boolean =
+        pane.terminalTabActive && pane.terminalTabInstanceId != null
+
+    /**
+     * Opens this pane's terminal tab with a NEW instance ([newInstanceId])
+     * when the pane has none, or re-activates the existing instance when it
+     * already has one. Re-opening therefore never replaces the pane's
+     * terminal session. File-tab state is untouched, and no other pane (nor
+     * the split panel) is affected.
+     */
+    fun withTerminalTabOpened(pane: EditorPaneState, newInstanceId: String): EditorPaneState =
+        pane.copy(
+            terminalTabInstanceId = pane.terminalTabInstanceId ?: newInstanceId,
+            terminalTabActive = true
+        )
+
+    /** Makes the pane's existing terminal tab instance the active display. No-op when the pane has no instance. */
     fun withTerminalTabActivated(pane: EditorPaneState): EditorPaneState =
-        pane.copy(hasTerminalTab = true, terminalTabActive = true)
+        if (pane.terminalTabInstanceId != null) pane.copy(terminalTabActive = true) else pane
 
-    /** Hides the terminal tab content without removing the tab; the session is untouched. */
+    /** Hides this pane's terminal tab content without removing the instance; its session keeps running. */
     fun withTerminalTabDeactivated(pane: EditorPaneState): EditorPaneState =
         if (pane.terminalTabActive) pane.copy(terminalTabActive = false) else pane
 
-    /** Activating an editor (file) tab reveals the editor again; the terminal tab itself stays in the strip. */
+    /** Activating an editor (file) tab reveals the editor again; the terminal tab instance stays in the strip. */
     fun withEditorTabActivated(pane: EditorPaneState): EditorPaneState =
         withTerminalTabDeactivated(pane)
 
-    /** Removes the terminal tab from the strip. The underlying editor tab stays active; no editor buffer is closed. */
-    fun withTerminalTabClosed(pane: EditorPaneState): EditorPaneState =
-        pane.copy(hasTerminalTab = false, terminalTabActive = false)
-
     /**
-     * The single host that may display the terminal for [pane]. The split
-     * panel wins over the tab so the two presentations never compose two
-     * `TerminalView`s attached to the one session at the same time.
+     * Removes this pane's terminal tab instance (the caller terminates that
+     * instance's session). The underlying editor tab stays active; no editor
+     * buffer is closed, and no other terminal is affected.
      */
-    fun host(pane: EditorPaneState, panelVisible: Boolean): Host = when {
-        panelVisible -> Host.PANEL
-        pane.terminalTabActive && pane.hasTerminalTab -> Host.TAB
-        else -> Host.NONE
-    }
+    fun withTerminalTabClosed(pane: EditorPaneState): EditorPaneState =
+        pane.copy(terminalTabInstanceId = null, terminalTabActive = false)
 
     /** Absolute file-tab ids to persist. The terminal tab is runtime-only and is never persisted. */
     fun persistableTabIds(pane: EditorPaneState): List<String> = pane.tabs.map { it.id }
@@ -88,8 +95,9 @@ object TerminalTabPlan {
 
     /**
      * The secondary pane created by splitting [source]. It copies the
-     * source's active *file* tab (the terminal tab, if any, stays with the
-     * source pane: one session has exactly one host at a time).
+     * source's active *file* tab only: the source's terminal tab instance
+     * stays with the source pane (instances are per-pane and independent;
+     * the split pane can create its own via "Open Terminal in Tab").
      */
     fun newSplitPane(source: EditorPaneState, generation: Int): EditorPaneState {
         val activeTab = source.tabs.find { it.id == source.activeTabId }
@@ -110,9 +118,9 @@ object TerminalTabPlan {
 
     /**
      * [primary] with [closing]'s file tabs merged in (deduplicated by id).
-     * Terminal-tab state is the primary's own: a terminal tab hosted by the
-     * closing pane disappears with that pane instead of silently becoming
-     * active in the primary.
+     * Terminal-tab state is the primary's own: a terminal tab instance
+     * hosted by the closing pane disappears with that pane (its session is
+     * terminated by the UI close path) instead of being adopted.
      */
     fun mergeClosingPaneIntoPrimary(primary: EditorPaneState, closing: EditorPaneState): EditorPaneState {
         val mergedTabs = primary.tabs +

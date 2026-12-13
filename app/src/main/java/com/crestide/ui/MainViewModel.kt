@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.crestide.core.filesystem.GitignoreMatcher
 import com.crestide.editor.MythicBridge
+import com.crestide.runtime.TerminalSessionManager
 import com.crestide.ui.components.CrestTabItem
 import com.crestide.ui.components.FileClipboardItem
 import com.crestide.ui.components.FileTreeItem
@@ -35,13 +36,17 @@ data class EditorPaneState(
     val activeTabId: String = "",
     val activeLanguage: String = "-",
     /**
-     * Terminal-as-editor-tab presence for this pane. Deliberately NOT an entry
-     * in [tabs]: every tab there is a file path, and persistence, content sync,
-     * saves and split adoption all rely on that. The tab strip synthesizes the
-     * terminal tab from this flag (see [TerminalTabPlan.displayTabs]).
-     * [terminalTabActive] additionally requires [hasTerminalTab].
+     * This pane's independent terminal-tab instance, identified by a unique
+     * runtime id (the session-registry key in `TerminalSessionManager`), or
+     * null when the pane has no terminal tab. Deliberately NOT an entry in
+     * [tabs]: every tab there is a file path, and persistence, content sync,
+     * saves and split adoption all rely on that. The tab strip synthesizes
+     * the terminal tab from this id (see [TerminalTabPlan.displayTabs]).
+     * This instance is unrelated to the split-panel terminal; the two
+     * coexist with separate sessions. [terminalTabActive] additionally
+     * requires a non-null instance id.
      */
-    val hasTerminalTab: Boolean = false,
+    val terminalTabInstanceId: String? = null,
     val terminalTabActive: Boolean = false,
     /**
      * Bumped every time this pane slot gets a fresh editor surface (i.e. each split).
@@ -348,6 +353,10 @@ class MainViewModel : ViewModel() {
             .filterNot { it.id == targetId }
             .map { if (it.id == primary.id) mergedPrimary else it }
         _panes.value = remaining
+        // The closing pane's terminal-tab instance (if any) dies with the
+        // pane; the primary's own instance and the panel terminal are
+        // different instance ids and stay untouched.
+        closing.terminalTabInstanceId?.let { TerminalSessionManager.terminateSession(it) }
         if (_activePaneId.value == targetId || remaining.none { it.id == _activePaneId.value }) {
             _activePaneId.value = remaining.first().id
         }
@@ -786,9 +795,10 @@ class MainViewModel : ViewModel() {
     }
 
     fun closeTab(tabId: String, webView: WebView?, paneId: Int = _activePaneId.value) {
-        // The terminal tab is not a file tab: closing it only removes the tab.
-        // It must not close/clear the editor buffer underneath, and it must not
-        // terminate the (singleton) terminal session.
+        // The terminal tab is not a file tab: closing it removes the tab and
+        // terminates only that instance's session (see closeTerminalTab). It
+        // must not close/clear the editor buffer underneath, nor affect the
+        // split-panel terminal or any other pane's terminal tab.
         if (TerminalTabPlan.isTerminalTabId(tabId)) {
             closeTerminalTab(paneId)
             return
@@ -1346,53 +1356,73 @@ class MainViewModel : ViewModel() {
     }
 
     fun setShowTerminal(show: Boolean) {
+        // Panel visibility only. The split panel and the per-pane terminal
+        // tabs are independent instances with separate sessions: showing or
+        // hiding the panel must never convert, replace, deactivate or
+        // attach to a terminal tab (and vice versa).
         _showTerminal.value = show
-        if (show && _panes.value.any { it.terminalTabActive }) {
-            // The split panel becomes the one terminal host. Any terminal tab
-            // stays in its pane's strip (inactive); the session is untouched
-            // and re-attaches to the panel's TerminalView.
-            updateAllPanes { TerminalTabPlan.withTerminalTabDeactivated(it) }
-        }
+    }
+
+    /** Monotonic counter for terminal-tab instance ids (session-registry keys). Runtime-only, never persisted. */
+    private var terminalTabInstanceCounter = 0
+
+    private fun nextTerminalTabInstanceId(): String =
+        "terminal-tab-${++terminalTabInstanceCounter}"
+
+    /**
+     * Creates (or re-activates) [paneId]'s independent terminal tab alongside
+     * its file tabs and returns that tab's instance id.
+     *
+     * The first call for a pane mints a NEW instance id, so the tab's
+     * `TerminalScreen` composes a fresh view binding and
+     * `TerminalSessionManager` creates a NEW session for it — the split
+     * panel's terminal is left exactly as it was (still visible if it was
+     * visible, still attached to its own session). Calling again for a pane
+     * that already has a terminal tab re-activates the same instance; it
+     * never replaces its session.
+     */
+    fun openTerminalInTab(paneId: Int = _activePaneId.value): String? {
+        if (_panes.value.none { it.id == paneId }) return null
+        val newInstanceId = nextTerminalTabInstanceId()
+        updatePane(paneId) { TerminalTabPlan.withTerminalTabOpened(it, newInstanceId) }
+        setActivePane(paneId)
+        return _panes.value.firstOrNull { it.id == paneId }?.terminalTabInstanceId
     }
 
     /**
-     * Moves the terminal from the split panel into [paneId] (the active pane
-     * by default) as a tab alongside its file tabs, and hides the panel.
-     * Only presentation changes: the session owned by `TerminalSessionManager`
-     * is neither terminated nor recreated — the tab's `TerminalView` attaches
-     * to the same running session.
+     * Makes [paneId]'s terminal tab the active display of that pane and
+     * returns its instance id, creating the instance if the pane has none.
+     * Other panes' terminal tabs and the split panel are unaffected.
      */
-    fun openTerminalInTab(paneId: Int = _activePaneId.value) {
-        activateTerminalTab(paneId)
-        _showTerminal.value = false
-    }
-
-    /**
-     * Makes [paneId]'s terminal tab the active display of that pane (creating
-     * the tab if absent) and deactivates the terminal tab in any other pane,
-     * so at most one pane hosts the terminal at a time.
-     */
-    fun activateTerminalTab(paneId: Int) {
-        if (_panes.value.none { it.id == paneId }) return
-        updateAllPanes { pane ->
-            when {
-                pane.id == paneId -> TerminalTabPlan.withTerminalTabActivated(pane)
-                pane.terminalTabActive -> TerminalTabPlan.withTerminalTabDeactivated(pane)
-                else -> pane
-            }
+    fun activateTerminalTab(paneId: Int): String? {
+        val pane = _panes.value.firstOrNull { it.id == paneId } ?: return null
+        val instanceId = pane.terminalTabInstanceId
+        if (instanceId != null) {
+            updatePane(paneId) { TerminalTabPlan.withTerminalTabActivated(it) }
+        } else {
+            val newInstanceId = nextTerminalTabInstanceId()
+            updatePane(paneId) { TerminalTabPlan.withTerminalTabOpened(it, newInstanceId) }
         }
         setActivePane(paneId)
+        return _panes.value.firstOrNull { it.id == paneId }?.terminalTabInstanceId
     }
 
     /**
-     * Removes [paneId]'s terminal tab, revealing its active file tab again.
-     * Like closing the split panel, this only hides the terminal: the
-     * session keeps running and re-attaches when the terminal is shown
-     * again via the Terminal button or a new terminal tab.
+     * Removes [paneId]'s terminal tab instance, revealing its active file
+     * tab again, and returns the closed instance id so the caller can
+     * terminate exactly that instance's session. Returns null when the pane
+     * has no terminal tab. No other terminal (panel or another pane's tab)
+     * is affected.
      */
-    fun closeTerminalTab(paneId: Int) {
-        if (_panes.value.none { it.id == paneId }) return
+    fun closeTerminalTab(paneId: Int): String? {
+        val pane = _panes.value.firstOrNull { it.id == paneId } ?: return null
+        val closedInstanceId = pane.terminalTabInstanceId ?: return null
         updatePane(paneId) { TerminalTabPlan.withTerminalTabClosed(it) }
+        // Terminate only this instance's session. The split-panel terminal
+        // and other panes' terminal tabs own different instance ids in the
+        // manager and are untouched. Idempotent for unknown ids.
+        TerminalSessionManager.terminateSession(closedInstanceId)
+        return closedInstanceId
     }
 
     fun setShowSettings(show: Boolean) {
