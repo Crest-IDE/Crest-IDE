@@ -187,32 +187,32 @@ fun ExplorerPane(
                             .size(18.dp)
                     )
                 }
-            }
-        }
 
-        ContextMenu(
-            expanded = showViewOptions,
-            onDismissRequest = { showViewOptions = false },
-            offset = DpOffset.Zero
-        ) {
-            ContextMenuItem(
-                text = "Active Files",
-                icon = CrestIcons.Book,
-                isChecked = explorerState.activeFilesVisible,
-                onClick = {
-                    showViewOptions = false
-                    onExplorerStateChange { it.copy(activeFilesVisible = !it.activeFilesVisible) }
+                ContextMenu(
+                    expanded = showViewOptions,
+                    onDismissRequest = { showViewOptions = false },
+                    offset = DpOffset.Zero
+                ) {
+                    ContextMenuItem(
+                        text = "Active Files",
+                        icon = CrestIcons.Book,
+                        isChecked = explorerState.activeFilesVisible,
+                        onClick = {
+                            showViewOptions = false
+                            onExplorerStateChange { it.copy(activeFilesVisible = !it.activeFilesVisible) }
+                        }
+                    )
+                    ContextMenuItem(
+                        text = "Outline",
+                        icon = CrestIcons.Code,
+                        isChecked = explorerState.outlineVisible,
+                        onClick = {
+                            showViewOptions = false
+                            onExplorerStateChange { it.copy(outlineVisible = !it.outlineVisible) }
+                        }
+                    )
                 }
-            )
-            ContextMenuItem(
-                text = "Outline",
-                icon = CrestIcons.Code,
-                isChecked = explorerState.outlineVisible,
-                onClick = {
-                    showViewOptions = false
-                    onExplorerStateChange { it.copy(outlineVisible = !it.outlineVisible) }
-                }
-            )
+            }
         }
 
         if (explorerState.activeFilesVisible) {
