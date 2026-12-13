@@ -37,24 +37,24 @@ for arg in "$@"; do
     esac
 done
 
-# Locate crest-chroot binary
-CREST_CHROOT=""
-if [ -n "$CREST_CHROOT_BIN" ] && [ -x "$CREST_CHROOT_BIN" ]; then
-    CREST_CHROOT="$CREST_CHROOT_BIN"
-elif [ -n "$CREST_CHROOT_BIN" ] && [ -f "$CREST_CHROOT_BIN" ]; then
-    CREST_CHROOT="$CREST_CHROOT_BIN"
-elif [ -f "$NATIVE_DIR/libcrest-chroot.so" ]; then
-    CREST_CHROOT="$NATIVE_DIR/libcrest-chroot.so"
-elif [ -f "$PREFIX/libcrest-chroot.so" ]; then
-    CREST_CHROOT="$PREFIX/libcrest-chroot.so"
+# Locate Xt_loader binary
+XT_LOADER=""
+if [ -n "$XT_LOADER_BIN" ] && [ -x "$XT_LOADER_BIN" ]; then
+    XT_LOADER="$XT_LOADER_BIN"
+elif [ -n "$XT_LOADER_BIN" ] && [ -f "$XT_LOADER_BIN" ]; then
+    XT_LOADER="$XT_LOADER_BIN"
+elif [ -f "$NATIVE_DIR/libxt_loader.so" ]; then
+    XT_LOADER="$NATIVE_DIR/libxt_loader.so"
+elif [ -f "$PREFIX/libxt_loader.so" ]; then
+    XT_LOADER="$PREFIX/libxt_loader.so"
 fi
 
-if [ -z "$CREST_CHROOT" ]; then
-    echo "[Crest-IDE] Fatal: crest-chroot binary not found in $NATIVE_DIR or $PREFIX" >&2
+if [ -z "$XT_LOADER" ]; then
+    echo "[Crest-IDE] Fatal: Xt_loader binary not found in $NATIVE_DIR or $PREFIX" >&2
     exit 1
 fi
 
-chmod 755 "$CREST_CHROOT" 2>/dev/null || true
+chmod 755 "$XT_LOADER" 2>/dev/null || true
 
 CHROOT_ARGS="-u -l"
 
@@ -128,7 +128,7 @@ fi
 
 if [ "$FAILSAFE" = true ] && [ "$INSTALLING" != true ]; then
     echo "$$" > "$PREFIX/pid" 2>/dev/null || true
-    exec "$CREST_CHROOT" $CHROOT_ARGS "$ROOTFS_DIR" /bin/sh
+    exec "$XT_LOADER" $CHROOT_ARGS "$ROOTFS_DIR" /bin/sh
 else
-    exec "$CREST_CHROOT" $CHROOT_ARGS "$ROOTFS_DIR" /bin/sh "$PREFIX/init-rootfs.sh" "$@"
+    exec "$XT_LOADER" $CHROOT_ARGS "$ROOTFS_DIR" /bin/sh "$PREFIX/init-rootfs.sh" "$@"
 fi

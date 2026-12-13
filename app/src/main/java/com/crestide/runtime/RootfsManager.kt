@@ -81,7 +81,7 @@ class RootfsManager(private val context: Context) {
 
             // 1. Copy environment setup scripts from assets
             onProgress("Preparing environment scripts...")
-            copyAssetFile("rootfs/init-sandbox.sh", File(filesDir, "init-sandbox.sh"))
+            copyAssetFile("rootfs/init-sandbox.sh", File(filesDir, "init-sandbox.sh"), overwrite = true)
             copyAssetFile("rootfs/init-rootfs.sh", File(filesDir, "init-rootfs.sh"))
             copyAssetFile("rootfs/setup-rootfs.sh", File(filesDir, "setup-rootfs.sh"))
             copyAssetFile("rootfs/e9:2f:1c:ca:83:ea:7b:81:5e:e6:b0:57:f3:62:be:af.plist", File(filesDir, "e9:2f:1c:ca:83:ea:7b:81:5e:e6:b0:57:f3:62:be:af.plist"))
@@ -89,8 +89,8 @@ class RootfsManager(private val context: Context) {
             makeExecutable(File(filesDir, "init-rootfs.sh"))
             makeExecutable(File(filesDir, "setup-rootfs.sh"))
 
-            // 2. Set up Crest-Chroot native engine
-            onProgress("Setting up Crest-Chroot execution engine...")
+            // 2. Set up Xt_loader native engine
+            onProgress("Setting up Xt_loader execution engine...")
             copyNativeBinaries(arch)
 
             // 3. Check if already installed and validated
@@ -627,7 +627,7 @@ class RootfsManager(private val context: Context) {
     private fun copyNativeBinaries(arch: String) {
         val nativeDir = context.applicationInfo.nativeLibraryDir
         val nativeLibsDir = "rootfs/$arch/libs"
-        val nativeLibs = arrayOf("libcrest-chroot.so")
+        val nativeLibs = arrayOf("libxt_loader.so")
 
         for (libName in nativeLibs) {
             val nativeFile = File(nativeDir, libName)
@@ -685,15 +685,15 @@ class RootfsManager(private val context: Context) {
         val nativeDir = context.applicationInfo.nativeLibraryDir
         val filesPath = filesDir.absolutePath
 
-        val chrootBinInNative = File(nativeDir, "libcrest-chroot.so").takeIf { it.exists() }?.absolutePath
-        var chrootBinInFiles = File(filesDir, "libcrest-chroot.so").takeIf { it.exists() }?.absolutePath
+        val chrootBinInNative = File(nativeDir, "libxt_loader.so").takeIf { it.exists() }?.absolutePath
+        var chrootBinInFiles = File(filesDir, "libxt_loader.so").takeIf { it.exists() }?.absolutePath
 
         if (chrootBinInNative == null && chrootBinInFiles == null) {
             copyNativeBinaries(getArchName())
-            chrootBinInFiles = File(filesDir, "libcrest-chroot.so").takeIf { it.exists() }?.absolutePath
+            chrootBinInFiles = File(filesDir, "libxt_loader.so").takeIf { it.exists() }?.absolutePath
         }
 
-        val crestChrootBin = chrootBinInNative ?: chrootBinInFiles ?: File(filesDir, "libcrest-chroot.so").absolutePath
+        val xtLoaderBin = chrootBinInNative ?: chrootBinInFiles ?: File(filesDir, "libxt_loader.so").absolutePath
         val cleanFilesPath = normalizePath(filesPath)
 
         val env = mutableListOf(
@@ -703,7 +703,7 @@ class RootfsManager(private val context: Context) {
             "HOME=/root",
             "TERM=xterm-256color",
             "TMPDIR=$filesPath/tmp",
-            "CREST_CHROOT_BIN=$crestChrootBin",
+            "XT_LOADER_BIN=$xtLoaderBin",
             "LD_LIBRARY_PATH=$filesPath:$nativeDir",
             "INITIAL_CWD=${normalizePath(workingDir.absolutePath)}",
             "CREST_BRIDGE_PORT=${TerminalBridgeServer.activePort}"
@@ -723,7 +723,7 @@ class RootfsManager(private val context: Context) {
 
         // Ensure init scripts are present and up to date
         try {
-            copyAssetFile("rootfs/init-sandbox.sh", File(filesDir, "init-sandbox.sh"))
+            copyAssetFile("rootfs/init-sandbox.sh", File(filesDir, "init-sandbox.sh"), overwrite = true)
             makeExecutable(File(filesDir, "init-sandbox.sh"))
             copyAssetFile("rootfs/init-rootfs.sh", File(filesDir, "init-rootfs.sh"))
             makeExecutable(File(filesDir, "init-rootfs.sh"))
@@ -792,7 +792,7 @@ class RootfsManager(private val context: Context) {
 
         // Ensure helper init scripts exist before bootstrap loop executes
         try {
-            copyAssetFile("rootfs/init-sandbox.sh", File(filesDir, "init-sandbox.sh"))
+            copyAssetFile("rootfs/init-sandbox.sh", File(filesDir, "init-sandbox.sh"), overwrite = true)
             makeExecutable(File(filesDir, "init-sandbox.sh"))
             copyAssetFile("rootfs/init-rootfs.sh", File(filesDir, "init-rootfs.sh"))
             makeExecutable(File(filesDir, "init-rootfs.sh"))
@@ -891,18 +891,18 @@ class RootfsManager(private val context: Context) {
         val cleanFilesPath = normalizePath(filesPath)
         ensureMountPointsExist()
 
-        val chrootBinInNative = File(nativeDir, "libcrest-chroot.so").takeIf { it.exists() }?.absolutePath
-        var chrootBinInFiles = File(filesDir, "libcrest-chroot.so").takeIf { it.exists() }?.absolutePath
+        val chrootBinInNative = File(nativeDir, "libxt_loader.so").takeIf { it.exists() }?.absolutePath
+        var chrootBinInFiles = File(filesDir, "libxt_loader.so").takeIf { it.exists() }?.absolutePath
 
         if (chrootBinInNative == null && chrootBinInFiles == null) {
             copyNativeBinaries(getArchName())
-            chrootBinInFiles = File(filesDir, "libcrest-chroot.so").takeIf { it.exists() }?.absolutePath
+            chrootBinInFiles = File(filesDir, "libxt_loader.so").takeIf { it.exists() }?.absolutePath
         }
 
-        val crestChrootBin = chrootBinInNative ?: chrootBinInFiles ?: File(filesDir, "libcrest-chroot.so").absolutePath
+        val xtLoaderBin = chrootBinInNative ?: chrootBinInFiles ?: File(filesDir, "libxt_loader.so").absolutePath
 
         val cmd = mutableListOf<String>()
-        cmd.add(crestChrootBin)
+        cmd.add(xtLoaderBin)
         cmd.add("-u")
         cmd.add("-l")
 
