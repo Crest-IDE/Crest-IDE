@@ -2,6 +2,8 @@ package com.crestide.runtime
 
 import android.content.Context
 import android.util.Log
+import com.crestide.ui.TerminalPalette
+import com.termux.terminal.TerminalColors
 import com.termux.terminal.TerminalSession
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
@@ -67,6 +69,27 @@ object TerminalSessionManager {
             // Modifier state is shared UI state: fan out to every live client.
             entries.values.toList().forEach { it.client?.onModifiersChanged = value }
         }
+
+    /**
+     * Applies the active Crest theme's terminal palette to the Termux
+     * global color scheme and to every live emulator. No session or view
+     * is recreated and no PTY is touched: defaults are rewritten, each
+     * emulator's current colors are reset from them (dropping any OSC
+     * overrides a program set), and each bound view redraws. Sessions
+     * created later pick the same defaults up from the scheme, so PANEL
+     * and TAB terminals always match. Call on the main thread.
+     */
+    fun applyThemeColors(palette: TerminalPalette) {
+        val defaults = TerminalColors.COLOR_SCHEME.mDefaultColors
+        palette.emulatorEntries().forEach { (index, argb) ->
+            if (index in defaults.indices) defaults[index] = argb
+        }
+        entries.values.toList().forEach { entry ->
+            entry.session?.emulator?.mColors?.reset()
+            val view = entry.client?.terminalView
+            view?.post { view.onScreenUpdated(false) }
+        }
+    }
 
     fun sessionFor(instanceId: String): TerminalSession? = entries[instanceId]?.session
 

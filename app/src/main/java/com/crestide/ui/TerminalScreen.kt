@@ -23,7 +23,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -186,12 +185,12 @@ fun TerminalScreen(
         modifier = if (isTabPresentation) {
             modifier
                 .fillMaxSize()
-                .background(Color(0xFF0F172A))
+                .background(colors.terminalBackground)
         } else {
             modifier
                 .fillMaxWidth()
                 .height(currentPanelHeight)
-                .background(Color(0xFF0F172A))
+                .background(colors.terminalBackground)
         }
     ) {
         // =====================================================================
@@ -293,8 +292,8 @@ fun TerminalScreen(
                             .size(7.dp)
                             .clip(CircleShape)
                             .background(
-                                if (currentSession != null) Color(0xFF22C55E)
-                                else Color(0xFFEAB308)
+                                if (currentSession != null) colors.accentGreen
+                                else colors.accentYellow
                             )
                     )
                 }
@@ -424,7 +423,7 @@ fun TerminalScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
-                .background(Color(0xFF0F172A))
+                .background(colors.terminalBackground)
         ) {
             AndroidView(
                 factory = { ctx ->
@@ -501,7 +500,7 @@ fun TerminalScreen(
                         .height(2.dp)
                         .align(Alignment.TopCenter),
                     color = colors.accentPrimary,
-                    trackColor = colors.background
+                    trackColor = colors.terminalBackground
                 )
             }
         }

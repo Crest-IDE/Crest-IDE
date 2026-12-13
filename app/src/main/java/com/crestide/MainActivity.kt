@@ -69,6 +69,7 @@ import com.crestide.workspace.WorkspaceStateStore
 import com.crestide.ui.TerminalPresentation
 import com.crestide.ui.TerminalScreen
 import com.crestide.ui.TerminalTabPlan
+import com.crestide.ui.TerminalThemeColors
 import com.crestide.ui.ExtensionsScreen
 import com.crestide.ui.SettingsScreen
 import com.crestide.ui.components.*
@@ -332,6 +333,14 @@ class MainActivity : ComponentActivity() {
                 paneWebViews.values.filterNotNull().forEach { wv ->
                     MythicBridge.applyThemeCssVars(wv, cssVars)
                 }
+                // Same push for every terminal instance (panel + tabs): the
+                // active theme's palette is written into the emulator color
+                // scheme and live emulators redraw — sessions/views are not
+                // recreated. Runs before any terminal exists on first launch,
+                // so sessions created later inherit the active scheme.
+                TerminalSessionManager.applyThemeColors(
+                    TerminalThemeColors.fromCrestColors(activeTheme.colors)
+                )
             }
 
             CrestTheme(colors = activeTheme.colors) {

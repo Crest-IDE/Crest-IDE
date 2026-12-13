@@ -56,6 +56,28 @@ data class CrestColors(
     val accentRed: Color = Color(0xFFF14C4C),            // errorForeground
     val accentRedPressed: Color = Color(0xFFD03A3A),
 
+    // Terminal (integrated panel + editor-tab terminals share these tokens;
+    // mapped onto the terminal emulator by TerminalThemeColors)
+    val terminalBackground: Color = Color(0xFF1E1E1E),    // terminal.background
+    val terminalForeground: Color = Color(0xFFCCCCCC),    // terminal.foreground
+    val terminalCursor: Color = Color(0xFFAEAFAD),        // terminalCursor.foreground
+    val ansiBlack: Color = Color(0xFF000000),             // terminal.ansiBlack
+    val ansiRed: Color = Color(0xFFCD3131),               // terminal.ansiRed
+    val ansiGreen: Color = Color(0xFF4EC9B0),             // terminal.ansiGreen (== accentGreen)
+    val ansiYellow: Color = Color(0xFFDCDCAA),            // terminal.ansiYellow (== accentYellow)
+    val ansiBlue: Color = Color(0xFF2472C8),              // terminal.ansiBlue
+    val ansiMagenta: Color = Color(0xFFBC3FBC),           // terminal.ansiMagenta
+    val ansiCyan: Color = Color(0xFF11A8CD),              // terminal.ansiCyan
+    val ansiWhite: Color = Color(0xFFE5E5E5),             // terminal.ansiWhite
+    val ansiBrightBlack: Color = Color(0xFF666666),       // terminal.ansiBrightBlack
+    val ansiBrightRed: Color = Color(0xFFF14C4C),         // terminal.ansiBrightRed
+    val ansiBrightGreen: Color = Color(0xFF23D18B),       // terminal.ansiBrightGreen
+    val ansiBrightYellow: Color = Color(0xFFF5F543),      // terminal.ansiBrightYellow
+    val ansiBrightBlue: Color = Color(0xFF3B8EEA),        // terminal.ansiBrightBlue
+    val ansiBrightMagenta: Color = Color(0xFFD670D6),     // terminal.ansiBrightMagenta
+    val ansiBrightCyan: Color = Color(0xFF29B8DB),        // terminal.ansiBrightCyan
+    val ansiBrightWhite: Color = Color(0xFFFFFFFF),       // terminal.ansiBrightWhite
+
     // Lists, buttons & validation
     val selectionBg: Color = Color(0xFF04395E),          // list.activeSelectionBackground
     val hoverBg: Color = Color(0xFF2A2D2E),              // list.hoverBackground
@@ -129,6 +151,25 @@ data class CrestColors(
                 accentBlue = pick("textLink.foreground", "list.highlightForeground", fallback = focus),
                 accentGreen = pick("terminal.ansiGreen", fallback = base.accentGreen),
                 accentYellow = pick("terminal.ansiYellow", fallback = base.accentYellow),
+                terminalBackground = pick("terminal.background", fallback = base.terminalBackground),
+                terminalForeground = pick("terminal.foreground", fallback = base.terminalForeground),
+                terminalCursor = pick("terminalCursor.foreground", fallback = base.terminalCursor),
+                ansiBlack = pick("terminal.ansiBlack", fallback = base.ansiBlack),
+                ansiRed = pick("terminal.ansiRed", fallback = base.ansiRed),
+                ansiGreen = pick("terminal.ansiGreen", fallback = base.ansiGreen),
+                ansiYellow = pick("terminal.ansiYellow", fallback = base.ansiYellow),
+                ansiBlue = pick("terminal.ansiBlue", fallback = base.ansiBlue),
+                ansiMagenta = pick("terminal.ansiMagenta", fallback = base.ansiMagenta),
+                ansiCyan = pick("terminal.ansiCyan", fallback = base.ansiCyan),
+                ansiWhite = pick("terminal.ansiWhite", fallback = base.ansiWhite),
+                ansiBrightBlack = pick("terminal.ansiBrightBlack", fallback = base.ansiBrightBlack),
+                ansiBrightRed = pick("terminal.ansiBrightRed", fallback = base.ansiBrightRed),
+                ansiBrightGreen = pick("terminal.ansiBrightGreen", fallback = base.ansiBrightGreen),
+                ansiBrightYellow = pick("terminal.ansiBrightYellow", fallback = base.ansiBrightYellow),
+                ansiBrightBlue = pick("terminal.ansiBrightBlue", fallback = base.ansiBrightBlue),
+                ansiBrightMagenta = pick("terminal.ansiBrightMagenta", fallback = base.ansiBrightMagenta),
+                ansiBrightCyan = pick("terminal.ansiBrightCyan", fallback = base.ansiBrightCyan),
+                ansiBrightWhite = pick("terminal.ansiBrightWhite", fallback = base.ansiBrightWhite),
                 accentOrange = pick("gitDecoration.modifiedResourceForeground", fallback = base.accentOrange),
                 accentRed = pick("errorForeground", fallback = base.accentRed),
                 accentRedPressed = pick("errorForeground", fallback = base.accentRedPressed),
@@ -182,6 +223,25 @@ val LightCrestColors = CrestColors(
     accentOrange = Color(0xFF895503),
     accentRed = Color(0xFFE51400),
     accentRedPressed = Color(0xFFC41000),
+    terminalBackground = Color(0xFFFFFFFF),
+    terminalForeground = Color(0xFF3B3B3B),
+    terminalCursor = Color(0xFF005FB3),
+    ansiBlack = Color(0xFF000000),
+    ansiRed = Color(0xFFCD3131),
+    ansiGreen = Color(0xFF16825D),
+    ansiYellow = Color(0xFFBF8803),
+    ansiBlue = Color(0xFF0451A5),
+    ansiMagenta = Color(0xFFBC05BC),
+    ansiCyan = Color(0xFF0598BC),
+    ansiWhite = Color(0xFF555555),
+    ansiBrightBlack = Color(0xFF666666),
+    ansiBrightRed = Color(0xFFE51400),
+    ansiBrightGreen = Color(0xFF00BC00),
+    ansiBrightYellow = Color(0xFF949800),
+    ansiBrightBlue = Color(0xFF0451A5),
+    ansiBrightMagenta = Color(0xFFBC05BC),
+    ansiBrightCyan = Color(0xFF0598BC),
+    ansiBrightWhite = Color(0xFFA5A5A5),
     selectionBg = Color(0xFF0060C0),
     hoverBg = Color(0xFFE8E8E8),
     buttonSecondaryBg = Color(0xFF5F6A79),

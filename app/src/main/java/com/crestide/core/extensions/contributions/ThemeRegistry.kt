@@ -77,7 +77,8 @@ class ThemeRegistry {
             colors = DarkCrestColors.copy(
                 background = androidx.compose.ui.graphics.Color.Black,
                 surface = androidx.compose.ui.graphics.Color.Black,
-                activityBarBg = androidx.compose.ui.graphics.Color.Black
+                activityBarBg = androidx.compose.ui.graphics.Color.Black,
+                terminalBackground = androidx.compose.ui.graphics.Color.Black
             ),
             mythicCssVars = mapOf(
                 "--mythic-editor-bg" to "#000000",
