@@ -257,6 +257,7 @@ class MainActivity : ComponentActivity() {
         webView = null
     }
 
+    @OptIn(ExperimentalLayoutApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
@@ -1513,6 +1514,26 @@ class MainActivity : ComponentActivity() {
                                                     .toFloat()
                                             )
                                             val minPanePx = with(density) { 140.dp.toPx() }
+                                            // Settled keyboard state for pane allocation only:
+                                            // WorkspaceLayout still owns every inset height
+                                            // calculation. Reading the animation *target*
+                                            // (not the live IME) through derivedStateOf flips
+                                            // once per show/hide, so this subtree does not
+                                            // recompose per keyboard-animation frame.
+                                            val imeTargetInsets = WindowInsets.imeAnimationTarget
+                                            val navBarInsets = WindowInsets.navigationBars
+                                            val keyboardSettledOpen by remember(density, imeTargetInsets, navBarInsets) {
+                                                derivedStateOf {
+                                                    imeTargetInsets.getBottom(density) >
+                                                        navBarInsets.getBottom(density)
+                                                }
+                                            }
+                                            val focusedLowerExpanded =
+                                                SplitSash.stackedAllocation(
+                                                    isSideBySide = isSideBySide,
+                                                    lowerPaneFocused = activePaneId == panes[1].id,
+                                                    keyboardSettledOpen = keyboardSettledOpen,
+                                                ) == SplitSash.StackedAllocation.FOCUSED_LOWER_EXPANDED
 
                                                 @Composable
                                                 fun RenderSplitPane(pane: com.crestide.ui.EditorPaneState, paneModifier: Modifier) {
@@ -1667,7 +1688,19 @@ class MainActivity : ComponentActivity() {
                                                     Column(modifier = Modifier.fillMaxSize()) {
                                                         RenderSplitPane(
                                                             pane = panes[0],
-                                                            paneModifier = Modifier.fillMaxWidth().weight(splitFraction)
+                                                            paneModifier = if (focusedLowerExpanded) {
+                                                                // Keyboard open with the lower pane focused:
+                                                                // the upper pane keeps only its tab bar
+                                                                // (still tappable to refocus it) so the
+                                                                // focused pane gets the full keyboard-safe
+                                                                // height. splitFraction is not touched, so
+                                                                // closing the keyboard restores the exact
+                                                                // proportions the sash left behind.
+                                                                Modifier.fillMaxWidth()
+                                                                    .height(SplitSash.UNFOCUSED_TAB_BAR_ONLY_DP.dp)
+                                                            } else {
+                                                                Modifier.fillMaxWidth().weight(splitFraction)
+                                                            }
                                                         )
                                                         SashSeam(
                                                             modifier = sashModifier,
@@ -1681,7 +1714,11 @@ class MainActivity : ComponentActivity() {
                                                         )
                                                         RenderSplitPane(
                                                             pane = panes[1],
-                                                            paneModifier = Modifier.fillMaxWidth().weight(1f - splitFraction)
+                                                            paneModifier = if (focusedLowerExpanded) {
+                                                                Modifier.fillMaxWidth().weight(1f)
+                                                            } else {
+                                                                Modifier.fillMaxWidth().weight(1f - splitFraction)
+                                                            }
                                                         )
                                                     }
                                                 }

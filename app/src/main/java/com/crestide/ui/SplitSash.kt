@@ -32,6 +32,43 @@ object SplitSash {
     const val RESET_FRACTION = 0.5f
 
     /**
+     * Height of the unfocused pane while it is collapsed to its tab bar and the
+     * keyboard is open, in dp. Must match the fixed height inside CrestTabBar.
+     */
+    const val UNFOCUSED_TAB_BAR_ONLY_DP = 36f
+
+    /** How a stacked (portrait) split divides its height between the panes. */
+    enum class StackedAllocation {
+        /** Both panes share the height by the sash's split fraction. */
+        BY_SPLIT_FRACTION,
+
+        /**
+         * The focused lower pane takes all remaining height; the upper pane keeps
+         * only its tab bar. Applies only while the keyboard is settled open.
+         */
+        FOCUSED_LOWER_EXPANDED,
+    }
+
+    /**
+     * Pane allocation for a stacked split. Expansion is deliberately narrow —
+     * stacked layout, lower pane focused, keyboard settled open — every other
+     * case keeps the sash fraction, including the primary-pane-focused overlay
+     * behind the keyboard and both side-by-side panes. The split fraction is
+     * not an input: allocation never reads or writes it, so the ratio the sash
+     * saved is restored untouched when the keyboard closes.
+     */
+    fun stackedAllocation(
+        isSideBySide: Boolean,
+        lowerPaneFocused: Boolean,
+        keyboardSettledOpen: Boolean,
+    ): StackedAllocation =
+        if (!isSideBySide && lowerPaneFocused && keyboardSettledOpen) {
+            StackedAllocation.FOCUSED_LOWER_EXPANDED
+        } else {
+            StackedAllocation.BY_SPLIT_FRACTION
+        }
+
+    /**
      * Inclusive fraction range the seam may be dragged into.
      *
      * [minPanePx] is the smallest pane size in pixels and [totalAxisPx] the full

@@ -76,4 +76,85 @@ class SplitSashTest {
     fun `the reset fraction is a real 50 50 split`() {
         assertEquals(SplitSash.RESET_FRACTION, 0.5f, 0f)
     }
+
+    // --- Stacked allocation while the keyboard is open ---
+    // Regression: with the lower pane focused and the keyboard open, both panes
+    // shared the keyboard-shrunken container by fraction, so the focused pane
+    // lost half the IME height (~12 visible lines dropped to ~6).
+
+    @Test
+    fun `keyboard open with the lower pane focused expands the lower pane`() {
+        assertEquals(
+            SplitSash.StackedAllocation.FOCUSED_LOWER_EXPANDED,
+            SplitSash.stackedAllocation(
+                isSideBySide = false,
+                lowerPaneFocused = true,
+                keyboardSettledOpen = true,
+            )
+        )
+    }
+
+    @Test
+    fun `closing the keyboard restores the fraction allocation`() {
+        assertEquals(
+            SplitSash.StackedAllocation.BY_SPLIT_FRACTION,
+            SplitSash.stackedAllocation(
+                isSideBySide = false,
+                lowerPaneFocused = true,
+                keyboardSettledOpen = false,
+            )
+        )
+    }
+
+    @Test
+    fun `primary pane focused keeps the fraction so its overlay is unchanged`() {
+        // The primary-focused case overlays behind the keyboard at full height;
+        // expanding here would change that intentional behavior.
+        assertEquals(
+            SplitSash.StackedAllocation.BY_SPLIT_FRACTION,
+            SplitSash.stackedAllocation(
+                isSideBySide = false,
+                lowerPaneFocused = false,
+                keyboardSettledOpen = true,
+            )
+        )
+    }
+
+    @Test
+    fun `side by side splits never expand a pane`() {
+        assertEquals(
+            SplitSash.StackedAllocation.BY_SPLIT_FRACTION,
+            SplitSash.stackedAllocation(
+                isSideBySide = true,
+                lowerPaneFocused = true,
+                keyboardSettledOpen = true,
+            )
+        )
+    }
+
+    @Test
+    fun `expansion happens for exactly one of the eight combinations`() {
+        for (sideBySide in listOf(false, true)) {
+            for (lowerFocused in listOf(false, true)) {
+                for (keyboardOpen in listOf(false, true)) {
+                    val expected = if (!sideBySide && lowerFocused && keyboardOpen) {
+                        SplitSash.StackedAllocation.FOCUSED_LOWER_EXPANDED
+                    } else {
+                        SplitSash.StackedAllocation.BY_SPLIT_FRACTION
+                    }
+                    assertEquals(
+                        expected,
+                        SplitSash.stackedAllocation(sideBySide, lowerFocused, keyboardOpen)
+                    )
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `the collapsed unfocused pane keeps exactly its tab bar height`() {
+        // Must stay in sync with the fixed height inside CrestTabBar, so the
+        // collapsed pane's tabs remain visible and tappable.
+        assertEquals(36f, SplitSash.UNFOCUSED_TAB_BAR_ONLY_DP, 0f)
+    }
 }
