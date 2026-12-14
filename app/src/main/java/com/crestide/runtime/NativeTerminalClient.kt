@@ -18,6 +18,14 @@ open class NativeTerminalClient(
 
     var terminalView: TerminalView? = null
 
+    /**
+     * Invoked with the session whenever its OSC title changes (0/1/2);
+     * the session's current title is readable via `session.title`. Set by
+     * `TerminalSessionManager` per instance so tab titles can follow the
+     * shell. Null for clients whose titles nobody consumes.
+     */
+    var onTitleChangedCallback: ((TerminalSession) -> Unit)? = null
+
     companion object {
         private const val TAG = "NativeTerminalClient"
     }
@@ -34,6 +42,7 @@ open class NativeTerminalClient(
     }
     override fun onTitleChanged(changedSession: TerminalSession) {
         terminalView?.postInvalidate()
+        onTitleChangedCallback?.invoke(changedSession)
     }
     
     override fun onSessionFinished(finishedSession: TerminalSession) {

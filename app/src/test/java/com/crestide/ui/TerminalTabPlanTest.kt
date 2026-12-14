@@ -490,4 +490,73 @@ class TerminalTabPlanTest {
         )
         assertFalse(TerminalTabPlan.isGenuinelyEmptySecondary(emptySecondary, paneCount = 1))
     }
+
+    // ------------------------------------------------------------ tab titles
+
+    @Test
+    fun `display tabs show each instance's own session title`() {
+        val p = pane(
+            terminalTabInstanceIds = listOf("terminal-tab-1", "terminal-tab-2"),
+            activeTerminalTabInstanceId = "terminal-tab-2"
+        )
+        val titles = mapOf(
+            "terminal-tab-1" to "vim — a.kt",
+            "terminal-tab-2" to "htop"
+        )
+
+        assertEquals(
+            listOf(
+                fileA, fileB,
+                CrestTabItem(id = "terminal-tab-1", title = "vim — a.kt"),
+                CrestTabItem(id = "terminal-tab-2", title = "htop")
+            ),
+            TerminalTabPlan.displayTabs(p, titles)
+        )
+    }
+
+    @Test
+    fun `missing or blank session title falls back to the fixed label`() {
+        val p = pane(
+            terminalTabInstanceIds = listOf("terminal-tab-1", "terminal-tab-2", "terminal-tab-3"),
+            activeTerminalTabInstanceId = "terminal-tab-1"
+        )
+        val titles = mapOf(
+            "terminal-tab-1" to "   ",
+            "terminal-tab-2" to ""
+            // terminal-tab-3 has no entry at all.
+        )
+
+        assertEquals(
+            listOf("Terminal", "Terminal", "Terminal"),
+            TerminalTabPlan.displayTabs(p, titles).drop(2).map { it.title }
+        )
+        // And with no titles supplied at all, every tab uses the fallback.
+        assertEquals(
+            listOf("Terminal", "Terminal", "Terminal"),
+            TerminalTabPlan.displayTabs(p).drop(2).map { it.title }
+        )
+    }
+
+    @Test
+    fun `titles stay attached to their instance when switching and never leak from other instances`() {
+        val p = pane(
+            terminalTabInstanceIds = listOf("terminal-tab-1", "terminal-tab-2"),
+            activeTerminalTabInstanceId = "terminal-tab-2"
+        )
+        val titles = mapOf(
+            "terminal-tab-1" to "make build",
+            "terminal-tab-2" to "ssh server",
+            "terminal-tab-99" to "other pane's terminal",
+            "panel" to "panel title"
+        )
+
+        // Switching the active instance must not move titles between tabs:
+        // each title follows its instance id, not its position/active state.
+        val switched = TerminalTabPlan.withTerminalTabActivated(p, "terminal-tab-1")
+        assertEquals(
+            listOf("make build", "ssh server"),
+            TerminalTabPlan.displayTabs(switched, titles).drop(2).map { it.title }
+        )
+        assertEquals("terminal-tab-1", TerminalTabPlan.displayActiveTabId(switched))
+    }
 }

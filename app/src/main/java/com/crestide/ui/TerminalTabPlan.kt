@@ -39,12 +39,29 @@ object TerminalTabPlan {
 
     fun isTerminalTabId(tabId: String): Boolean = tabId.startsWith(TERMINAL_TAB_ID_PREFIX)
 
-    fun terminalTabItem(instanceId: String): CrestTabItem =
-        CrestTabItem(id = instanceId, title = TERMINAL_TAB_TITLE)
+    /**
+     * Tab item for one terminal instance. [title] is the session's current
+     * OSC title when available; a missing or blank title falls back to the
+     * fixed [TERMINAL_TAB_TITLE] label.
+     */
+    fun terminalTabItem(instanceId: String, title: String? = null): CrestTabItem =
+        CrestTabItem(
+            id = instanceId,
+            title = title?.takeIf { it.isNotBlank() } ?: TERMINAL_TAB_TITLE
+        )
 
-    /** File tabs plus one synthesized terminal tab per instance, in creation order. */
-    fun displayTabs(pane: EditorPaneState): List<CrestTabItem> =
-        pane.tabs + pane.terminalTabInstanceIds.map { terminalTabItem(it) }
+    /**
+     * File tabs plus one synthesized terminal tab per instance, in
+     * creation order. Each terminal tab shows its instance's entry from
+     * [titlesByInstanceId] (instance id -> current OSC title), falling
+     * back to [TERMINAL_TAB_TITLE]; titles stored for other instances
+     * (other panes, the panel) never leak into this pane.
+     */
+    fun displayTabs(
+        pane: EditorPaneState,
+        titlesByInstanceId: Map<String, String> = emptyMap()
+    ): List<CrestTabItem> =
+        pane.tabs + pane.terminalTabInstanceIds.map { terminalTabItem(it, titlesByInstanceId[it]) }
 
     /** Tab-strip active id: the active terminal instance while this pane shows a terminal tab, else the active file tab. */
     fun displayActiveTabId(pane: EditorPaneState): String =

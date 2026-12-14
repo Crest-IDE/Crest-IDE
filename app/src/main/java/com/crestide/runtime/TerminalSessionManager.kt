@@ -5,6 +5,10 @@ import android.util.Log
 import com.crestide.ui.TerminalPalette
 import com.termux.terminal.TerminalColors
 import com.termux.terminal.TerminalSession
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.concurrent.thread
@@ -62,6 +66,34 @@ object TerminalSessionManager {
 
     private val entries = ConcurrentHashMap<String, Entry>()
     private val creationGate = SessionCreationGate()
+
+    /**
+     * Live OSC titles (0/1/2) by instance id, as set by each shell.
+     * Instances without an entry have no title yet (or a blank one) and
+     * their tabs fall back to the fixed "Terminal" label. Updated from
+     * the emulator's input thread via [recordSessionTitle]; readers are
+     * the pane tab strips.
+     */
+    private val _sessionTitles = MutableStateFlow<Map<String, String>>(emptyMap())
+    val sessionTitles: StateFlow<Map<String, String>> = _sessionTitles.asStateFlow()
+
+    /** Stores [title] for [instanceId]; a null/blank title clears the entry (fallback applies). */
+    internal fun recordSessionTitle(instanceId: String, title: String?) {
+        if (title.isNullOrBlank()) {
+            clearSessionTitle(instanceId)
+        } else {
+            _sessionTitles.update { current ->
+                if (current[instanceId] == title) current else current + (instanceId to title)
+            }
+        }
+    }
+
+    /** Drops any stored title for [instanceId]. Idempotent. */
+    internal fun clearSessionTitle(instanceId: String) {
+        _sessionTitles.update { current ->
+            if (instanceId in current) current - instanceId else current
+        }
+    }
 
     var onModifiersChanged: ((ctrl: Boolean, alt: Boolean) -> Unit)? = null
         set(value) {
@@ -174,10 +206,18 @@ object TerminalSessionManager {
             if (entry.client === client) {
                 entry.session = null
                 entry.client = null
+                // A finished shell's title is stale; drop it so a restart
+                // of this instance starts from the fallback label.
+                clearSessionTitle(entry.id)
             }
             onStatusUpdate("Void Linux Process Terminated")
         }).apply {
             onModifiersChanged = this@TerminalSessionManager.onModifiersChanged
+            // Route this instance's OSC title changes to the title store
+            // under its own id; other instances and the panel are separate.
+            onTitleChangedCallback = { changedSession ->
+                recordSessionTitle(entry.id, changedSession.title)
+            }
         }
         entry.client = client
 
@@ -356,6 +396,8 @@ object TerminalSessionManager {
 
     /** Terminates only [instanceId]'s session (if any). Other instances are untouched. */
     fun terminateSession(instanceId: String) {
+        // Title cleanup first so it happens even when no live entry exists.
+        clearSessionTitle(instanceId)
         val entry = entries.remove(instanceId) ?: return
         entry.cancelled = true
         entry.pending.clear()

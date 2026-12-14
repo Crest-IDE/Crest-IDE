@@ -1,5 +1,6 @@
 package com.crestide.ui
 
+import com.crestide.runtime.TerminalSessionManager
 import com.crestide.ui.components.CrestTabItem
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
@@ -202,6 +203,37 @@ class MainViewModelTerminalTabTest {
         val p = pane(viewModel, 0)
         assertEquals(listOf(instanceId), p.terminalTabInstanceIds)
         assertEquals(instanceId, p.activeTerminalTabInstanceId)
+    }
+
+    @Test
+    fun `closing a terminal cleans up its stored title and keeps the other's tab title`() {
+        val viewModel = MainViewModel()
+        val first = viewModel.openTerminalInTab()!!
+        val second = viewModel.openTerminalInTab()!!
+        TerminalSessionManager.recordSessionTitle(first, "vim — a.kt")
+        TerminalSessionManager.recordSessionTitle(second, "htop")
+        try {
+            assertEquals("htop", TerminalSessionManager.sessionTitles.value[second])
+
+            val closedId = viewModel.closeTerminalTab(paneId = 0, instanceId = second)
+
+            assertEquals(second, closedId)
+            // The VM close terminates only that instance, so only its
+            // title entry is cleaned up; the other's survives untouched.
+            assertFalse(second in TerminalSessionManager.sessionTitles.value)
+            assertEquals("vim — a.kt", TerminalSessionManager.sessionTitles.value[first])
+            // Display: the closed tab (and its title) are gone; the
+            // remaining tab shows its own title and is now active.
+            val p = pane(viewModel, 0)
+            assertEquals(first, p.activeTerminalTabInstanceId)
+            assertEquals(
+                listOf(CrestTabItem(id = first, title = "vim — a.kt")),
+                TerminalTabPlan.displayTabs(p, TerminalSessionManager.sessionTitles.value)
+            )
+        } finally {
+            TerminalSessionManager.terminateSession(first)
+            TerminalSessionManager.terminateSession(second)
+        }
     }
 
     @Test

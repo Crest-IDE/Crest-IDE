@@ -317,6 +317,10 @@ class MainActivity : ComponentActivity() {
 
             val panes by viewModel.panes.collectAsState()
 
+            // Live OSC titles by terminal instance id; tab strips resolve
+            // each terminal tab's label from it (fallback: "Terminal").
+            val terminalTabTitles by TerminalSessionManager.sessionTitles.collectAsState()
+
             // Only re-push theme tokens when the theme itself changes. Newly created
             // panes receive them from their bridge's onEditorReady callback, so keying
             // this on `panes` only added bridge traffic on every tab/split change.
@@ -1011,7 +1015,7 @@ class MainActivity : ComponentActivity() {
                                         // this pane) alongside the file tabs; the pane's own
                                         // tabs/activeTabId stay file-only underneath.
                                         tabs = panes.firstOrNull { it.id == activePaneId }
-                                            ?.let { TerminalTabPlan.displayTabs(it) } ?: openTabs,
+                                            ?.let { TerminalTabPlan.displayTabs(it, terminalTabTitles) } ?: openTabs,
                                         activeTabId = panes.firstOrNull { it.id == activePaneId }
                                             ?.let { TerminalTabPlan.displayActiveTabId(it) } ?: activeTabId,
                                         onTabSelect = { tabId ->
@@ -1673,7 +1677,7 @@ class MainActivity : ComponentActivity() {
                                                             .background(colors.background)
                                                     ) {
                                                         CrestTabBar(
-                                                            tabs = TerminalTabPlan.displayTabs(pane),
+                                                            tabs = TerminalTabPlan.displayTabs(pane, terminalTabTitles),
                                                             activeTabId = TerminalTabPlan.displayActiveTabId(pane),
                                                             isFocused = isPaneActive,
                                                             onTabSelect = { tabId ->
