@@ -38,12 +38,14 @@ class SuggestThemeMappingTest {
                 "editorSuggestWidget.foreground": "#DDEEFF",
                 "editorSuggestWidget.selectedBackground": "#224466",
                 "editorSuggestWidget.selectedForeground": "#FFFFFF",
+                "editorSuggestWidget.selectedIconForeground": "#EEFFFF",
                 "editorSuggestWidget.highlightForeground": "#55AAFF",
                 "editorSuggestWidget.focusHighlightForeground": "#66BBFF",
                 "editorSuggestWidget.focusOutline": "#778899",
                 "editorSuggestWidgetStatus.foreground": "rgba(221, 238, 255, 0.5)",
                 "textLink.foreground": "#123456",
                 "textCodeBlock.background": "#00000066",
+                "widget.shadow": "rgba(0, 0, 0, 0.3)",
                 "symbolIcon.methodForeground": "#AABBCC",
                 "symbolIcon.variableForeground": "#BBCCDD",
                 "symbolIcon.classForeground": "#CCDDEE"
@@ -57,12 +59,14 @@ class SuggestThemeMappingTest {
         assertEquals("#DDEEFF", vars.optString("--mythic-suggest-fg"))
         assertEquals("#224466", vars.optString("--mythic-suggest-selected-bg"))
         assertEquals("#FFFFFF", vars.optString("--mythic-suggest-selected-fg"))
+        assertEquals("#EEFFFF", vars.optString("--mythic-suggest-selected-icon-fg"))
         assertEquals("#55AAFF", vars.optString("--mythic-suggest-highlight-fg"))
         assertEquals("#66BBFF", vars.optString("--mythic-suggest-focus-highlight-fg"))
         assertEquals("#778899", vars.optString("--mythic-suggest-focus-outline"))
         assertEquals("rgba(221, 238, 255, 0.5)", vars.optString("--mythic-suggest-status-fg"))
         assertEquals("#123456", vars.optString("--mythic-suggest-link-fg"))
         assertEquals("#00000066", vars.optString("--mythic-suggest-code-bg"))
+        assertEquals("0 2px 8px rgba(0, 0, 0, 0.3)", vars.optString("--mythic-suggest-shadow"))
         assertEquals("#AABBCC", vars.optString("--mythic-symbol-method-fg"))
         assertEquals("#BBCCDD", vars.optString("--mythic-symbol-variable-fg"))
         assertEquals("#CCDDEE", vars.optString("--mythic-symbol-class-fg"))
@@ -93,8 +97,12 @@ class SuggestThemeMappingTest {
         assertEquals("#404040", vars.optString("--mythic-suggest-selected-bg"))
         assertEquals("#505050", vars.optString("--mythic-suggest-hover-bg"))
         assertEquals("#606060", vars.optString("--mythic-suggest-highlight-fg"))
-        assertEquals("#606060", vars.optString("--mythic-suggest-focus-highlight-fg"))
+        assertEquals("#FFFFFF", vars.optString("--mythic-suggest-focus-highlight-fg"))
         assertEquals("rgba(238, 238, 238, 0.50)", vars.optString("--mythic-suggest-status-fg"))
+        assertEquals("#FFFFFF", vars.optString("--mythic-suggest-selected-fg"))
+        assertEquals("#FFFFFF", vars.optString("--mythic-suggest-selected-icon-fg"))
+        assertEquals("#007ACC", vars.optString("--mythic-suggest-focus-outline"))
+        assertEquals("#B180D7", vars.optString("--mythic-symbol-method-fg"))
     }
 
     @Test
@@ -113,6 +121,8 @@ class SuggestThemeMappingTest {
 
         assertEquals("#FFFFFF", vars.optString("--mythic-suggest-bg"))
         assertEquals("#1F1F1F", vars.optString("--mythic-suggest-fg"))
+        assertEquals("#0060C0", vars.optString("--mythic-suggest-selected-bg"))
+        assertEquals("#FFFFFF", vars.optString("--mythic-suggest-selected-fg"))
         assertEquals("rgba(31, 31, 31, 0.20)", vars.optString("--mythic-suggest-border"))
         assertEquals("rgba(31, 31, 31, 0.08)", vars.optString("--mythic-suggest-hover-bg"))
         assertEquals("rgba(31, 31, 31, 0.08)", vars.optString("--mythic-suggest-code-bg"))
@@ -120,11 +130,27 @@ class SuggestThemeMappingTest {
     }
 
     @Test
-    fun `theme without palette emits no suggest tokens`() {
-        val vars = parse("""{ "colors": {} }""").vars()
+    fun `themes without suggestion or editor tokens get type-aware fallback palettes`() {
+        val light = parse("{ \"type\": \"light\", \"colors\": {} }").vars()
+        assertEquals("#FFFFFF", light.optString("--mythic-suggest-bg"))
+        assertEquals("#1F1F1F", light.optString("--mythic-suggest-fg"))
+        assertEquals("#0060C0", light.optString("--mythic-suggest-selected-bg"))
+        assertEquals("#FFFFFF", light.optString("--mythic-suggest-selected-fg"))
+        assertEquals("rgba(31, 31, 31, 0.08)", light.optString("--mythic-suggest-hover-bg"))
 
-        val suggestKeys = vars.keys().asSequence().filter { it.startsWith("--mythic-suggest-") }.toList()
-        assertTrue(suggestKeys.toString(), suggestKeys.isEmpty())
+        val dark = parse("{ \"type\": \"dark\", \"colors\": {} }").vars()
+        assertEquals("#252526", dark.optString("--mythic-suggest-bg"))
+        assertEquals("#CCCCCC", dark.optString("--mythic-suggest-fg"))
+        assertEquals("#04395E", dark.optString("--mythic-suggest-selected-bg"))
+
+        val highContrast = parse("{ \"type\": \"hc-black\", \"colors\": {} }").vars()
+        assertEquals("#000000", highContrast.optString("--mythic-suggest-bg"))
+        assertEquals("#FFFFFF", highContrast.optString("--mythic-suggest-fg"))
+        assertEquals("#FFFFFF", highContrast.optString("--mythic-suggest-selected-bg"))
+        assertEquals("#000000", highContrast.optString("--mythic-suggest-selected-fg"))
+        assertEquals("#FFFFFF", highContrast.optString("--mythic-suggest-border"))
+        assertEquals("#000000", highContrast.optString("--mythic-suggest-focus-outline"))
+        assertEquals("none", highContrast.optString("--mythic-suggest-shadow"))
     }
 
     @Test
@@ -153,43 +179,55 @@ class SuggestThemeMappingTest {
                     "--mythic-suggest-fg",
                     "--mythic-suggest-selected-bg",
                     "--mythic-suggest-selected-fg",
+                    "--mythic-suggest-selected-icon-fg",
                     "--mythic-suggest-hover-bg",
                     "--mythic-suggest-highlight-fg",
                     "--mythic-suggest-focus-highlight-fg",
                     "--mythic-suggest-status-fg",
                     "--mythic-suggest-focus-outline",
                     "--mythic-suggest-link-fg",
-                    "--mythic-suggest-code-bg"
+                    "--mythic-suggest-code-bg",
+                    "--mythic-suggest-shadow"
                 )
             )
         )
     }
 
     @Test
-    fun `switching themes replaces every applied suggest variable`() {
+    fun `built-in selection colors remain readable across themes`() {
         val registry = ThemeRegistry()
-
-        fun apply(themeId: String, target: MutableMap<String, String>) {
-            target.clear()
-            registry.resolve(themeId).mythicCssVars
-                .filterKeys { it.startsWith("--mythic-suggest-") }
-                .forEach { (key, value) -> target[key] = value }
+        val dark = registry.resolve("vs-dark").mythicCssVars
+        val light = registry.resolve("vs").mythicCssVars
+        val contrast = registry.resolve("hc-black").mythicCssVars
+        assertEquals("#252526", dark["--mythic-suggest-bg"])
+        assertEquals("#F3F3F3", light["--mythic-suggest-bg"])
+        assertEquals("#3B3B3B", light["--mythic-suggest-fg"])
+        assertEquals("#FFFFFF", contrast["--mythic-suggest-selected-bg"])
+        assertEquals(contrast["--mythic-suggest-bg"], contrast["--mythic-suggest-selected-fg"])
+        for (theme in listOf(dark, light, contrast)) {
+            assertFalse(theme["--mythic-suggest-focus-highlight-fg"] == theme["--mythic-suggest-selected-bg"])
         }
+    }
 
-        val target = linkedMapOf<String, String>()
-        apply("vs-dark", target)
-        val darkKeys = target.keys.toSet()
-        assertEquals("#252526", target["--mythic-suggest-bg"])
-
-        apply("vs", target)
-        assertEquals(darkKeys, target.keys.toSet())
-        assertEquals("#F3F3F3", target["--mythic-suggest-bg"])
-        assertEquals("#3B3B3B", target["--mythic-suggest-fg"])
-
-        apply("hc-black", target)
-        assertEquals(darkKeys, target.keys.toSet())
-        assertEquals("#0C141F", target["--mythic-suggest-bg"])
-        assertEquals("#FFFFFF", target["--mythic-suggest-selected-bg"])
-        assertFalse(target.containsValue("#252526"))
+    @Test
+    fun `explicit overrides win and translucent selections inherit surface contrast`() {
+        val vars = parse("""{
+            "type": "light",
+            "colors": {
+                "editorSuggestWidget.background": "#FFFFFF",
+                "editorWidget.background": "#EEEEEE",
+                "editorSuggestWidget.foreground": null,
+                "editor.foreground": "#111111",
+                "quickInputList.focusBackground": "#00000015",
+                "list.activeSelectionBackground": "#222222",
+                "scrollbarSlider.background": "#44444477"
+            }
+        }""").vars()
+        assertEquals("#FFFFFF", vars.getString("--mythic-suggest-bg"))
+        assertEquals("#111111", vars.getString("--mythic-suggest-fg"))
+        assertEquals("#00000015", vars.getString("--mythic-suggest-selected-bg"))
+        assertEquals("#000000", vars.getString("--mythic-suggest-selected-fg"))
+        assertEquals("#000000", vars.getString("--mythic-suggest-focus-highlight-fg"))
+        assertEquals("#44444477", vars.getString("--mythic-scrollbar-slider-bg"))
     }
 }
