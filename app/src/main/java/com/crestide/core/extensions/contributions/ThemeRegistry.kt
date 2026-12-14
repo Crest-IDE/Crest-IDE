@@ -44,7 +44,22 @@ class ThemeRegistry {
             // only the editor bg leaves a visible band behind line numbers.
             mythicCssVars = mapOf(
                 "--mythic-editor-bg" to "#1E1E1E",
-                "--mythic-gutter-bg" to "#1E1E1E"
+                "--mythic-gutter-bg" to "#1E1E1E",
+                "--mythic-suggest-bg" to "#252526",
+                "--mythic-suggest-border" to "rgba(204, 204, 204, 0.2)",
+                "--mythic-suggest-fg" to "#CCCCCC",
+                "--mythic-suggest-selected-bg" to "#04395E",
+                "--mythic-suggest-selected-fg" to "#FFFFFF",
+                "--mythic-suggest-hover-bg" to "#2A2D2E",
+                "--mythic-suggest-highlight-fg" to "#2AAAFF",
+                "--mythic-suggest-focus-highlight-fg" to "#2AAAFF",
+                "--mythic-suggest-status-fg" to "rgba(204, 204, 204, 0.5)",
+                "--mythic-suggest-focus-outline" to "#007ACC",
+                "--mythic-suggest-link-fg" to "#3794FF",
+                "--mythic-suggest-code-bg" to "#0A0A0A66",
+                "--mythic-symbol-method-fg" to "#B180D7",
+                "--mythic-symbol-variable-fg" to "#75BEFF",
+                "--mythic-symbol-class-fg" to "#EE9D28"
             )
         ),
         RegisteredTheme(
@@ -67,7 +82,22 @@ class ThemeRegistry {
                 "--mythic-token-number" to "#098658",
                 "--mythic-token-function" to "#795E26",
                 "--mythic-token-type" to "#267F99",
-                "--mythic-token-variable" to "#001080"
+                "--mythic-token-variable" to "#001080",
+                "--mythic-suggest-bg" to "#F3F3F3",
+                "--mythic-suggest-border" to "rgba(59, 59, 59, 0.2)",
+                "--mythic-suggest-fg" to "#3B3B3B",
+                "--mythic-suggest-selected-bg" to "#0060C0",
+                "--mythic-suggest-selected-fg" to "#FFFFFF",
+                "--mythic-suggest-hover-bg" to "#F0F0F0",
+                "--mythic-suggest-highlight-fg" to "#0066BF",
+                "--mythic-suggest-focus-highlight-fg" to "#0066BF",
+                "--mythic-suggest-status-fg" to "rgba(59, 59, 59, 0.5)",
+                "--mythic-suggest-focus-outline" to "#0090F1",
+                "--mythic-suggest-link-fg" to "#006AB1",
+                "--mythic-suggest-code-bg" to "#DCDCDC66",
+                "--mythic-symbol-method-fg" to "#652D90",
+                "--mythic-symbol-variable-fg" to "#007ACC",
+                "--mythic-symbol-class-fg" to "#D67E00"
             )
         ),
         RegisteredTheme(
@@ -83,7 +113,22 @@ class ThemeRegistry {
             mythicCssVars = mapOf(
                 "--mythic-editor-bg" to "#000000",
                 "--mythic-editor-fg" to "#FFFFFF",
-                "--mythic-gutter-bg" to "#000000"
+                "--mythic-gutter-bg" to "#000000",
+                "--mythic-suggest-bg" to "#0C141F",
+                "--mythic-suggest-border" to "#FFFFFF",
+                "--mythic-suggest-fg" to "#FFFFFF",
+                "--mythic-suggest-selected-bg" to "#FFFFFF",
+                "--mythic-suggest-selected-fg" to "#0C141F",
+                "--mythic-suggest-hover-bg" to "rgba(255, 255, 255, 0.1)",
+                "--mythic-suggest-highlight-fg" to "#FFFFFF",
+                "--mythic-suggest-focus-highlight-fg" to "#0C141F",
+                "--mythic-suggest-status-fg" to "rgba(255, 255, 255, 0.5)",
+                "--mythic-suggest-focus-outline" to "#FFFFFF",
+                "--mythic-suggest-link-fg" to "#21A6FF",
+                "--mythic-suggest-code-bg" to "#000000",
+                "--mythic-symbol-method-fg" to "#B180D7",
+                "--mythic-symbol-variable-fg" to "#75BEFF",
+                "--mythic-symbol-class-fg" to "#EE9D28"
             )
         )
     )
