@@ -79,7 +79,7 @@ fun CrestTabBar(
                     .padding(horizontal = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // The synthesized terminal tab is identified by its sentinel id,
+                // A synthesized terminal tab is identified by its instance id,
                 // not by title (a file could also be named "Terminal").
                 val (tabIcon, tabIconColor) = if (TerminalTabPlan.isTerminalTabId(tab.id)) {
                     CrestIcons.Terminal to FileTypeRegistry.ColorShell

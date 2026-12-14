@@ -780,7 +780,7 @@ class MainActivity : ComponentActivity() {
                 // to the panel instance instead of routing input to a dead id.
                 LaunchedEffect(panes, focusedTerminalInstanceId) {
                     if (focusedTerminalInstanceId != TerminalSessionManager.PANEL_INSTANCE_ID &&
-                        panes.none { it.terminalTabInstanceId == focusedTerminalInstanceId }
+                        panes.none { focusedTerminalInstanceId in it.terminalTabInstanceIds }
                     ) {
                         focusedTerminalInstanceId = TerminalSessionManager.PANEL_INSTANCE_ID
                         if (activeFocus == ActiveFocus.TERMINAL) {
@@ -952,7 +952,8 @@ class MainActivity : ComponentActivity() {
                         ) {
                                 CrestTopBar(
                                     projectName = "workspace / " + (
-                                        if (panes.firstOrNull { it.id == activePaneId }?.terminalTabActive == true) {
+                                        if (panes.firstOrNull { it.id == activePaneId }
+                                                ?.let { TerminalTabPlan.isTabShowing(it) } == true) {
                                             TerminalTabPlan.TERMINAL_TAB_TITLE
                                         } else {
                                             openTabs.find { it.id == activeTabId }?.title ?: ""
@@ -1019,7 +1020,7 @@ class MainActivity : ComponentActivity() {
                                                 // surface below stays composed (buffer preserved) and
                                                 // the tab re-attaches to ITS session. The split-panel
                                                 // terminal, if visible, is a different instance.
-                                                viewModel.activateTerminalTab(activePaneId)?.let {
+                                                viewModel.activateTerminalTab(activePaneId, tabId)?.let {
                                                     focusedTerminalInstanceId = it
                                                 }
                                                 activeFocus = ActiveFocus.TERMINAL
@@ -1036,7 +1037,7 @@ class MainActivity : ComponentActivity() {
                                             if (TerminalTabPlan.isTerminalTabId(tabId)) {
                                                 // Terminates only this tab instance's session (in the
                                                 // ViewModel); the panel terminal is unaffected.
-                                                val closedId = viewModel.closeTerminalTab(activePaneId)
+                                                val closedId = viewModel.closeTerminalTab(activePaneId, tabId)
                                                 if (closedId != null &&
                                                     focusedTerminalInstanceId == closedId
                                                 ) {
@@ -1592,14 +1593,14 @@ class MainActivity : ComponentActivity() {
                                                 // (own session, below); switching tabs neither destroys
                                                 // the editor buffer nor recreates this tab's session.
                                                 if (TerminalTabPlan.isTabShowing(primaryPane)) {
-                                                    val tabInstanceId = primaryPane.terminalTabInstanceId!!
+                                                    val tabInstanceId = primaryPane.activeTerminalTabInstanceId!!
                                                     key(tabInstanceId) {
                                                         TerminalScreen(
                                                             presentation = TerminalPresentation.TAB,
                                                             sessionInstanceId = tabInstanceId,
                                                             onClose = {
                                                                 val closedId =
-                                                                    viewModel.closeTerminalTab(primaryPane.id)
+                                                                    viewModel.closeTerminalTab(primaryPane.id, tabInstanceId)
                                                                 if (closedId != null &&
                                                                     focusedTerminalInstanceId == closedId
                                                                 ) {
@@ -1681,7 +1682,7 @@ class MainActivity : ComponentActivity() {
                                                                     // pane's terminal tab instance over its
                                                                     // still-composed editor. Other panes' tabs and
                                                                     // the panel terminal are separate instances.
-                                                                    viewModel.activateTerminalTab(pane.id)?.let {
+                                                                    viewModel.activateTerminalTab(pane.id, tabId)?.let {
                                                                         focusedTerminalInstanceId = it
                                                                     }
                                                                     activeFocus = ActiveFocus.TERMINAL
@@ -1695,7 +1696,7 @@ class MainActivity : ComponentActivity() {
                                                             },
                                                             onTabClose = { tabId ->
                                                                 if (TerminalTabPlan.isTerminalTabId(tabId)) {
-                                                                    val closedId = viewModel.closeTerminalTab(pane.id)
+                                                                    val closedId = viewModel.closeTerminalTab(pane.id, tabId)
                                                                     if (closedId != null &&
                                                                         focusedTerminalInstanceId == closedId
                                                                     ) {
@@ -1737,14 +1738,14 @@ class MainActivity : ComponentActivity() {
                                                             // single-pane overlay): this pane's independent
                                                             // instance over its still-composed editor.
                                                             if (TerminalTabPlan.isTabShowing(pane)) {
-                                                                val tabInstanceId = pane.terminalTabInstanceId!!
+                                                                val tabInstanceId = pane.activeTerminalTabInstanceId!!
                                                                 key(tabInstanceId) {
                                                                     TerminalScreen(
                                                                         presentation = TerminalPresentation.TAB,
                                                                         sessionInstanceId = tabInstanceId,
                                                                         onClose = {
                                                                             val closedId =
-                                                                                viewModel.closeTerminalTab(pane.id)
+                                                                                viewModel.closeTerminalTab(pane.id, tabInstanceId)
                                                                             if (closedId != null &&
                                                                                 focusedTerminalInstanceId == closedId
                                                                             ) {

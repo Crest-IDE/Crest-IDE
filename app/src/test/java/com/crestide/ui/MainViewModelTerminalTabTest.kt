@@ -5,6 +5,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -14,16 +15,19 @@ import org.junit.Test
  *
  * The bug these pin down: "Open Terminal in Tab" used to MOVE the split
  * panel's terminal into the tab (shared session, panel hidden, reopening
- * the panel converted the tab back). The required behaviour:
+ * the panel converted the tab back), and a pane could host only one
+ * terminal tab addressed by a shared sentinel. The required behaviour:
  *  - the split panel keeps its own terminal/session/header, untouched when
  *    a tab terminal is created, shown, hidden or closed;
- *  - opening a terminal in a tab creates a NEW instance (distinct id, hence
- *    distinct session in `TerminalSessionManager`) and repeated opening
- *    reuses that instance instead of replacing it;
+ *  - opening a terminal in a tab always creates a NEW instance (distinct
+ *    id, hence distinct session in `TerminalSessionManager`); existing
+ *    instances in the pane are preserved;
  *  - reopening/hiding the panel never replaces, converts or attaches to a
  *    tab terminal;
- *  - each pane's tab is independent: both can show at once, and closing
- *    one returns (and terminates) only its own instance id.
+ *  - activate/close target the exact instance id; closing the active
+ *    instance selects the last remaining one;
+ *  - each pane's tabs are independent: both panes can show terminals at
+ *    once, and closing one instance returns (and terminates) only its id.
  *
  * Session objects themselves live in `TerminalSessionManager` keyed by
  * instance id; the ViewModel-level contract tested here is that the ids —
@@ -41,11 +45,12 @@ class MainViewModelTerminalTabTest {
 
         val instanceId = viewModel.openTerminalInTab()
 
-        assertTrue(instanceId != null)
+        assertNotNull(instanceId)
         // Panel not hidden, not converted: still shown, still its own host.
         assertTrue(viewModel.showTerminal.value)
         val p = pane(viewModel, 0)
-        assertEquals(instanceId, p.terminalTabInstanceId)
+        assertEquals(listOf(instanceId), p.terminalTabInstanceIds)
+        assertEquals(instanceId, p.activeTerminalTabInstanceId)
         assertTrue(TerminalTabPlan.isTabShowing(p))
         // Both terminals are now showing: panel (showTerminal) + tab.
         assertTrue(viewModel.showTerminal.value && TerminalTabPlan.isTabShowing(p))
@@ -58,76 +63,166 @@ class MainViewModelTerminalTabTest {
 
         val instanceId = viewModel.openTerminalInTab()
 
-        assertTrue(instanceId != null)
+        assertNotNull(instanceId)
         assertFalse(viewModel.showTerminal.value)
         assertTrue(TerminalTabPlan.isTabShowing(pane(viewModel, 0)))
     }
 
     @Test
-    fun `opening the tab terminal again reuses the same instance`() {
+    fun `opening the tab terminal again creates a second independent instance`() {
         val viewModel = MainViewModel()
 
         val first = viewModel.openTerminalInTab()
         val second = viewModel.openTerminalInTab()
-        val third = viewModel.activateTerminalTab(paneId = 0)
 
-        assertEquals(first, second)
-        assertEquals(first, third)
-        assertEquals(first, pane(viewModel, 0).terminalTabInstanceId)
+        assertNotNull(first)
+        assertNotNull(second)
+        assertNotEquals(first, second)
+        val p = pane(viewModel, 0)
+        // First instance preserved (its session is untouched); new one active.
+        assertEquals(listOf(first, second), p.terminalTabInstanceIds)
+        assertEquals(second, p.activeTerminalTabInstanceId)
+        assertTrue(TerminalTabPlan.isTabShowing(p))
     }
 
     @Test
-    fun `reopening or hiding the split panel never converts the tab terminal`() {
+    fun `activating a specific instance returns that id and makes it the display`() {
+        val viewModel = MainViewModel()
+        val first = viewModel.openTerminalInTab()
+        val second = viewModel.openTerminalInTab()
+
+        val returned = viewModel.activateTerminalTab(paneId = 0, instanceId = first)
+
+        assertEquals(first, returned)
+        val p = pane(viewModel, 0)
+        assertEquals(listOf(first, second), p.terminalTabInstanceIds)
+        assertEquals(first, p.activeTerminalTabInstanceId)
+        // The UI routes focus to the returned id, so focus follows the tab.
+        assertEquals(first, TerminalTabPlan.displayActiveTabId(p))
+    }
+
+    @Test
+    fun `activating an unknown instance is a no-op`() {
         val viewModel = MainViewModel()
         val instanceId = viewModel.openTerminalInTab()
+
+        assertNull(viewModel.activateTerminalTab(paneId = 0, instanceId = "terminal-tab-999"))
+        assertNull(viewModel.activateTerminalTab(paneId = 0))
+
+        val p = pane(viewModel, 0)
+        assertEquals(listOf(instanceId), p.terminalTabInstanceIds)
+        assertEquals(instanceId, p.activeTerminalTabInstanceId)
+    }
+
+    @Test
+    fun `reopening or hiding the split panel never converts the tab terminals`() {
+        val viewModel = MainViewModel()
+        val first = viewModel.openTerminalInTab()
+        val second = viewModel.openTerminalInTab()
         assertTrue(TerminalTabPlan.isTabShowing(pane(viewModel, 0)))
 
-        // Reopen the panel (Terminal button behaviour): the tab instance and
-        // its active display must be exactly as they were.
+        // Reopen the panel (Terminal button behaviour): the tab instances
+        // and their active display must be exactly as they were.
         viewModel.setShowTerminal(true)
         var p = pane(viewModel, 0)
         assertTrue(viewModel.showTerminal.value)
-        assertEquals(instanceId, p.terminalTabInstanceId)
+        assertEquals(listOf(first, second), p.terminalTabInstanceIds)
+        assertEquals(second, p.activeTerminalTabInstanceId)
         assertTrue(TerminalTabPlan.isTabShowing(p))
 
         // Hide the panel again: still untouched.
         viewModel.setShowTerminal(false)
         p = pane(viewModel, 0)
         assertFalse(viewModel.showTerminal.value)
-        assertEquals(instanceId, p.terminalTabInstanceId)
+        assertEquals(listOf(first, second), p.terminalTabInstanceIds)
+        assertEquals(second, p.activeTerminalTabInstanceId)
         assertTrue(TerminalTabPlan.isTabShowing(p))
     }
 
     @Test
-    fun `closing the tab terminal removes only that instance and leaves the panel alone`() {
+    fun `closing the active instance removes only it and selects the last remaining`() {
+        val viewModel = MainViewModel()
+        viewModel.setShowTerminal(true)
+        val first = viewModel.openTerminalInTab()
+        val second = viewModel.openTerminalInTab()
+
+        val closedId = viewModel.closeTerminalTab(paneId = 0, instanceId = second)
+
+        assertEquals(second, closedId)
+        val p = pane(viewModel, 0)
+        assertEquals(listOf(first), p.terminalTabInstanceIds)
+        assertEquals(first, p.activeTerminalTabInstanceId)
+        assertTrue(TerminalTabPlan.isTabShowing(p))
+        // Panel state untouched by the tab close (its session is a
+        // different instance id in the manager).
+        assertTrue(viewModel.showTerminal.value)
+        // Closing the same id again is a no-op returning null.
+        assertNull(viewModel.closeTerminalTab(paneId = 0, instanceId = second))
+    }
+
+    @Test
+    fun `closing an inactive instance leaves the active display untouched`() {
+        val viewModel = MainViewModel()
+        val first = viewModel.openTerminalInTab()
+        val second = viewModel.openTerminalInTab()
+
+        val closedId = viewModel.closeTerminalTab(paneId = 0, instanceId = first)
+
+        assertEquals(first, closedId)
+        val p = pane(viewModel, 0)
+        assertEquals(listOf(second), p.terminalTabInstanceIds)
+        assertEquals(second, p.activeTerminalTabInstanceId)
+        assertTrue(TerminalTabPlan.isTabShowing(p))
+    }
+
+    @Test
+    fun `closing the last instance resumes the editor and leaves the panel alone`() {
         val viewModel = MainViewModel()
         viewModel.setShowTerminal(true)
         val instanceId = viewModel.openTerminalInTab()
 
-        val closedId = viewModel.closeTerminalTab(paneId = 0)
+        val closedId = viewModel.closeTerminalTab(paneId = 0, instanceId = instanceId)
 
         assertEquals(instanceId, closedId)
         val p = pane(viewModel, 0)
-        assertNull(p.terminalTabInstanceId)
-        assertFalse(p.terminalTabActive)
-        // Panel state untouched by the tab close (its session is a
-        // different instance id in the manager).
+        assertEquals(emptyList<String>(), p.terminalTabInstanceIds)
+        assertNull(p.activeTerminalTabInstanceId)
+        assertFalse(TerminalTabPlan.isTabShowing(p))
         assertTrue(viewModel.showTerminal.value)
-        // Closing again is a no-op returning null.
-        assertNull(viewModel.closeTerminalTab(paneId = 0))
     }
 
     @Test
-    fun `tab close entry points clear the instance`() {
+    fun `closing an unknown instance is a no-op`() {
         val viewModel = MainViewModel()
-        viewModel.openTerminalInTab()
+        val instanceId = viewModel.openTerminalInTab()
 
-        viewModel.requestCloseTab(TerminalTabPlan.TERMINAL_TAB_ID, null, paneId = 0)
-        assertNull(pane(viewModel, 0).terminalTabInstanceId)
+        assertNull(viewModel.closeTerminalTab(paneId = 0, instanceId = "terminal-tab-999"))
+        assertNull(viewModel.closeTerminalTab(paneId = 0))
 
-        viewModel.openTerminalInTab()
-        viewModel.closeTab(TerminalTabPlan.TERMINAL_TAB_ID, null, paneId = 0)
-        assertNull(pane(viewModel, 0).terminalTabInstanceId)
+        val p = pane(viewModel, 0)
+        assertEquals(listOf(instanceId), p.terminalTabInstanceIds)
+        assertEquals(instanceId, p.activeTerminalTabInstanceId)
+    }
+
+    @Test
+    fun `tab close entry points clear only the targeted instance`() {
+        val viewModel = MainViewModel()
+        val first = viewModel.openTerminalInTab()
+        val second = viewModel.openTerminalInTab()
+
+        viewModel.requestCloseTab(first!!, null, paneId = 0)
+        var p = pane(viewModel, 0)
+        assertEquals(listOf(second), p.terminalTabInstanceIds)
+        assertEquals(second, p.activeTerminalTabInstanceId)
+
+        viewModel.closeTab(second!!, null, paneId = 0)
+        p = pane(viewModel, 0)
+        assertEquals(emptyList<String>(), p.terminalTabInstanceIds)
+        assertNull(p.activeTerminalTabInstanceId)
+
+        // A stale/unknown terminal tab id closes nothing.
+        viewModel.closeTab("terminal-tab-999", null, paneId = 0)
+        assertEquals(emptyList<String>(), pane(viewModel, 0).terminalTabInstanceIds)
     }
 
     @Test
@@ -135,73 +230,90 @@ class MainViewModelTerminalTabTest {
         val viewModel = MainViewModel()
 
         assertNull(viewModel.openTerminalInTab(paneId = 99))
-        assertNull(viewModel.activateTerminalTab(paneId = 99))
-        assertNull(viewModel.closeTerminalTab(paneId = 99))
-        assertNull(pane(viewModel, 0).terminalTabInstanceId)
+        assertNull(viewModel.activateTerminalTab(paneId = 99, instanceId = "terminal-tab-1"))
+        assertNull(viewModel.closeTerminalTab(paneId = 99, instanceId = "terminal-tab-1"))
+        assertEquals(emptyList<String>(), pane(viewModel, 0).terminalTabInstanceIds)
+        assertNull(pane(viewModel, 0).activeTerminalTabInstanceId)
         assertFalse(viewModel.showTerminal.value)
     }
 
     @Test
-    fun `each pane owns a distinct terminal instance and both can show at once`() {
+    fun `each pane owns distinct terminal instances and both can show at once`() {
         val viewModel = MainViewModel()
         val paneZeroInstance = viewModel.openTerminalInTab(paneId = 0)
 
         viewModel.splitEditor()
         // Splitting while pane 0's terminal is active already minted pane 1's
         // own independent instance (distinct from pane 0's).
-        val splitMintedInstance = pane(viewModel, 1).terminalTabInstanceId
-        assertTrue(splitMintedInstance != null)
+        val splitMintedInstance = pane(viewModel, 1).activeTerminalTabInstanceId
+        assertNotNull(splitMintedInstance)
         assertNotEquals(paneZeroInstance, splitMintedInstance)
+        assertEquals(listOf(splitMintedInstance), pane(viewModel, 1).terminalTabInstanceIds)
 
+        // Opening in pane 1 always creates a fresh instance; the
+        // split-minted one is preserved behind it.
         val paneOneInstance = viewModel.openTerminalInTab(paneId = 1)
-        // Re-opening reuses the split-minted instance instead of replacing it.
-        assertEquals(splitMintedInstance, paneOneInstance)
-
-        assertTrue(paneZeroInstance != null && paneOneInstance != null)
+        assertNotNull(paneOneInstance)
         assertNotEquals(paneZeroInstance, paneOneInstance)
+        assertNotEquals(splitMintedInstance, paneOneInstance)
+        assertEquals(
+            listOf(splitMintedInstance, paneOneInstance),
+            pane(viewModel, 1).terminalTabInstanceIds
+        )
+        assertEquals(paneOneInstance, pane(viewModel, 1).activeTerminalTabInstanceId)
+
         // Coexistence: both panes show their own terminal tab simultaneously.
         assertTrue(TerminalTabPlan.isTabShowing(pane(viewModel, 0)))
         assertTrue(TerminalTabPlan.isTabShowing(pane(viewModel, 1)))
-        assertEquals(paneZeroInstance, pane(viewModel, 0).terminalTabInstanceId)
-        assertEquals(paneOneInstance, pane(viewModel, 1).terminalTabInstanceId)
+        assertEquals(listOf(paneZeroInstance), pane(viewModel, 0).terminalTabInstanceIds)
+        assertEquals(paneZeroInstance, pane(viewModel, 0).activeTerminalTabInstanceId)
     }
 
     @Test
-    fun `closing one pane's terminal tab does not affect the other pane's`() {
+    fun `closing one pane's terminal instance does not affect the other pane's`() {
         val viewModel = MainViewModel()
         val paneZeroInstance = viewModel.openTerminalInTab(paneId = 0)
         viewModel.splitEditor()
-        val paneOneInstance = viewModel.openTerminalInTab(paneId = 1)
+        val splitMintedInstance = pane(viewModel, 1).activeTerminalTabInstanceId
+        assertNotNull(splitMintedInstance)
 
-        val closedId = viewModel.closeTerminalTab(paneId = 1)
+        val closedId = viewModel.closeTerminalTab(paneId = 1, instanceId = splitMintedInstance!!)
 
-        assertEquals(paneOneInstance, closedId)
-        // Pane 1 held no files, so losing its terminal leaves it genuinely
-        // empty and it collapses (existing empty-secondary behaviour).
+        assertEquals(splitMintedInstance, closedId)
+        // Pane 1 held no files, so losing its last terminal leaves it
+        // genuinely empty and it collapses (existing empty-secondary behaviour).
         assertEquals(1, viewModel.panes.value.size)
-        // Pane 0's instance and display are exactly as before.
+        // Pane 0's instances and display are exactly as before.
         val p0 = pane(viewModel, 0)
-        assertEquals(paneZeroInstance, p0.terminalTabInstanceId)
+        assertEquals(listOf(paneZeroInstance), p0.terminalTabInstanceIds)
         assertTrue(TerminalTabPlan.isTabShowing(p0))
         // Re-activating pane 0 returns its original instance, not pane 1's.
-        assertEquals(paneZeroInstance, viewModel.activateTerminalTab(paneId = 0))
+        assertEquals(
+            paneZeroInstance,
+            viewModel.activateTerminalTab(paneId = 0, instanceId = paneZeroInstance!!)
+        )
     }
 
     @Test
-    fun `splitting a pane hosting a terminal tab does not share its instance`() {
+    fun `splitting a pane hosting terminal tabs does not share its instances`() {
         val viewModel = MainViewModel()
-        val instanceId = viewModel.openTerminalInTab()
+        val first = viewModel.openTerminalInTab()
+        val second = viewModel.openTerminalInTab()
 
         viewModel.splitEditor()
 
         assertEquals(2, viewModel.panes.value.size)
-        assertEquals(instanceId, pane(viewModel, 0).terminalTabInstanceId)
+        assertEquals(listOf(first, second), pane(viewModel, 0).terminalTabInstanceIds)
+        assertEquals(second, pane(viewModel, 0).activeTerminalTabInstanceId)
         assertTrue(TerminalTabPlan.isTabShowing(pane(viewModel, 0)))
         // The new pane mirrors the active terminal display with its own NEW
         // independent instance — distinct id, hence a distinct session.
         val secondary = pane(viewModel, 1)
-        assertTrue(secondary.terminalTabInstanceId != null)
-        assertNotEquals(instanceId, secondary.terminalTabInstanceId)
+        assertEquals(1, secondary.terminalTabInstanceIds.size)
+        val secondaryInstance = secondary.activeTerminalTabInstanceId
+        assertNotNull(secondaryInstance)
+        assertNotEquals(first, secondaryInstance)
+        assertNotEquals(second, secondaryInstance)
         assertTrue(TerminalTabPlan.isTabShowing(secondary))
     }
 
@@ -217,11 +329,12 @@ class MainViewModelTerminalTabTest {
         assertEquals(2, viewModel.panes.value.size)
         val secondary = pane(viewModel, 1)
         assertEquals(emptyList<CrestTabItem>(), secondary.tabs)
-        assertTrue(secondary.terminalTabInstanceId != null)
-        assertNotEquals(sourceInstance, secondary.terminalTabInstanceId)
+        assertEquals(1, secondary.terminalTabInstanceIds.size)
+        assertNotNull(secondary.activeTerminalTabInstanceId)
+        assertNotEquals(sourceInstance, secondary.activeTerminalTabInstanceId)
         assertTrue(TerminalTabPlan.isTabShowing(secondary))
         // Source untouched.
-        assertEquals(sourceInstance, pane(viewModel, 0).terminalTabInstanceId)
+        assertEquals(listOf(sourceInstance), pane(viewModel, 0).terminalTabInstanceIds)
     }
 
     @Test
@@ -235,8 +348,8 @@ class MainViewModelTerminalTabTest {
                     tabs = listOf(fileA),
                     activeTabId = fileA.id,
                     activeLanguage = "kotlin",
-                    terminalTabInstanceId = "terminal-tab-1",
-                    terminalTabActive = false
+                    terminalTabInstanceIds = listOf("terminal-tab-1", "terminal-tab-2"),
+                    activeTerminalTabInstanceId = null
                 )
             )
         )
@@ -246,8 +359,8 @@ class MainViewModelTerminalTabTest {
 
         assertEquals(2, viewModel.panes.value.size)
         val secondary = pane(viewModel, 1)
-        assertNull(secondary.terminalTabInstanceId)
-        assertFalse(secondary.terminalTabActive)
+        assertEquals(emptyList<String>(), secondary.terminalTabInstanceIds)
+        assertNull(secondary.activeTerminalTabInstanceId)
         // Existing file-copy behaviour preserved.
         assertEquals(listOf(fileA), secondary.tabs)
         assertEquals(fileA.id, secondary.activeTabId)
@@ -258,8 +371,8 @@ class MainViewModelTerminalTabTest {
         val viewModel = MainViewModel()
         val sourceInstance = viewModel.openTerminalInTab()
         viewModel.splitEditor()
-        val secondaryInstance = pane(viewModel, 1).terminalTabInstanceId
-        assertTrue(secondaryInstance != null)
+        val secondaryInstance = pane(viewModel, 1).activeTerminalTabInstanceId
+        assertNotNull(secondaryInstance)
         assertEquals(1, viewModel.activePaneId.value)
 
         viewModel.splitEditor()
@@ -267,22 +380,24 @@ class MainViewModelTerminalTabTest {
         // Focus toggled to the other pane; no third pane, no new instance.
         assertEquals(2, viewModel.panes.value.size)
         assertEquals(0, viewModel.activePaneId.value)
-        assertEquals(sourceInstance, pane(viewModel, 0).terminalTabInstanceId)
-        assertEquals(secondaryInstance, pane(viewModel, 1).terminalTabInstanceId)
+        assertEquals(listOf(sourceInstance), pane(viewModel, 0).terminalTabInstanceIds)
+        assertEquals(listOf(secondaryInstance), pane(viewModel, 1).terminalTabInstanceIds)
     }
 
     @Test
-    fun `collapsing a split keeps the primary instance and drops the closing one with its pane`() {
+    fun `collapsing a split keeps the primary instances and drops all closing pane instances`() {
         val viewModel = MainViewModel()
         val paneZeroInstance = viewModel.openTerminalInTab(paneId = 0)
         viewModel.splitEditor()
+        // Pane 1 now has the split-minted instance plus a fresh one.
         viewModel.openTerminalInTab(paneId = 1)
+        assertEquals(2, pane(viewModel, 1).terminalTabInstanceIds.size)
 
         viewModel.closeSplitPane(paneId = 1)
 
         assertEquals(1, viewModel.panes.value.size)
         val p0 = pane(viewModel, 0)
-        assertEquals(paneZeroInstance, p0.terminalTabInstanceId)
+        assertEquals(listOf(paneZeroInstance), p0.terminalTabInstanceIds)
         assertTrue(TerminalTabPlan.isTabShowing(p0))
         assertTrue(viewModel.showTerminal.value == false)
     }
@@ -305,6 +420,16 @@ class MainViewModelTerminalTabTest {
     private val fileB = CrestTabItem(id = "/w/b.kt", title = "b.kt")
 
     @Test
+    fun `default pane carries no terminal instances`() {
+        val viewModel = MainViewModel()
+
+        val p = pane(viewModel, 0)
+        assertEquals(emptyList<String>(), p.terminalTabInstanceIds)
+        assertNull(p.activeTerminalTabInstanceId)
+        assertEquals(emptyList<String>(), TerminalTabPlan.persistableTabIds(p))
+    }
+
+    @Test
     fun `closing last file in single pane activates inactive terminal tab instead of empty placeholder`() {
         val viewModel = MainViewModel()
         seedPanes(
@@ -315,8 +440,8 @@ class MainViewModelTerminalTabTest {
                     tabs = listOf(fileA),
                     activeTabId = fileA.id,
                     activeLanguage = "kotlin",
-                    terminalTabInstanceId = "terminal-tab-1",
-                    terminalTabActive = false
+                    terminalTabInstanceIds = listOf("terminal-tab-1"),
+                    activeTerminalTabInstanceId = null
                 )
             )
         )
@@ -326,13 +451,37 @@ class MainViewModelTerminalTabTest {
         val p = pane(viewModel, 0)
         assertEquals(emptyList<CrestTabItem>(), p.tabs)
         assertEquals("", p.activeTabId)
-        // Same instance (session untouched), now the active display.
-        assertEquals("terminal-tab-1", p.terminalTabInstanceId)
+        // Same instances (sessions untouched), now the active display.
+        assertEquals(listOf("terminal-tab-1"), p.terminalTabInstanceIds)
+        assertEquals("terminal-tab-1", p.activeTerminalTabInstanceId)
         assertTrue(TerminalTabPlan.isTabShowing(p))
-        assertEquals(
-            TerminalTabPlan.TERMINAL_TAB_ID,
-            TerminalTabPlan.displayActiveTabId(p)
+        assertEquals("terminal-tab-1", TerminalTabPlan.displayActiveTabId(p))
+    }
+
+    @Test
+    fun `closing last file with multiple terminals activates the last instance`() {
+        val viewModel = MainViewModel()
+        seedPanes(
+            viewModel,
+            listOf(
+                EditorPaneState(
+                    id = 0,
+                    tabs = listOf(fileA),
+                    activeTabId = fileA.id,
+                    activeLanguage = "kotlin",
+                    terminalTabInstanceIds = listOf("terminal-tab-1", "terminal-tab-2"),
+                    activeTerminalTabInstanceId = "terminal-tab-1"
+                )
+            )
         )
+
+        viewModel.closeTab(fileA.id, null, paneId = 0)
+
+        val p = pane(viewModel, 0)
+        assertEquals(emptyList<CrestTabItem>(), p.tabs)
+        assertEquals(listOf("terminal-tab-1", "terminal-tab-2"), p.terminalTabInstanceIds)
+        assertEquals("terminal-tab-2", p.activeTerminalTabInstanceId)
+        assertTrue(TerminalTabPlan.isTabShowing(p))
     }
 
     @Test
@@ -355,7 +504,7 @@ class MainViewModelTerminalTabTest {
         val p = pane(viewModel, 0)
         assertEquals(emptyList<CrestTabItem>(), p.tabs)
         assertEquals("", p.activeTabId)
-        assertNull(p.terminalTabInstanceId)
+        assertEquals(emptyList<String>(), p.terminalTabInstanceIds)
         assertFalse(TerminalTabPlan.isTabShowing(p))
     }
 
@@ -376,24 +525,53 @@ class MainViewModelTerminalTabTest {
                     tabs = listOf(fileA),
                     activeTabId = fileA.id,
                     activeLanguage = "kotlin",
-                    terminalTabInstanceId = "terminal-tab-2",
-                    terminalTabActive = false
+                    terminalTabInstanceIds = listOf("terminal-tab-2"),
+                    activeTerminalTabInstanceId = null
                 )
             )
         )
 
         viewModel.closeTab(fileA.id, null, paneId = 1)
 
-        // No collapse, no termination of the instance: pane stays, terminal shows.
+        // No collapse, no termination of the instances: pane stays, terminal shows.
         assertEquals(2, viewModel.panes.value.size)
         val p1 = pane(viewModel, 1)
         assertEquals(emptyList<CrestTabItem>(), p1.tabs)
-        assertEquals("terminal-tab-2", p1.terminalTabInstanceId)
+        assertEquals(listOf("terminal-tab-2"), p1.terminalTabInstanceIds)
+        assertEquals("terminal-tab-2", p1.activeTerminalTabInstanceId)
         assertTrue(TerminalTabPlan.isTabShowing(p1))
         // Primary pane untouched.
         val p0 = pane(viewModel, 0)
         assertEquals(listOf(fileB), p0.tabs)
         assertEquals(fileB.id, p0.activeTabId)
+    }
+
+    @Test
+    fun `closing last file in secondary pane with multiple terminals activates the last and keeps the pane`() {
+        val viewModel = MainViewModel()
+        seedPanes(
+            viewModel,
+            listOf(
+                EditorPaneState(id = 0, tabs = listOf(fileB), activeTabId = fileB.id),
+                EditorPaneState(
+                    id = 1,
+                    tabs = listOf(fileA),
+                    activeTabId = fileA.id,
+                    activeLanguage = "kotlin",
+                    terminalTabInstanceIds = listOf("terminal-tab-2", "terminal-tab-3"),
+                    activeTerminalTabInstanceId = null
+                )
+            )
+        )
+
+        viewModel.closeTab(fileA.id, null, paneId = 1)
+
+        assertEquals(2, viewModel.panes.value.size)
+        val p1 = pane(viewModel, 1)
+        assertEquals(emptyList<CrestTabItem>(), p1.tabs)
+        assertEquals(listOf("terminal-tab-2", "terminal-tab-3"), p1.terminalTabInstanceIds)
+        assertEquals("terminal-tab-3", p1.activeTerminalTabInstanceId)
+        assertTrue(TerminalTabPlan.isTabShowing(p1))
     }
 
     @Test
@@ -431,12 +609,30 @@ class MainViewModelTerminalTabTest {
         assertEquals(2, viewModel.panes.value.size)
         assertTrue(TerminalTabPlan.isTabShowing(pane(viewModel, 1)))
 
-        val closedId = viewModel.closeTerminalTab(paneId = 1)
+        val closedId = viewModel.closeTerminalTab(paneId = 1, instanceId = instanceId!!)
 
         assertEquals(instanceId, closedId)
-        // Genuinely empty secondary (no files, no terminal) collapses.
+        // Genuinely empty secondary (no files, no terminals) collapses.
         assertEquals(1, viewModel.panes.value.size)
-        assertNull(pane(viewModel, 0).terminalTabInstanceId)
+        assertEquals(emptyList<String>(), pane(viewModel, 0).terminalTabInstanceIds)
+    }
+
+    @Test
+    fun `closing active terminal in an empty secondary with another remaining keeps the pane`() {
+        val viewModel = MainViewModel()
+        viewModel.splitEditor()
+        val first = viewModel.openTerminalInTab(paneId = 1)
+        val second = viewModel.openTerminalInTab(paneId = 1)
+
+        val closedId = viewModel.closeTerminalTab(paneId = 1, instanceId = second!!)
+
+        assertEquals(second, closedId)
+        // The remaining instance keeps the genuinely-empty pane alive.
+        assertEquals(2, viewModel.panes.value.size)
+        val p1 = pane(viewModel, 1)
+        assertEquals(listOf(first), p1.terminalTabInstanceIds)
+        assertEquals(first, p1.activeTerminalTabInstanceId)
+        assertTrue(TerminalTabPlan.isTabShowing(p1))
     }
 
     @Test
@@ -450,35 +646,66 @@ class MainViewModelTerminalTabTest {
                     id = 1,
                     tabs = listOf(fileA),
                     activeTabId = fileA.id,
-                    terminalTabInstanceId = "terminal-tab-3",
-                    terminalTabActive = true
+                    terminalTabInstanceIds = listOf("terminal-tab-3", "terminal-tab-4"),
+                    activeTerminalTabInstanceId = "terminal-tab-3"
                 )
             )
         )
 
-        val closedId = viewModel.closeTerminalTab(paneId = 1)
+        val closedId = viewModel.closeTerminalTab(paneId = 1, instanceId = "terminal-tab-4")
 
-        assertEquals("terminal-tab-3", closedId)
+        assertEquals("terminal-tab-4", closedId)
         assertEquals(2, viewModel.panes.value.size)
         val p1 = pane(viewModel, 1)
-        assertNull(p1.terminalTabInstanceId)
+        assertEquals(listOf("terminal-tab-3"), p1.terminalTabInstanceIds)
+        assertEquals("terminal-tab-3", p1.activeTerminalTabInstanceId)
         assertEquals(listOf(fileA), p1.tabs)
         assertEquals(fileA.id, p1.activeTabId)
     }
 
     @Test
-    fun `explicit split close still removes the secondary pane and its terminal instance`() {
+    fun `closing the only terminal in a secondary pane with files resumes its editor`() {
+        val viewModel = MainViewModel()
+        seedPanes(
+            viewModel,
+            listOf(
+                EditorPaneState(id = 0, tabs = listOf(fileB), activeTabId = fileB.id),
+                EditorPaneState(
+                    id = 1,
+                    tabs = listOf(fileA),
+                    activeTabId = fileA.id,
+                    terminalTabInstanceIds = listOf("terminal-tab-3"),
+                    activeTerminalTabInstanceId = "terminal-tab-3"
+                )
+            )
+        )
+
+        val closedId = viewModel.closeTerminalTab(paneId = 1, instanceId = "terminal-tab-3")
+
+        assertEquals("terminal-tab-3", closedId)
+        assertEquals(2, viewModel.panes.value.size)
+        val p1 = pane(viewModel, 1)
+        assertEquals(emptyList<String>(), p1.terminalTabInstanceIds)
+        assertNull(p1.activeTerminalTabInstanceId)
+        assertEquals(listOf(fileA), p1.tabs)
+        assertEquals(fileA.id, p1.activeTabId)
+    }
+
+    @Test
+    fun `explicit split close still removes the secondary pane and all its terminal instances`() {
         val viewModel = MainViewModel()
         val paneZeroInstance = viewModel.openTerminalInTab(paneId = 0)
         viewModel.splitEditor()
         viewModel.openTerminalInTab(paneId = 1)
+        viewModel.openTerminalInTab(paneId = 1)
+        assertEquals(3, pane(viewModel, 1).terminalTabInstanceIds.size)
 
         // Explicit closeSplitPane (sash X): unchanged by the file-close guard.
         viewModel.closeSplitPane(paneId = 1)
 
         assertEquals(1, viewModel.panes.value.size)
         val p0 = pane(viewModel, 0)
-        assertEquals(paneZeroInstance, p0.terminalTabInstanceId)
+        assertEquals(listOf(paneZeroInstance), p0.terminalTabInstanceIds)
         assertTrue(TerminalTabPlan.isTabShowing(p0))
     }
 }
