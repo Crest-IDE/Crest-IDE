@@ -2029,6 +2029,11 @@ public final class TerminalEmulator {
         }
 
         switch (value) {
+            case 6973: // Private OSC. Output can only request a user prompt.
+                if (("csu".equals(textParameter) || textParameter.startsWith("csu;")) && mClient != null && mSession instanceof TerminalSession) {
+                    mClient.onHostShellRequested((TerminalSession) mSession, textParameter);
+                }
+                break;
             case 0: // Change icon name and window title to T.
             case 1: // Change icon name to T.
             case 2: // Change window title to T.

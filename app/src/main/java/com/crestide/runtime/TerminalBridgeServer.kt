@@ -218,6 +218,48 @@ object TerminalBridgeServer {
      * symlinks into rootfs /usr/local/bin and filesDir/bin.
      */
     fun ensureBridgeScriptsInstalled(rootfsDir: File, filesDir: File, force: Boolean = false) {
+        // Older installations already have the bridge marker.
+        val csu = File(rootfsDir, "usr/local/bin/csu")
+        val script = """
+            #!/bin/sh
+            if [ "$#" -eq 0 ] && [ -t 0 ] && [ -t 1 ]; then
+                printf '\033]6973;csu\007'
+                exit 0
+            fi
+            if [ "$#" -ne 2 ] || [ "$1" != -c ] || [ -z "$2" ]; then
+                echo 'Usage: csu | csu -c "command"' >&2
+                exit 2
+            fi
+            export LC_ALL=C
+            case "$2" in
+                *[![:print:]]*) echo 'csu requires printable ASCII' >&2; exit 2 ;;
+            esac
+            if [ "${'$'}{#2}" -gt 1024 ]; then echo 'csu command too long' >&2; exit 2; fi
+            exec 3>/dev/tty || exit 1
+            dir=$(mktemp -d /files/tmp/csu.XXXXXXXXXXXXXXXX) || exit 1
+            trap 'rm -f "${'$'}dir/out" "${'$'}dir/err" "${'$'}dir/status"; rmdir "${'$'}dir"' EXIT
+            trap 'exit 130' INT TERM HUP
+            printf '\033]6973;csu;%s;%s\007' "${'$'}{dir##*/}" "$2" >&3
+            n=0
+            while [ ! -s "${'$'}dir/status" ]; do
+                if [ "${'$'}n" -ge 1200 ]; then echo 'csu timed out' >&2; exit 124; fi
+                sleep 0.1
+                n=$((n+1))
+            done
+            cat "${'$'}dir/out"
+            cat "${'$'}dir/err" >&2
+            exit "$(cat "${'$'}dir/status")"
+        """.trimIndent() + "\n"
+        try {
+            if (force || !csu.exists() || csu.readText() != script) {
+                csu.parentFile?.mkdirs()
+                csu.writeText(script)
+                csu.setExecutable(true, false)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to install csu", e)
+        }
+
         val marker = File(rootfsDir, "usr/local/bin/.bridge_installed")
         if (!force && marker.exists()) {
             return

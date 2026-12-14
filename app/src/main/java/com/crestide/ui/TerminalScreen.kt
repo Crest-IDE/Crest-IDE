@@ -506,6 +506,8 @@ fun TerminalScreen(
         }
     }
 
+    CrestSuDialog(clientRef)
+
     DisposableEffect(Unit) {
         onDispose {
             hideKeyboard()

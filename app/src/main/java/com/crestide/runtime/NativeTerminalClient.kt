@@ -16,6 +16,15 @@ open class NativeTerminalClient(
     private val onSessionFinishedCallback: (() -> Unit)? = null
 ) : TerminalSessionClient, TerminalViewClient {
 
+    var requestHostShell: ((String) -> Unit)? = null
+
+    override fun onHostShellRequested(session: TerminalSession, request: String) {
+        val view = terminalView ?: return
+        if (view.currentSession === session && view.isShown && view.hasWindowFocus()) {
+            requestHostShell?.invoke(request)
+        }
+    }
+
     var terminalView: TerminalView? = null
 
     /**
