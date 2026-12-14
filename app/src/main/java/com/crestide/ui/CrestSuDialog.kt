@@ -1,6 +1,5 @@
 package com.crestide.ui
 
-import android.widget.Toast
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import com.crestide.runtime.CrestSuRequest
@@ -77,23 +76,21 @@ internal fun CrestSuDialog(guest: NativeTerminalClient?) {
 @Composable
 private fun HostTerminal(close: () -> Unit) {
     val context = LocalContext.current
+    var exitStatus by remember { mutableStateOf<Int?>(null) }
     val client = remember {
         object : NativeTerminalClient(context) {
             override fun onSessionFinished(finishedSession: TerminalSession) {
                 if (terminalView == null) return
-                if (finishedSession.exitStatus != 0) {
-                    Toast.makeText(context, "Android su exited with status ${finishedSession.exitStatus}. Check root access.", Toast.LENGTH_LONG).show()
-                }
-                close()
+                if (finishedSession.exitStatus == 0) close() else exitStatus = finishedSession.exitStatus
             }
         }
     }
     val session = remember {
         // Host PTY with a fixed command and no guest environment, input or working directory.
-        val shell = "/system/bin/sh"
+        val path = System.getenv("PATH") ?: "/system/bin:/system/xbin"
         TerminalSession(
-            shell, context.filesDir.absolutePath, arrayOf(shell, "-c", "exec su"),
-            arrayOf("PATH=/system/bin:/system/xbin:/sbin:/vendor/bin", "TERM=xterm-256color",
+            "su", context.filesDir.absolutePath, arrayOf("su", "-c", "exec /system/bin/sh -i"),
+            arrayOf("PATH=$path", "SHELL=/system/bin/sh", "TERM=xterm-256color",
                 "HOME=${context.filesDir.absolutePath}", "ANDROID_ROOT=/system", "ANDROID_DATA=/data"),
             10000, client
         )
@@ -108,7 +105,7 @@ private fun HostTerminal(close: () -> Unit) {
         Surface(Modifier.fillMaxSize()) {
             Column(Modifier.safeDrawingPadding()) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Crest SU · Android host", Modifier.weight(1f).padding(start = 12.dp))
+                    Text(exitStatus?.let { "Crest SU · exit $it" } ?: "Crest SU · Android host", Modifier.weight(1f).padding(start = 12.dp))
                     TextButton(onClick = close) { Text("Close") }
                 }
                 AndroidView(modifier = Modifier.fillMaxWidth().weight(1f), factory = { ctx ->
