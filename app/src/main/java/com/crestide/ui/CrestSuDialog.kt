@@ -5,6 +5,7 @@ import androidx.compose.foundation.verticalScroll
 import com.crestide.runtime.CrestSuRequest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runInterruptible
 import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -138,7 +139,7 @@ internal fun CrestSuDialog(guest: NativeTerminalClient?) {
         state = SuState.Idle
         if (request != null) scope.launch(Dispatchers.IO) {
             try {
-                request.respond(approved)
+                runInterruptible { request.respond(approved) }
             } catch (e: java.io.IOException) {
                 android.util.Log.w("CrestSu", "Cannot deliver command result", e)
             }
