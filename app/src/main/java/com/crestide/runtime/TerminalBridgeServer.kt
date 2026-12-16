@@ -235,7 +235,19 @@ object TerminalBridgeServer {
                 *[![:print:]]*) echo 'csu requires printable ASCII' >&2; exit 2 ;;
             esac
             if [ "${'$'}{#2}" -gt 1024 ]; then echo 'csu command too long' >&2; exit 2; fi
-            exec 3>/dev/tty || exit 1
+            # /dev/tty needs a controlling terminal, which the guest may lack
+            # even when stdio is the terminal PTY; fall back to a tty std fd.
+            # Single exec with stderr suppressed avoids subshell error leakage on Android shells.
+            if exec 3>/dev/tty 2>/dev/null; then
+                :
+            elif [ -t 1 ]; then
+                exec 3>&1
+            elif [ -t 2 ]; then
+                exec 3>&2
+            else
+                echo 'csu: cannot deliver request: no terminal (/dev/tty unavailable and stdout/stderr are not terminals)' >&2
+                exit 1
+            fi
             dir=$(mktemp -d /files/tmp/csu.XXXXXXXXXXXXXXXX) || exit 1
             trap 'rm -f "${'$'}dir/out" "${'$'}dir/err" "${'$'}dir/status"; rmdir "${'$'}dir"' EXIT
             trap 'exit 130' INT TERM HUP
