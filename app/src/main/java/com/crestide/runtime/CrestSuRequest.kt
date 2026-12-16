@@ -19,15 +19,12 @@ internal class CrestSuRequest private constructor(private val dir: File, val com
         }
     }
 
-    // Called on an IO thread after the native confirmation. Never retry a failed command.
-    fun respond(approved: Boolean) {
+    // Called on an IO thread to run the requested command. Never retry a failed command.
+    fun respond() {
         if (!Files.isDirectory(dir.toPath(), LinkOption.NOFOLLOW_LINKS)) return
         val out = Files.createFile(File(dir, "out").toPath()).toFile()
         val err = Files.createFile(File(dir, "err").toPath()).toFile()
-        val code = if (!approved) {
-            err.writeText("csu cancelled\n")
-            126
-        } else runPty(out, err)
+        val code = runPty(out, err)
         Files.write(File(dir, "status").toPath(), code.toString().toByteArray(),
             java.nio.file.StandardOpenOption.CREATE_NEW)
     }

@@ -1,21 +1,17 @@
 package com.crestide.ui
 
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import com.crestide.runtime.CrestSuRequest
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.runInterruptible
-import androidx.compose.foundation.layout.Column
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
-import androidx.compose.ui.Modifier
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalContext
+import com.crestide.runtime.CrestSuRequest
 import com.crestide.runtime.NativeTerminalClient
 import com.termux.terminal.TerminalSession
 import com.termux.view.TerminalView
-
-private enum class SuState { Idle, Confirm }
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runInterruptible
 
 // Live interactive root shell swapped into the guest TerminalView. Kept in a
 // plain holder (not snapshot state): view/session swaps are imperative and
@@ -30,10 +26,8 @@ private class RootShellHolder {
 @Composable
 internal fun CrestSuDialog(guest: NativeTerminalClient?) {
     if (guest == null) return
-    var state by remember(guest) { mutableStateOf(SuState.Idle) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var pending by remember(guest) { mutableStateOf<CrestSuRequest?>(null) }
     val root = remember(guest) { RootShellHolder() }
 
     // Detach the root session (if showing) and reattach the preserved guest
@@ -112,18 +106,23 @@ internal fun CrestSuDialog(guest: NativeTerminalClient?) {
     }
 
     DisposableEffect(guest) {
-        // Interactive `csu` behaves like Termux `su`: open the root shell in
-        // this terminal immediately, no confirmation. `csu -c` still confirms.
+        // Interactive `csu` opens the root shell immediately. `csu -c` executes
+        // immediately too; there is no confirmation dialog.
         // (NativeTerminalClient only forwards while this guest view is the
         // shown, focused, current session, and startRootShell() itself guards
         // against duplicate starts.)
         guest.requestHostShell = { message ->
-            if (state == SuState.Idle) {
-                if (message == "csu") {
-                    startRootShell()
-                } else {
-                    pending = CrestSuRequest.parse(context.filesDir, message)
-                    if (pending != null) state = SuState.Confirm
+            if (message == "csu") {
+                startRootShell()
+            } else {
+                CrestSuRequest.parse(context.filesDir, message)?.let { request ->
+                    scope.launch(Dispatchers.IO) {
+                        try {
+                            runInterruptible { request.respond() }
+                        } catch (e: java.io.IOException) {
+                            android.util.Log.w("CrestSu", "Cannot deliver command result", e)
+                        }
+                    }
                 }
             }
         }
@@ -131,37 +130,5 @@ internal fun CrestSuDialog(guest: NativeTerminalClient?) {
             guest.requestHostShell = null
             restoreRootShell()
         }
-    }
-    val request = pending
-    fun answer(approved: Boolean) {
-        if (state != SuState.Confirm) return
-        pending = null
-        state = SuState.Idle
-        if (request != null) scope.launch(Dispatchers.IO) {
-            try {
-                runInterruptible { request.respond(approved) }
-            } catch (e: java.io.IOException) {
-                android.util.Log.w("CrestSu", "Cannot deliver command result", e)
-            }
-        }
-    }
-    when (state) {
-        SuState.Idle -> Unit
-        SuState.Confirm -> AlertDialog(
-            onDismissRequest = { answer(false) },
-            title = { Text("Run as Android root?") },
-            text = {
-                Column(Modifier.verticalScroll(rememberScrollState())) {
-                    Text("Only continue if you requested this. Commands can change your Android device.")
-                    request?.let {
-                        Text(it.command, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace)
-                    }
-                }
-            },
-            confirmButton = { TextButton(onClick = { answer(true) }) {
-                Text("Run once")
-            } },
-            dismissButton = { TextButton(onClick = { answer(false) }) { Text("Cancel") } }
-        )
     }
 }
