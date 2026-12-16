@@ -42,7 +42,7 @@ internal class CrestSuRequest private constructor(private val dir: File, val com
 
         var output: OutputStream? = null
         var reader: Thread? = null
-        try {
+        return try {
             val stream = out.outputStream()
             output = stream
             // A PTY merges stdout and stderr. The guest csu script only
