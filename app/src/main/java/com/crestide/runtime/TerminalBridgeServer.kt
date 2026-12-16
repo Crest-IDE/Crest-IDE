@@ -237,9 +237,10 @@ object TerminalBridgeServer {
             if [ "${'$'}{#2}" -gt 1024 ]; then echo 'csu command too long' >&2; exit 2; fi
             # /dev/tty needs a controlling terminal, which the guest may lack
             # even when stdio is the terminal PTY; fall back to a tty std fd.
-            # Single exec with stderr suppressed avoids subshell error leakage on Android shells.
-            if exec 3>/dev/tty 2>/dev/null; then
-                :
+            # Probe /dev/tty in a subshell: a failed redirection on exec in the
+            # main shell (a special builtin) terminates non-interactive shells.
+            if ( exec 3>/dev/tty ) 2>/dev/null; then
+                exec 3>/dev/tty
             elif [ -t 1 ]; then
                 exec 3>&1
             elif [ -t 2 ]; then
