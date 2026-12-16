@@ -38,7 +38,7 @@ public final class PtyProcess implements Closeable {
     private PtyProcess(int pid, int masterFd) {
         this.pid = pid;
         ParcelFileDescriptor master = ParcelFileDescriptor.adoptFd(masterFd);
-        this.input = master.createInputStream();
+        this.input = new ParcelFileDescriptor.AutoCloseInputStream(master);
 
         Thread waiter = new Thread(() -> {
             int code = JNI.waitFor(pid);
