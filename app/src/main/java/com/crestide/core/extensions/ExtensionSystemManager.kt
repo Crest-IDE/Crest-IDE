@@ -5,6 +5,7 @@ import android.os.Handler
 import android.os.Looper
 import com.crestide.core.commands.CommandRegistry
 import com.crestide.core.diagnostics.MarkerService
+import com.crestide.core.extensions.commands.RuntimeCommandRegistry
 import com.crestide.core.extensions.contributions.CommandContributionApplier
 import com.crestide.core.extensions.contributions.ThemeContributionApplier
 import com.crestide.core.extensions.contributions.ThemeRegistry
@@ -16,7 +17,6 @@ import com.crestide.core.extensions.host.ExtensionHost
 import com.crestide.core.extensions.host.LanguageFeaturesRpcHandler
 import com.crestide.core.extensions.host.ProcessRpcHandler
 import com.crestide.core.extensions.host.RpcProxyId
-import com.crestide.core.extensions.host.RpcRequest
 import com.crestide.core.extensions.host.WebViewExtensionTransport
 import com.crestide.core.extensions.host.WorkspaceRpcHandler
 import com.crestide.core.extensions.loader.CpmExtensionInstaller
@@ -33,7 +33,6 @@ import com.crestide.workspace.WorkspaceManager
 import org.json.JSONObject
 import java.io.File
 import java.io.InputStream
-import java.util.UUID
 
 /**
  * Facade coordinating extension discovery, contribution registration, and
@@ -54,6 +53,12 @@ class ExtensionSystemManager(
     private var lastActiveLanguageId: String? = null
     @Volatile
     private var lastActiveFilePath: String? = null
+
+    /**
+     * Runtime (`crest.commands.registerCommand`) ownership, kept beside the declarative
+     * [CommandRegistry] so manifest commands keep their existing palette behavior.
+     */
+    private val runtimeCommands = RuntimeCommandRegistry { manifestCommandIds() }
 
     private val commandApplier = CommandContributionApplier(
         commandRegistry = commandRegistry,
@@ -87,6 +92,10 @@ class ExtensionSystemManager(
         transport = transport,
         onDeactivated = { extId ->
             AppLogger.d(TAG, "Cleaning up editor decorations, processes, and providers for deactivated extension '$extId'")
+            val releasedCommands = runtimeCommands.release(extId)
+            if (releasedCommands.isNotEmpty()) {
+                AppLogger.d(TAG, "Released ${releasedCommands.size} runtime command(s) for '$extId'")
+            }
             processRpcHandler.disposeForExtension(extId)
             diagnosticsRpcHandler.disposeForExtension(extId)
             _languageFeaturesHandler.disposeForExtension(extId)
@@ -108,15 +117,51 @@ class ExtensionSystemManager(
                 reject("Missing 'commandId'")
                 return@registerAsyncHandler
             }
+            val args = params.opt("args") ?: JSONObject()
             mainHandler.post {
                 val cmd = commandRegistry.getCommands().firstOrNull { it.id == commandId }
-                if (cmd == null) {
-                    reject("Unknown command '$commandId'")
-                } else {
+                if (cmd != null) {
+                    // Declarative manifest command: run its registry action (the existing
+                    // proxy that dispatches to the owning extension).
                     commandRegistry.execute(cmd)
                     resolve(true)
+                    return@post
                 }
+                val ownerId = runtimeCommands.ownerOf(commandId)
+                if (ownerId == null) {
+                    reject("Unknown command '$commandId'")
+                    return@post
+                }
+                // Runtime command: round-trip to the owning extension for the real result.
+                dispatchRuntimeCommand(ownerId, commandId, args, resolve, reject)
             }
+        }
+
+        registerHandler(
+            proxyId = RpcProxyId.MAIN_THREAD_COMMANDS,
+            method = "register",
+            requiredCapability = ExtensionCapability.COMMANDS
+        ) { extId, params ->
+            val commandId = params.optString("commandId")
+            val result = runtimeCommands.register(extId, commandId)
+            result.getOrElse { err ->
+                AppLogger.w(TAG, "Rejected runtime command '$commandId' for '$extId': ${err.message}")
+                throw err
+            }
+            AppLogger.d(TAG, "Registered runtime command '$commandId' for '$extId'")
+            true
+        }
+
+        registerHandler(
+            proxyId = RpcProxyId.MAIN_THREAD_COMMANDS,
+            method = "unregister",
+            requiredCapability = ExtensionCapability.COMMANDS
+        ) { extId, params ->
+            val commandId = params.optString("commandId")
+            if (runtimeCommands.unregister(extId, commandId)) {
+                AppLogger.d(TAG, "Unregistered runtime command '$commandId' for '$extId'")
+            }
+            true
         }
 
         registerHandler(
@@ -374,7 +419,7 @@ class ExtensionSystemManager(
             .forEach { commandApplier.apply(it) }
     }
 
-    fun executeExtensionCommand(extensionId: String, commandId: String) {
+    fun executeExtensionCommand(extensionId: String, commandId: String, args: Any? = null) {
         AppLogger.i(TAG, "Executing command '$commandId' for extension '$extensionId'")
         host.onActivationEvent("onCommand:$commandId")
         if (!host.activate(extensionId)) {
@@ -382,20 +427,60 @@ class ExtensionSystemManager(
             return
         }
 
-        val req = RpcRequest(
-            id = UUID.randomUUID().toString(),
+        host.sendRequestToExtension(
             extensionId = extensionId,
-            proxyId = RpcProxyId.EXT_HOST_COMMANDS.value,
+            proxyId = RpcProxyId.EXT_HOST_COMMANDS,
             method = "execute",
-            params = org.json.JSONObject().put("commandId", commandId)
+            params = JSONObject().apply {
+                put("commandId", commandId)
+                put("args", args ?: JSONObject())
+            },
+            onSuccess = {},
+            onError = { err ->
+                AppLogger.w(TAG, "Command '$commandId' failed for '$extensionId': $err")
+            }
         )
-        transport.sendToExtension(req.toJson())
     }
+
+    /**
+     * Dispatches a runtime-registered command to its owning extension and resolves the
+     * caller with the extension's actual return value (or its error).
+     */
+    private fun dispatchRuntimeCommand(
+        ownerId: String,
+        commandId: String,
+        args: Any?,
+        resolve: (Any?) -> Unit,
+        reject: (String) -> Unit
+    ) {
+        host.onActivationEvent("onCommand:$commandId")
+        if (!host.activate(ownerId)) {
+            reject("Extension '$ownerId' for command '$commandId' is not active")
+            return
+        }
+        host.sendRequestToExtension(
+            extensionId = ownerId,
+            proxyId = RpcProxyId.EXT_HOST_COMMANDS,
+            method = "execute",
+            params = JSONObject().apply {
+                put("commandId", commandId)
+                put("args", args ?: JSONObject())
+            },
+            onSuccess = { result -> resolve(result) },
+            onError = { err -> reject(err) }
+        )
+    }
+
+    private fun manifestCommandIds(): Set<String> =
+        registry.extensions.value
+            .flatMap { ext -> ext.manifest.contributes.commands.map { it.command } }
+            .toSet()
 
     fun dispose() {
         AppLogger.i(TAG, "Disposing extension system")
         pendingChangeRunnable?.let { mainHandler.removeCallbacks(it) }
         pendingChangeRunnable = null
+        runtimeCommands.clear()
         disposeMarkerListener?.invoke()
         disposeMarkerListener = null
         processRpcHandler.disposeAll()
