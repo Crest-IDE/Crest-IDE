@@ -1,5 +1,46 @@
 # Changelog
 
+## [0.2.3](https://github.com/Crest-IDE/Crest-IDE/compare/Crest-IDE-v0.2.2...Crest-IDE-v0.2.3) (2026-12-18)
+
+
+### Features
+
+* **explorer:** add configurable section visibility with View Options menu ([4d9d913](https://github.com/Crest-IDE/Crest-IDE/commit/4d9d9138f0e518c428b301c81ceaed72dd3ae066))
+* **settings:** canonical settings architecture (Layers 0-4) ([2bf1edf](https://github.com/Crest-IDE/Crest-IDE/commit/2bf1edfe4066bb034bab7cac70a718d660556331))
+* **terminal:** add confirmed Android host shell and one-shot commands via csu ([55872a4](https://github.com/Crest-IDE/Crest-IDE/commit/55872a42ed17e0af9f88d09968f6a633734ddcd8))
+* **terminal:** dynamic tab titles from OSC session titles ([cbb94f1](https://github.com/Crest-IDE/Crest-IDE/commit/cbb94f16a18a7ce68c6d4b1519c7eb7dde68bc08))
+* **terminal:** multiple independent terminal tabs per pane ([d7749ea](https://github.com/Crest-IDE/Crest-IDE/commit/d7749eaea185fe16122c921f15c053624b4c2cc7))
+* **terminal:** open interactive csu root shell in existing terminal view ([abc7470](https://github.com/Crest-IDE/Crest-IDE/commit/abc74700cbfb70f347ef908672b9b964b4e1fe8f))
+* **terminal:** open terminal in editor tab from three-dot menu ([ee13055](https://github.com/Crest-IDE/Crest-IDE/commit/ee13055d15f914f4087c7f529c82fc21e223402e))
+
+
+### Bug Fixes
+
+* **csu:** avoid /dev/tty redirection terminating shell ([6dd3976](https://github.com/Crest-IDE/Crest-IDE/commit/6dd3976c26b4be62f2b977c4725caf915020b995))
+* **csu:** give one-shot csu -c a real PTY ([21e4121](https://github.com/Crest-IDE/Crest-IDE/commit/21e41218802435a1666a99e94e1b137e53654f1c))
+* **csu:** remove root confirmation dialog ([eb7dbe4](https://github.com/Crest-IDE/Crest-IDE/commit/eb7dbe4ba95e8fdf04f0c43bab87b055b3be6068))
+* **csu:** return PTY command result from runPty ([d6322e1](https://github.com/Crest-IDE/Crest-IDE/commit/d6322e11755c87988f6d9758d18158f39efcf166))
+* **explorer:** anchor View Options menu to ellipsis trigger ([57956bd](https://github.com/Crest-IDE/Crest-IDE/commit/57956bd7473f13129920b8a147a980e52bc8ba7f))
+* **explorer:** host View Options menu in same window ([2088387](https://github.com/Crest-IDE/Crest-IDE/commit/20883879114259a27b43ab17c8f28dea55597493))
+* **explorer:** move View Options check tick to right side ([bd94ac6](https://github.com/Crest-IDE/Crest-IDE/commit/bd94ac686ce4c4a75627adc236f7f67182e401a4))
+* improve Crest root shell handling ([5e4f847](https://github.com/Crest-IDE/Crest-IDE/commit/5e4f847f8fea3d8f5ff4d2cd2e2db6e0b38fcf36))
+* **runtime:** replace crest-chroot with rebuilt Xt_loader ([f5b78c6](https://github.com/Crest-IDE/Crest-IDE/commit/f5b78c6f9f4bb8850a66a963eb849823fcacc0e4))
+* **split:** give focused lower pane full keyboard-safe height ([acb188a](https://github.com/Crest-IDE/Crest-IDE/commit/acb188afba220591507f1bb47054f24dec919200))
+* **terminal:** activate terminal tab when last file closes ([62b74d4](https://github.com/Crest-IDE/Crest-IDE/commit/62b74d4a2604f63186dea0304511f87789f754be))
+* **terminal:** create independent session for terminal tab ([06c5c53](https://github.com/Crest-IDE/Crest-IDE/commit/06c5c530abb8f042752f32aba39c985502e307b9))
+* **terminal:** drive terminal colors from active Crest theme ([e1c1e97](https://github.com/Crest-IDE/Crest-IDE/commit/e1c1e97c4afb3f78f5a82344f3dcef7730ba643c))
+* **terminal:** hide tab header and move open-in-tab to top-bar menu ([c7857f8](https://github.com/Crest-IDE/Crest-IDE/commit/c7857f8ac2b556a87149cd162e5530a606a3771e))
+* **terminal:** mirror active terminal into new split pane ([9d2a828](https://github.com/Crest-IDE/Crest-IDE/commit/9d2a828e38955f194ab8efa5ce99b782730f1ab1))
+* **terminal:** use Android PATH for interactive csu and keep errors visible ([8027d90](https://github.com/Crest-IDE/Crest-IDE/commit/8027d90afa7ffdbbba015180b54ad8b8ec114019))
+* **terminal:** use AutoCloseInputStream in PtyProcess ([0e3237a](https://github.com/Crest-IDE/Crest-IDE/commit/0e3237aa132cbe8ef350523ecb3be2813fb8a366))
+* **theme:** derive contrast-aware suggestion palette ([6f39e7d](https://github.com/Crest-IDE/Crest-IDE/commit/6f39e7dfa4d294c5cd618ca80a4cd0ebbff6a3fd))
+* **theme:** theme the suggestion widget from active editor theme ([98dbad3](https://github.com/Crest-IDE/Crest-IDE/commit/98dbad345458b3aecaf61745a600e2b88cf2315f))
+
+
+### Performance Improvements
+
+* gate WebView debugging to debug builds and make secondary prewarm configurable ([8fd3727](https://github.com/Crest-IDE/Crest-IDE/commit/8fd3727086782e12832f6f9665124a43b317d044))
+
 ## [0.2.2](https://github.com/Crest-IDE/Crest-IDE/compare/Crest-IDE-v0.2.1...Crest-IDE-v0.2.2) (2026-12-13)
 
 
