@@ -21,6 +21,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
+import com.crestide.BuildConfig
 
 /**
  * Hosts the Mythic WebView editor surface with local asset interception and touch-focus routing.
@@ -40,7 +41,9 @@ fun CrestEditorScreen(
     val webView = remember {
         WebView(context).apply {
             setBackgroundColor(backgroundColor)
-            WebView.setWebContentsDebuggingEnabled(true)
+            // Keep remote inspection available for local builds only. Leaving it on in
+            // release keeps Chromium's debug/serialization paths live for every WebView.
+            WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT

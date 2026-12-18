@@ -122,6 +122,16 @@ internal enum class SecondaryPrewarmState {
          */
         fun afterWatchdog(current: SecondaryPrewarmState): SecondaryPrewarmState =
             if (current == BOOTING) FAILED else current
+
+        /**
+         * Whether the idle secondary surface should be pre-warmed, from the raw
+         * `workbench.prewarmSecondaryPane` setting value. Absent or non-boolean values
+         * fall back to [DEFAULT_ENABLED] (the historical always-warm behaviour).
+         */
+        fun isPrewarmEnabled(settingValue: Any?): Boolean =
+            (settingValue as? Boolean) ?: DEFAULT_ENABLED
+
+        const val DEFAULT_ENABLED: Boolean = true
     }
 }
 
@@ -206,6 +216,15 @@ class MainActivity : ComponentActivity() {
             state = SecondaryPrewarmState.IDLE
         }
 
+        /** Clears all parked state (used when the Activity tears the slot down). */
+        fun forgetAll() {
+            onWebViewCreated = null
+            webView = null
+            bootedFor = null
+            ready = false
+            state = SecondaryPrewarmState.IDLE
+        }
+
         /** True when the warm instance may be handed to the split pane right now. */
         val isAdoptable: Boolean
             get() = webView != null && ready && state == SecondaryPrewarmState.READY
@@ -257,6 +276,11 @@ class MainActivity : ComponentActivity() {
             com.crestide.editor.EditorSurfaceLifecycle.destroy(wv)
         }
         paneWebViews.clear()
+        // The parked pre-warm surface is never a pane, so it has no registry entry.
+        // Tear it down explicitly here; the guarded path keeps this idempotent with
+        // any disposal that already ran during composition teardown.
+        secondaryPrewarm.webView?.let { com.crestide.editor.EditorSurfaceLifecycle.destroy(it) }
+        secondaryPrewarm.forgetAll()
         webView = null
     }
 
@@ -306,6 +330,13 @@ class MainActivity : ComponentActivity() {
             // Read from newly created panes' bridge callbacks, which are captured once,
             // so they must see the *current* theme (including a live preview).
             val currentThemeIdState = rememberUpdatedState(activeThemeId)
+
+            // Secondary editor surface pre-warm (see SecondaryPrewarmSlot). Off skips
+            // the idle WebView entirely; Split then creates its pane lazily. Defaults
+            // to true, matching the historical behaviour.
+            val prewarmEnabled = SecondaryPrewarmState.isPrewarmEnabled(
+                settingsMap[SettingsManager.KEY_EDITOR_PREWARM_SECONDARY]
+            )
 
             // Always paint new editor surfaces in the active theme's background.
             SideEffect {
@@ -1577,7 +1608,9 @@ class MainActivity : ComponentActivity() {
                                                     !showTerminal && primaryPane.tabs.isEmpty() &&
                                                         !TerminalTabPlan.isTabShowing(primaryPane)
                                                 )
-                                                if (hasBeenResumed && primaryPane.tabs.isNotEmpty()) {
+                                                if (hasBeenResumed && prewarmEnabled &&
+                                                    primaryPane.tabs.isNotEmpty()
+                                                ) {
                                                     // The parked slot stays composed for as long as this
                                                     // layout is single-paned, so the warmed WebView is never
                                                     // destroyed by a terminal/settings overlay, by the

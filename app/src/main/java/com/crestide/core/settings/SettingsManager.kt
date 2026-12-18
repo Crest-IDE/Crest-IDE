@@ -160,6 +160,19 @@ class SettingsManager internal constructor(
         const val KEY_EDITOR_FOLDING = "editor.folding"
         const val KEY_EDITOR_FONT_FAMILY = "editor.fontFamily"
 
+        /**
+         * Whether the idle secondary editor surface is pre-warmed so opening Split
+         * does not boot the editor engine from scratch. Off means Split creates the
+         * secondary pane lazily (a slightly slower first split, but one fewer idle
+         * WebView/Chromium renderer resident while single-paned).
+         *
+         * Deliberately in the `workbench.` namespace, not `editor.`: after the Mythic
+         * handshake [replaceEditorDefinitions] replaces every non-theme `editor.*`
+         * definition with Mythic's schema, which would drop this (Crest-owned) one and
+         * silently disable the toggle.
+         */
+        const val KEY_EDITOR_PREWARM_SECONDARY = "workbench.prewarmSecondaryPane"
+
         const val KEY_TERMINAL_FONT_SIZE = "terminal.integrated.fontSize"
         const val KEY_TERMINAL_CURSOR_STYLE = "terminal.integrated.cursorStyle"
         const val KEY_TERMINAL_DEFAULT_SHELL = "terminal.integrated.shell"
@@ -285,6 +298,14 @@ class SettingsManager internal constructor(
                 title = "Editor: Folding",
                 category = CAT_EDITOR,
                 description = "Controls whether the editor has code folding enabled.",
+                type = SettingType.BOOLEAN,
+                defaultValue = true
+            ),
+            SettingDefinition(
+                key = KEY_EDITOR_PREWARM_SECONDARY,
+                title = "Editor: Pre-warm Secondary Pane",
+                category = CAT_EDITOR,
+                description = "Keeps an idle secondary editor surface loaded so opening a split pane is instant. Disabling it saves one resident editor engine while you stay in a single pane; the first split then boots it on demand.",
                 type = SettingType.BOOLEAN,
                 defaultValue = true
             ),

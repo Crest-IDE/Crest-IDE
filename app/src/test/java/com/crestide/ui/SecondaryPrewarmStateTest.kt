@@ -47,4 +47,25 @@ class SecondaryPrewarmStateTest {
             SecondaryPrewarmState.afterWatchdog(SecondaryPrewarmState.FAILED)
         )
     }
+
+    @Test
+    fun `prewarming is enabled by default when the setting is unset`() {
+        // Absent setting must preserve the historical always-warm behaviour.
+        assertEquals(true, SecondaryPrewarmState.isPrewarmEnabled(null))
+        assertEquals(true, SecondaryPrewarmState.isPrewarmEnabled(SecondaryPrewarmState.DEFAULT_ENABLED))
+    }
+
+    @Test
+    fun `an explicit false disables prewarming and an explicit true keeps it`() {
+        assertEquals(false, SecondaryPrewarmState.isPrewarmEnabled(false))
+        assertEquals(true, SecondaryPrewarmState.isPrewarmEnabled(true))
+    }
+
+    @Test
+    fun `a malformed setting value falls back to the default`() {
+        // Settings can arrive from a hand-edited file; anything but a boolean must not
+        // accidentally disable the warm surface (or crash the toggle).
+        assertEquals(true, SecondaryPrewarmState.isPrewarmEnabled("false"))
+        assertEquals(true, SecondaryPrewarmState.isPrewarmEnabled(0))
+    }
 }
