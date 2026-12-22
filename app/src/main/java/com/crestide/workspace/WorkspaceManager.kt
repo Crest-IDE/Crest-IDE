@@ -8,6 +8,13 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.security.MessageDigest
 
+/** Result of lazily listing the immediate children of one directory. */
+sealed interface DirectoryListing {
+    data class Success(val items: List<FileTreeItem>) : DirectoryListing
+    data class Failed(val error: Throwable) : DirectoryListing
+    data object Missing : DirectoryListing
+}
+
 object WorkspaceManager {
 
     fun getWorkspaceDir(context: Context): File {
@@ -135,6 +142,68 @@ h1 {
             )
         }
         return result
+    }
+
+    /**
+     * Lazily lists the immediate children of one directory for the Explorer tree.
+     *
+     * Sorting ([FileTreeItem] directories first, then case-insensitive name), hidden-file
+     * filtering, `files.exclude` matching and heavy-directory skipping match the existing
+     * [listRootFiles] / [listFilesRecursively] behavior. Children of heavy directories are
+     * never enumerated unless the heavy directory itself is the workspace root.
+     */
+    fun listDirectoryChildren(
+        directory: File,
+        level: Int = 0,
+        rootDir: File = directory,
+        excludePatterns: Map<String, Boolean> = emptyMap(),
+        showHiddenFiles: Boolean = false
+    ): DirectoryListing {
+        try {
+            if (!directory.exists() || !directory.isDirectory) {
+                return DirectoryListing.Missing
+            }
+        } catch (e: SecurityException) {
+            return DirectoryListing.Failed(e)
+        }
+
+        val isRootDirectory = try {
+            directory.canonicalPath == rootDir.canonicalPath
+        } catch (_: Exception) {
+            directory.absolutePath == rootDir.absolutePath
+        }
+        if (!isRootDirectory && isHeavyDir(directory.name)) {
+            return DirectoryListing.Success(emptyList())
+        }
+
+        val files = try {
+            directory.listFiles()
+        } catch (e: SecurityException) {
+            return DirectoryListing.Failed(e)
+        } ?: return DirectoryListing.Failed(
+            java.io.IOException("Unable to list directory: ${directory.absolutePath}")
+        )
+
+        val sortedFiles = files.sortedWith(compareBy({ !it.isDirectory }, { it.name.lowercase() }))
+        val result = ArrayList<FileTreeItem>(sortedFiles.size)
+        for (file in sortedFiles) {
+            if (!showHiddenFiles && file.name.startsWith(".")) {
+                continue
+            }
+            if (excludePatterns.isNotEmpty() && com.crestide.core.filesystem.GlobMatcher.isFileExcluded(file, rootDir, excludePatterns)) {
+                continue
+            }
+            result.add(
+                FileTreeItem(
+                    id = file.absolutePath,
+                    name = file.name,
+                    isDirectory = file.isDirectory,
+                    level = level,
+                    path = file.absolutePath
+                )
+            )
+        }
+        return DirectoryListing.Success(result)
     }
 
     private fun isHeavyDir(name: String): Boolean {
