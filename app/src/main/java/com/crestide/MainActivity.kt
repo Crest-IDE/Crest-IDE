@@ -6,6 +6,7 @@ import android.util.Log
 import android.webkit.WebView
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
@@ -61,6 +62,7 @@ import com.crestide.editor.MythicBridge
 import com.crestide.runtime.RootfsManager
 import com.crestide.runtime.TerminalSessionManager
 import com.crestide.ui.EditorPaneState
+import com.crestide.ui.ExitConfirmation
 import com.crestide.ui.AdoptionPlan
 import com.crestide.ui.PaneKeyRouting
 import com.crestide.ui.SplitSash
@@ -2242,6 +2244,25 @@ class MainActivity : ComponentActivity() {
                             StoragePermissionHelper.requestStoragePermission(context)
                         }
                     )
+                }
+
+                // Double-back-to-exit. This root handler is registered last, so every
+                // nested BackHandler above (drawer, settings, extensions, quick pick,
+                // terminal, dialogs) claims Back first whenever it has something to
+                // close; only a press nothing consumed reaches here, and the first one
+                // warns instead of leaving the IDE.
+                val exitConfirmation = remember { ExitConfirmation() }
+                val activity = context as? android.app.Activity
+                BackHandler {
+                    if (exitConfirmation.onBackPress()) {
+                        activity?.finish()
+                    } else {
+                        Toast.makeText(
+                            context,
+                            ExitConfirmation.MESSAGE,
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
                 }
                 }
             }
