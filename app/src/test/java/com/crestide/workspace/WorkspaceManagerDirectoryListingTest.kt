@@ -218,11 +218,113 @@ class WorkspaceManagerDirectoryListingTest {
         assertTrue((nullFailure as DirectoryListing.Failed).error is IOException)
     }
 
+    @Test
+    fun `listDirectoryChildren does not enumerate a heavy directory when rootDir is omitted`() {
+        val root = tempFolder.newFolder("heavy-omitted")
+        val nodeModules = File(root, "node_modules").apply { mkdirs() }
+        File(nodeModules, "pkg.js").writeText("p")
+        val build = File(root, "build").apply { mkdirs() }
+        File(build, "out.txt").writeText("o")
+        val normal = File(root, "normal").apply { mkdirs() }
+        File(normal, "file.kt").writeText("f")
+
+        // No rootDir passed: heavy protection must still apply, even though the
+        // omitted-rootDir default would otherwise treat the directory as its
+        // own root.
+        val nodeModulesListing = WorkspaceManager.listDirectoryChildren(nodeModules)
+        assertTrue(nodeModulesListing is DirectoryListing.Success)
+        assertTrue((nodeModulesListing as DirectoryListing.Success).items.isEmpty())
+
+        val buildListing = WorkspaceManager.listDirectoryChildren(build)
+        assertTrue(buildListing is DirectoryListing.Success)
+        assertTrue((buildListing as DirectoryListing.Success).items.isEmpty())
+
+        // Control: a normal directory listed the same way still enumerates.
+        val normalListing = WorkspaceManager.listDirectoryChildren(normal)
+        assertTrue(normalListing is DirectoryListing.Success)
+        assertEquals(
+            listOf("file.kt"),
+            (normalListing as DirectoryListing.Success).items.map { it.name }
+        )
+    }
+
+    @Test
+    fun `listDirectoryChildren enumerates a heavy directory explicitly passed as its own root`() {
+        // A workspace whose root is literally named "build" keeps working when
+        // the caller explicitly passes that directory as rootDir.
+        val buildRoot = tempFolder.newFolder("build")
+        File(buildRoot, "out.txt").writeText("o")
+        File(buildRoot, "keep.kt").writeText("k")
+
+        val listing = WorkspaceManager.listDirectoryChildren(
+            directory = buildRoot,
+            rootDir = buildRoot
+        )
+        assertTrue(listing is DirectoryListing.Success)
+        assertEquals(
+            listOf("keep.kt", "out.txt"),
+            (listing as DirectoryListing.Success).items.map { it.name }
+        )
+    }
+
+    @Test
+    fun `listDirectoryChildren returns Missing when the directory disappears while listing`() {
+        val root = tempFolder.newFolder("deleted-race")
+        val doomed = File(root, "doomed").apply { mkdirs() }
+        File(doomed, "file.txt").writeText("x")
+
+        // Deterministic stand-in for the delete-between-check-and-listFiles race:
+        // the directory exists at the initial check, listFiles() deletes it and
+        // returns null, so the result must be Missing rather than Failed.
+        val listing = WorkspaceManager.listDirectoryChildren(DeletingOnListDirectory(doomed.path))
+
+        assertTrue(listing is DirectoryListing.Missing)
+        assertFalse(doomed.exists())
+    }
+
+    @Test
+    fun `listDirectoryChildren returns Missing when the directory is replaced by a file while listing`() {
+        val root = tempFolder.newFolder("replaced-race")
+        val replaced = File(root, "replaced").apply { mkdirs() }
+        File(replaced, "file.txt").writeText("x")
+
+        val listing = WorkspaceManager.listDirectoryChildren(ReplacingOnListDirectory(replaced.path))
+
+        assertTrue(listing is DirectoryListing.Missing)
+        assertTrue(File(replaced.path).isFile)
+    }
+
     private class ThrowingDirectory(path: String) : File(path) {
         override fun listFiles(): Array<File>? = throw SecurityException("Permission denied")
     }
 
     private class NullListingDirectory(path: String) : File(path) {
         override fun listFiles(): Array<File>? = null
+    }
+
+    // NOTE: deletion goes through a plain File(path), not `this` — calling
+    // deleteRecursively() on the subclass instance would re-enter this override
+    // from the tree walk and recurse forever.
+    private class DeletingOnListDirectory(path: String) : File(path) {
+        private var acted = false
+        override fun listFiles(): Array<File>? {
+            if (!acted) {
+                acted = true
+                File(path).deleteRecursively()
+            }
+            return null
+        }
+    }
+
+    private class ReplacingOnListDirectory(path: String) : File(path) {
+        private var acted = false
+        override fun listFiles(): Array<File>? {
+            if (!acted) {
+                acted = true
+                File(path).deleteRecursively()
+                File(path).writeText("now a file")
+            }
+            return null
+        }
     }
 }

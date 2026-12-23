@@ -149,13 +149,21 @@ h1 {
      *
      * Sorting ([FileTreeItem] directories first, then case-insensitive name), hidden-file
      * filtering, `files.exclude` matching and heavy-directory skipping match the existing
-     * [listRootFiles] / [listFilesRecursively] behavior. Children of heavy directories are
-     * never enumerated unless the heavy directory itself is the workspace root.
+     * [listRootFiles] / [listFilesRecursively] behavior.
+     *
+     * Heavy directories (`.git`, `node_modules`, `.gradle`, `build`, `.svn`, `.hg`) are
+     * never enumerated unless the caller explicitly passes that directory itself as
+     * [rootDir]. Omitting [rootDir] (the `null` default) treats [directory] as its own
+     * root for exclude matching, but it is *not* an explicit-root claim: a heavy
+     * directory listed without [rootDir] safely returns an empty success instead of
+     * being enumerated. This keeps heavy-directory protection safe for callers that
+     * do not thread the workspace root through, while a workspace whose root really
+     * is named e.g. `build` still lists normally when passed explicitly.
      */
     fun listDirectoryChildren(
         directory: File,
         level: Int = 0,
-        rootDir: File = directory,
+        rootDir: File? = null,
         excludePatterns: Map<String, Boolean> = emptyMap(),
         showHiddenFiles: Boolean = false
     ): DirectoryListing {
@@ -167,12 +175,13 @@ h1 {
             return DirectoryListing.Failed(e)
         }
 
-        val isRootDirectory = try {
+        val effectiveRootDir = rootDir ?: directory
+        val isExplicitRootDirectory = rootDir != null && try {
             directory.canonicalPath == rootDir.canonicalPath
         } catch (_: Exception) {
             directory.absolutePath == rootDir.absolutePath
         }
-        if (!isRootDirectory && isHeavyDir(directory.name)) {
+        if (!isExplicitRootDirectory && isHeavyDir(directory.name)) {
             return DirectoryListing.Success(emptyList())
         }
 
@@ -180,9 +189,22 @@ h1 {
             directory.listFiles()
         } catch (e: SecurityException) {
             return DirectoryListing.Failed(e)
-        } ?: return DirectoryListing.Failed(
-            java.io.IOException("Unable to list directory: ${directory.absolutePath}")
-        )
+        } ?: run {
+            // listFiles() returns null both for unreadable directories and for a
+            // directory deleted (or replaced by a file) between the existence
+            // check above and this call. Re-check so the deletion race reports
+            // Missing instead of a misleading IO failure.
+            try {
+                if (!directory.exists() || !directory.isDirectory) {
+                    return DirectoryListing.Missing
+                }
+            } catch (e: SecurityException) {
+                return DirectoryListing.Failed(e)
+            }
+            return DirectoryListing.Failed(
+                java.io.IOException("Unable to list directory: ${directory.absolutePath}")
+            )
+        }
 
         val sortedFiles = files.sortedWith(compareBy({ !it.isDirectory }, { it.name.lowercase() }))
         val result = ArrayList<FileTreeItem>(sortedFiles.size)
@@ -190,7 +212,7 @@ h1 {
             if (!showHiddenFiles && file.name.startsWith(".")) {
                 continue
             }
-            if (excludePatterns.isNotEmpty() && com.crestide.core.filesystem.GlobMatcher.isFileExcluded(file, rootDir, excludePatterns)) {
+            if (excludePatterns.isNotEmpty() && com.crestide.core.filesystem.GlobMatcher.isFileExcluded(file, effectiveRootDir, excludePatterns)) {
                 continue
             }
             result.add(
