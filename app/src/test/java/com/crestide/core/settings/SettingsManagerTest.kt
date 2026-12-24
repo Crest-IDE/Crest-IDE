@@ -449,6 +449,119 @@ class SettingsManagerTest {
         assertEquals(14, sm.get<Int>(SettingsManager.KEY_EDITOR_FONT_SIZE))
     }
 
+    // ---------------------------------------------------------------------
+    // window.* visibility settings (Crest-owned, must survive the Mythic swap)
+    // ---------------------------------------------------------------------
+
+    @Test
+    fun windowVisibilitySettingsDefaultToVisible() {
+        val sm = manager()
+
+        assertEquals(false, sm.get<Boolean>(SettingsManager.KEY_WINDOW_HIDE_STATUS_BAR))
+        assertEquals(false, sm.get<Boolean>(SettingsManager.KEY_WINDOW_HIDE_EXTRA_KEYS))
+        // Defaults are runtime-only: nothing is written to disk for them.
+        assertTrue(!settingsFile().exists() || !JSONObject(settingsFile().readText())
+            .has(SettingsManager.KEY_WINDOW_HIDE_EXTRA_KEYS))
+    }
+
+    @Test
+    fun windowVisibilitySettingsAreRegisteredInWindowCategory() {
+        val defs = SettingsManager.SCHEMA.filter { it.category == SettingsManager.CAT_WINDOW }
+
+        assertEquals(2, defs.size)
+        defs.forEach { def ->
+            assertEquals(SettingType.BOOLEAN, def.type)
+            assertEquals(false, def.defaultValue)
+            assertFalse(def.description.isBlank())
+            assertFalse(def.title.isBlank())
+        }
+        assertEquals(
+            setOf(
+                SettingsManager.KEY_WINDOW_HIDE_STATUS_BAR,
+                SettingsManager.KEY_WINDOW_HIDE_EXTRA_KEYS
+            ),
+            defs.map { it.key }.toSet()
+        )
+        // The Window category must render as its own group in the settings screen.
+        assertEquals("Window", SettingsManager.CAT_WINDOW)
+    }
+
+    @Test
+    fun windowVisibilitySettingsPersistAndSurviveReload() {
+        val sm = manager()
+        sm.set(SettingsManager.KEY_WINDOW_HIDE_STATUS_BAR, true)
+        sm.set(SettingsManager.KEY_WINDOW_HIDE_EXTRA_KEYS, true)
+
+        val persisted = JSONObject(settingsFile().readText())
+        assertTrue(persisted.getBoolean(SettingsManager.KEY_WINDOW_HIDE_STATUS_BAR))
+        assertTrue(persisted.getBoolean(SettingsManager.KEY_WINDOW_HIDE_EXTRA_KEYS))
+
+        // A fresh manager over the same file is the restart / activity-recreation path.
+        val restarted = manager()
+        assertEquals(true, restarted.get<Boolean>(SettingsManager.KEY_WINDOW_HIDE_STATUS_BAR))
+        assertEquals(true, restarted.get<Boolean>(SettingsManager.KEY_WINDOW_HIDE_EXTRA_KEYS))
+    }
+
+    @Test
+    fun windowVisibilitySettingsRejectNonBooleanValues() {
+        val sm = manager()
+
+        sm.set(SettingsManager.KEY_WINDOW_HIDE_STATUS_BAR, "true")
+        sm.set(SettingsManager.KEY_WINDOW_HIDE_EXTRA_KEYS, 1)
+
+        // Rejected values never reach the effective model nor the file.
+        assertEquals(false, sm.get<Boolean>(SettingsManager.KEY_WINDOW_HIDE_STATUS_BAR))
+        assertEquals(false, sm.get<Boolean>(SettingsManager.KEY_WINDOW_HIDE_EXTRA_KEYS))
+        assertTrue(!settingsFile().exists() || !JSONObject(settingsFile().readText())
+            .has(SettingsManager.KEY_WINDOW_HIDE_STATUS_BAR))
+
+        // A boolean written straight into settings.json is accepted on load.
+        settingsFile().writeText(
+            JSONObject().put(SettingsManager.KEY_WINDOW_HIDE_EXTRA_KEYS, true).toString()
+        )
+        assertEquals(true, manager().get<Boolean>(SettingsManager.KEY_WINDOW_HIDE_EXTRA_KEYS))
+    }
+
+    @Test
+    fun windowVisibilitySettingsResetAndNotifyListeners() {
+        val sm = manager()
+        val seen = mutableListOf<Pair<String, Any>>()
+        sm.addChangeListener { key, value -> seen.add(key to value) }
+
+        sm.set(SettingsManager.KEY_WINDOW_HIDE_EXTRA_KEYS, true)
+        assertTrue(sm.isModified(SettingsManager.KEY_WINDOW_HIDE_EXTRA_KEYS))
+
+        sm.reset(SettingsManager.KEY_WINDOW_HIDE_EXTRA_KEYS)
+        assertFalse(sm.isModified(SettingsManager.KEY_WINDOW_HIDE_EXTRA_KEYS))
+        assertEquals(false, sm.get<Boolean>(SettingsManager.KEY_WINDOW_HIDE_EXTRA_KEYS))
+        assertFalse(
+            JSONObject(settingsFile().readText()).has(SettingsManager.KEY_WINDOW_HIDE_EXTRA_KEYS)
+        )
+
+        // set() + reset() each notify once with a boolean for this key.
+        val forKey = seen.filter { it.first == SettingsManager.KEY_WINDOW_HIDE_EXTRA_KEYS }
+        assertEquals(listOf(true, false), forKey.map { it.second })
+    }
+
+    @Test
+    fun windowVisibilitySettingsSurviveMythicSchemaReplacement() {
+        val sm = manager()
+        sm.set(SettingsManager.KEY_WINDOW_HIDE_STATUS_BAR, true)
+        sm.set(SettingsManager.KEY_WINDOW_HIDE_EXTRA_KEYS, true)
+
+        assertTrue(sm.replaceEditorDefinitions(mythicSchemaJson()))
+
+        // Crest-owned window.* definitions and values must not be replaced.
+        assertTrue(
+            SettingsManager.SCHEMA.any { it.key == SettingsManager.KEY_WINDOW_HIDE_STATUS_BAR }
+        )
+        assertTrue(
+            SettingsManager.SCHEMA.any { it.key == SettingsManager.KEY_WINDOW_HIDE_EXTRA_KEYS }
+        )
+        assertEquals(true, sm.get<Boolean>(SettingsManager.KEY_WINDOW_HIDE_STATUS_BAR))
+        assertEquals(true, sm.get<Boolean>(SettingsManager.KEY_WINDOW_HIDE_EXTRA_KEYS))
+    }
+
     @Test
     fun rc2MigrationRunsOnceAndExplicitWordWrapSurvivesRestart() {
         // First process: migration pass runs and is persisted internally.

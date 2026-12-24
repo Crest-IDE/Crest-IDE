@@ -55,6 +55,7 @@ import com.crestide.core.commands.EditorCommandProvider
 import com.crestide.core.extensions.ExtensionSystemManager
 import com.crestide.core.permission.StoragePermissionHelper
 import com.crestide.core.platform.KeyboardHelper
+import com.crestide.core.platform.SystemUiController
 import com.crestide.core.settings.SettingsManager
 import com.crestide.editor.CrestEditorScreen
 import com.crestide.editor.EditorSurfaceLifecycle
@@ -306,6 +307,21 @@ class MainActivity : ComponentActivity() {
         initialViewModel.initAutoSave(settingsManager)
         initialViewModel.loadWorkspace(applicationContext)
 
+        // Apply the persisted status bar preference before the first frame is drawn,
+        // so a user who hides the bar never sees it flash on launch or after an
+        // Activity recreation (rotation, theme/font change, process restart). The
+        // Compose effect inside setContent keeps it in sync afterwards.
+        SystemUiController.apply(
+            activity = this,
+            hideStatusBar = settingsManager
+                .getOrDefault(SettingsManager.KEY_WINDOW_HIDE_STATUS_BAR, false),
+            // Icon contrast only; the Compose effect below re-applies it once the
+            // resolved theme (including extension themes) is known.
+            darkTheme = androidx.core.graphics.ColorUtils.calculateLuminance(
+                settingsManager.getThemeBackgroundColor()
+            ) < 0.5
+        )
+
         setContent {
             val context = LocalContext.current
             val viewModel: MainViewModel = viewModel()
@@ -339,6 +355,13 @@ class MainActivity : ComponentActivity() {
             val prewarmEnabled = SecondaryPrewarmState.isPrewarmEnabled(
                 settingsMap[SettingsManager.KEY_EDITOR_PREWARM_SECONDARY]
             )
+
+            // Window visibility preferences (Window category). Both only *remove* chrome
+            // that Crest itself draws, so the existing geometry stays authoritative:
+            // WorkspaceLayout measures the real bottom bar height and reads the real
+            // insets, and the system bars are still reported to Compose as usual.
+            val hideExtraKeys = settingsMap[SettingsManager.KEY_WINDOW_HIDE_EXTRA_KEYS] as? Boolean ?: false
+            val hideSystemStatusBar = settingsMap[SettingsManager.KEY_WINDOW_HIDE_STATUS_BAR] as? Boolean ?: false
 
             // Always paint new editor surfaces in the active theme's background.
             SideEffect {
@@ -377,6 +400,20 @@ class MainActivity : ComponentActivity() {
                 // so sessions created later inherit the active scheme.
                 TerminalSessionManager.applyThemeColors(
                     TerminalThemeColors.fromCrestColors(activeTheme.colors)
+                )
+            }
+
+            // Apply the system status bar preference whenever it (or the theme's
+            // light/dark mode, which drives the bar icon contrast) changes. No
+            // Activity recreation: the insets controller flips visibility in place
+            // and we ask for a fresh inset pass so the top padding collapses or
+            // returns in the same frame the window settles. The initial value is
+            // also applied in onCreate before the first frame is drawn.
+            LaunchedEffect(hideSystemStatusBar, activeTheme.colors.isDark) {
+                SystemUiController.apply(
+                    activity = this@MainActivity,
+                    hideStatusBar = hideSystemStatusBar,
+                    darkTheme = activeTheme.colors.isDark
                 )
             }
 
@@ -1977,7 +2014,13 @@ class MainActivity : ComponentActivity() {
                                     },
                                     bottomBar = {
                                         Column(modifier = Modifier.fillMaxWidth()) {
-                                TermuxExtraKeysToolbar(
+                                // Extra keys are a typing aid, not chrome: hiding them
+                                // leaves the workbench status bar below untouched. The
+                                // bar slot's height is measured by WorkspaceLayout, so
+                                // dropping the toolbar here is all that the keyboard /
+                                // terminal / split geometry needs to follow along.
+                                if (!hideExtraKeys) {
+                                  TermuxExtraKeysToolbar(
                                     isCtrlActive = isCtrlActive,
                                     isCtrlLocked = isCtrlLocked,
                                     isAltActive = isAltActive,
@@ -2087,6 +2130,7 @@ class MainActivity : ComponentActivity() {
                                         MythicBridge.setModifiers(keyTarget, isCtrlActive, isAltActive)
                                     }
                                 )
+                                }
                                 CrestStatusBar(
                                     language = activeLanguage
                                 )
@@ -2175,7 +2219,8 @@ class MainActivity : ComponentActivity() {
                             // Escape / tap-outside: revert the preview.
                             themePreview = null
                             showThemePicker = false
-                        }
+                        },
+                        extraKeysVisible = !hideExtraKeys
                     )
                 }
 
@@ -2231,7 +2276,11 @@ class MainActivity : ComponentActivity() {
                                     viewModel.refreshWorkspace(this@MainActivity)
                                 }
                             }
-                        }
+                        },
+                        // The picker leaves the bottom bars tappable; reserve only the
+                        // strip that is actually drawn (status bar, plus extra keys
+                        // when window.hideExtraKeys is off).
+                        extraKeysVisible = !hideExtraKeys
                     )
                 }
 

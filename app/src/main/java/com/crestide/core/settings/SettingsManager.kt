@@ -141,6 +141,7 @@ class SettingsManager internal constructor(
         const val CAT_SEARCH = "Search"
         const val CAT_TERMINAL = "Terminal"
         const val CAT_APPEARANCE = "Appearance"
+        const val CAT_WINDOW = "Window"
 
         // Setting Keys
         const val KEY_FILES_AUTOSAVE = "files.autoSave"
@@ -176,6 +177,25 @@ class SettingsManager internal constructor(
         const val KEY_TERMINAL_FONT_SIZE = "terminal.integrated.fontSize"
         const val KEY_TERMINAL_CURSOR_STYLE = "terminal.integrated.cursorStyle"
         const val KEY_TERMINAL_DEFAULT_SHELL = "terminal.integrated.shell"
+
+        /**
+         * Hides the Android *system* status bar (the platform bar at the top of the
+         * screen). Not to be confused with [com.crestide.ui.components.CrestStatusBar],
+         * the VS Code-style workbench status bar, which is never affected by this.
+         *
+         * Deliberately in the `window.` namespace: after the Mythic handshake
+         * [replaceEditorDefinitions] replaces every non-theme `editor.*` definition
+         * with Mythic's schema, which would drop this (Crest-owned) one and silently
+         * ignore the preference.
+         */
+        const val KEY_WINDOW_HIDE_STATUS_BAR = "window.hideStatusBar"
+
+        /**
+         * Hides the Termux-style extra keys toolbar (ESC/CTRL/ALT/arrows slab) that
+         * sits above the workbench status bar. The workbench status bar itself stays
+         * visible; only the typing aid is removed.
+         */
+        const val KEY_WINDOW_HIDE_EXTRA_KEYS = "window.hideExtraKeys"
 
         val DEFAULT_FILES_EXCLUDE: Map<String, Boolean> = mapOf(
             "**/.git" to true,
@@ -344,6 +364,22 @@ class SettingsManager internal constructor(
                 description = "Specifies the default shell to use in the terminal (e.g. bash, zsh, fish, or an absolute path).",
                 type = SettingType.STRING,
                 defaultValue = "bash"
+            ),
+            SettingDefinition(
+                key = KEY_WINDOW_HIDE_STATUS_BAR,
+                title = "Window: Hide System Status Bar",
+                category = CAT_WINDOW,
+                description = "Hides the Android system status bar (clock, battery, notifications). The workbench status bar inside the editor is not affected. Applies immediately.",
+                type = SettingType.BOOLEAN,
+                defaultValue = false
+            ),
+            SettingDefinition(
+                key = KEY_WINDOW_HIDE_EXTRA_KEYS,
+                title = "Window: Hide Extra Keys Toolbar",
+                category = CAT_WINDOW,
+                description = "Hides the Termux-style extra keys toolbar (ESC, CTRL, ALT, arrows) above the workbench status bar, giving the editor and terminal more height. Applies immediately.",
+                type = SettingType.BOOLEAN,
+                defaultValue = false
             )
         )
     }

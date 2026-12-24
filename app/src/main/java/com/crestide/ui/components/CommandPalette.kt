@@ -25,7 +25,9 @@ fun CommandPalette(
     onCommandExecute: (CommandItem) -> Unit,
     onOpenFile: ((path: String, line: Int?, col: Int?) -> Unit)? = null,
     onNavigateLine: ((line: Int, col: Int) -> Unit)? = null,
-    onOpenView: ((viewId: String) -> Unit)? = null
+    onOpenView: ((viewId: String) -> Unit)? = null,
+    /** Whether the extra keys toolbar is on screen; keeps its strip tappable. */
+    extraKeysVisible: Boolean = true
 ) {
     val resolvedExcludes = remember(effectiveExcludes) {
         effectiveExcludes ?: emptyMap()
@@ -160,6 +162,7 @@ fun CommandPalette(
         placeholder = mode.placeholder,
         entries = entries,
         emptyMessage = emptyMessage,
-        onDismiss = onDismiss
+        onDismiss = onDismiss,
+        extraKeysVisible = extraKeysVisible
     )
 }

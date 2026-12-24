@@ -44,6 +44,17 @@ object QuickPickNavBridge {
 }
 
 /**
+ * Bottom chrome heights the picker must keep reachable.
+ *
+ * [EXTRA_KEYS_HEIGHT] mirrors [TermuxExtraKeysToolbar]: two 36dp key rows plus the
+ * 0.5dp dividers (~73dp). [WORKBENCH_STATUS_BAR_HEIGHT] mirrors
+ * [CrestStatusBar]. They live here (rather than being measured) because the picker
+ * is an overlay above the workspace, not a sibling of those bars.
+ */
+private val EXTRA_KEYS_HEIGHT = 73.dp
+private val WORKBENCH_STATUS_BAR_HEIGHT = 24.dp
+
+/**
  * Shared VS Code-style top-anchored QuickPick shell (`IQuickInputService` equivalent).
  * Reused by [CommandPalette], [ColorThemePickerDialog], and future pickers.
  *
@@ -66,7 +77,14 @@ fun QuickPickShell(
      * currently highlighted item whenever the selection moves (keyboard or touch),
      * so a picker can apply its effect before the user commits.
      */
-    onPreviewItem: ((QuickPickEntry.Item) -> Unit)? = null
+    onPreviewItem: ((QuickPickEntry.Item) -> Unit)? = null,
+    /**
+     * Whether the Termux extra keys toolbar is currently rendered below the picker.
+     * The picker deliberately leaves that strip (plus the workbench status bar)
+     * tappable instead of covering it, so the reserved height must follow the
+     * `window.hideExtraKeys` setting instead of hardcoding the toolbar's height.
+     */
+    extraKeysVisible: Boolean = true
 ) {
     val colors = LocalCrestColors.current
     val focusRequester = remember { FocusRequester() }
@@ -269,7 +287,12 @@ fun QuickPickShell(
                 }
             }
         }
-        // Leave bottom ExtraKeysToolbar (73dp) + StatusBar (24dp) touchable without dismissing.
-        Spacer(modifier = Modifier.height(97.dp))
+        // Leave the bottom bars touchable without dismissing: the workbench status
+        // bar (24dp) always, plus the extra keys toolbar (73dp) when it is shown.
+        Spacer(
+            modifier = Modifier.height(
+                WORKBENCH_STATUS_BAR_HEIGHT + if (extraKeysVisible) EXTRA_KEYS_HEIGHT else 0.dp
+            )
+        )
     }
 }

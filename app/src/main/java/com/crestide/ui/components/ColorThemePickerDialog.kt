@@ -21,7 +21,9 @@ fun ColorThemePickerDialog(
     activeThemeId: String,
     onSelectTheme: (RegisteredTheme) -> Unit,
     onPreviewTheme: (RegisteredTheme) -> Unit = {},
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    /** Whether the extra keys toolbar is on screen; keeps its strip tappable. */
+    extraKeysVisible: Boolean = true
 ) {
     var textFieldValue by remember { mutableStateOf(TextFieldValue("")) }
 
@@ -80,6 +82,7 @@ fun ColorThemePickerDialog(
         emptyMessage = "No matching color themes found",
         onDismiss = onDismiss,
         initialSelectedIndex = initialSelectedIndex,
-        onPreviewItem = { item -> themeById[item.id]?.let(onPreviewTheme) }
+        onPreviewItem = { item -> themeById[item.id]?.let(onPreviewTheme) },
+        extraKeysVisible = extraKeysVisible
     )
 }
