@@ -89,7 +89,7 @@ fun WorkspaceLayout(
         // at normalTop - behind the keyboard. Cap by targetBarY too, so the editor is squeezed
         // into the visible space above the keyboard and the terminal keeps its resting spot.
         // Keyboard closed: targetBarY == normalTop, cap is a no-op. Terminal focused: unchanged.
-        val settledEditorHKbSafe = minOf(settledEditorH, targetBarY)
+        val settledEditorHKbSafe = minOf(settledEditorH, targetBarY).coerceAtLeast(0)
 
         // During keyboard opening, freeze editor height so WebView does not DOM-reflow every frame.
         // Freeze at the *settled target* height, not normalTop: freezing at the keyboard-closed
