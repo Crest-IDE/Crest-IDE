@@ -318,6 +318,13 @@ class MainActivity : ComponentActivity() {
                 ).also { it.initialize() }
             }
             val settingsMap by settingsManager.settingsState.collectAsState()
+            // Configured terminal font size (sp) converted to px exactly once for the
+            // whole tree; new sessions capture it, existing sessions keep their own size.
+            val terminalFontSizePx = (
+                ((settingsMap[SettingsManager.KEY_TERMINAL_FONT_SIZE] as? Int) ?: 13)
+                    .coerceIn(8, 28) *
+                    context.resources.displayMetrics.density
+                ).roundToInt()
             val availableThemes by extensionSystem.themeRegistry.themes.collectAsState()
             val committedThemeId = (settingsMap[SettingsManager.KEY_EDITOR_THEME] as? String) ?: "vs-dark"
 
@@ -1661,6 +1668,7 @@ class MainActivity : ComponentActivity() {
                                                         TerminalScreen(
                                                             presentation = TerminalPresentation.TAB,
                                                             sessionInstanceId = tabInstanceId,
+                                                            terminalFontSizePx = terminalFontSizePx,
                                                             onClose = {
                                                                 val closedId =
                                                                     viewModel.closeTerminalTab(primaryPane.id, tabInstanceId)
@@ -1806,6 +1814,7 @@ class MainActivity : ComponentActivity() {
                                                                     TerminalScreen(
                                                                         presentation = TerminalPresentation.TAB,
                                                                         sessionInstanceId = tabInstanceId,
+                                                                        terminalFontSizePx = terminalFontSizePx,
                                                                         onClose = {
                                                                             val closedId =
                                                                                 viewModel.closeTerminalTab(pane.id, tabInstanceId)
@@ -1979,6 +1988,7 @@ class MainActivity : ComponentActivity() {
                                             // stay here regardless of terminal tabs in the panes.
                                             presentation = TerminalPresentation.PANEL,
                                             sessionInstanceId = TerminalSessionManager.PANEL_INSTANCE_ID,
+                                            terminalFontSizePx = terminalFontSizePx,
                                             // No "Open Terminal in Tab" entry here by design: that
                                             // action lives in the app top-bar three-dot menu and
                                             // creates a separate tab instance/session.

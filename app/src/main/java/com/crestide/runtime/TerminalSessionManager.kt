@@ -62,6 +62,14 @@ object TerminalSessionManager {
 
         @Volatile
         var deferredStatus: ((String) -> Unit)? = null
+
+        /**
+         * Configured terminal font size (px) captured when this instance's
+         * first session was created. Restarts reuse it so a restarted tab
+         * keeps its original size. 36 is a safety fallback only.
+         */
+        @Volatile
+        var fontSizePx: Int = 36
     }
 
     private val entries = ConcurrentHashMap<String, Entry>()
@@ -138,6 +146,7 @@ object TerminalSessionManager {
         instanceId: String,
         context: Context,
         initialPath: String?,
+        terminalFontSizePx: Int,
         onStatusUpdate: (String) -> Unit,
         onSessionReady: (TerminalSession) -> Unit
     ) {
@@ -156,6 +165,9 @@ object TerminalSessionManager {
             entry.pending.add(onSessionReady)
             return
         }
+
+        // Fresh creation for this instance: capture the configured size now.
+        entry.fontSizePx = terminalFontSizePx
 
         if (!creationGate.tryBegin(instanceId)) {
             // Another instance is creating (e.g. first-time bootstrap):
@@ -201,7 +213,7 @@ object TerminalSessionManager {
 
         val rootfsManager = RootfsManager(context)
         lateinit var client: NativeTerminalClient
-        client = NativeTerminalClient(context, onSessionFinishedCallback = {
+        client = NativeTerminalClient(context, initialTextSize = entry.fontSizePx, onSessionFinishedCallback = {
             // Only the finishing instance's slot is cleared.
             if (entry.client === client) {
                 entry.session = null

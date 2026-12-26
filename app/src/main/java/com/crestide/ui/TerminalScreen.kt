@@ -100,6 +100,7 @@ fun TerminalScreen(
     onTerminalFocus: (String) -> Unit = {},
     presentation: TerminalPresentation = TerminalPresentation.PANEL,
     sessionInstanceId: String = TerminalSessionManager.PANEL_INSTANCE_ID,
+    terminalFontSizePx: Int,
     modifier: Modifier = Modifier
 ) {
     val isTabPresentation = presentation == TerminalPresentation.TAB
@@ -427,12 +428,15 @@ fun TerminalScreen(
         ) {
             AndroidView(
                 factory = { ctx ->
+                    // If THIS instance's session already exists, reuse its current size
+                    // (preserves pinch-zoom); otherwise start from the configured size.
+                    val existingClientForSize = TerminalSessionManager.clientFor(sessionInstanceId)
                     val view = TerminalView(ctx, null).apply {
                         layoutParams = ViewGroup.LayoutParams(
                             ViewGroup.LayoutParams.MATCH_PARENT,
                             ViewGroup.LayoutParams.MATCH_PARENT
                         )
-                        setTextSize(36)
+                        setTextSize(existingClientForSize?.currentTextSize ?: terminalFontSizePx)
                         isFocusable = true
                         isFocusableInTouchMode = true
                         setOnTouchListener { v, event ->
@@ -461,6 +465,7 @@ fun TerminalScreen(
                         instanceId = sessionInstanceId,
                         context = ctx,
                         initialPath = initialPath,
+                        terminalFontSizePx = terminalFontSizePx,
                         onStatusUpdate = { status ->
                             postStatus(status)
                         },

@@ -13,7 +13,8 @@ import com.termux.view.TerminalViewClient
 
 open class NativeTerminalClient(
     private val context: Context,
-    private val onSessionFinishedCallback: (() -> Unit)? = null
+    private val onSessionFinishedCallback: (() -> Unit)? = null,
+    initialTextSize: Int = 36
 ) : TerminalSessionClient, TerminalViewClient {
 
     var requestHostShell: ((String) -> Unit)? = null
@@ -81,7 +82,7 @@ open class NativeTerminalClient(
     override fun setTerminalShellPid(session: TerminalSession, pid: Int) {}
     override fun getTerminalCursorStyle(): Int? = null
 
-    var currentTextSize: Int = 36
+    var currentTextSize: Int = initialTextSize
 
     override fun onScale(scale: Float): Float {
         if (scale > 1.04f) {
