@@ -1,6 +1,8 @@
 package com.crestide.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -33,7 +35,9 @@ private val TopBarHeight = 44.dp
 /** Upward drag distance on the handle that dismisses the panel. */
 private val HandleSwipeThreshold = 24.dp
 
-private const val PanelAnimationMillis = 180
+private const val PanelEnterMillis = 120
+private const val PanelExitMillis = 100
+private const val ScrimFadeMillis = 80
 
 /** Entries shown in the quick controls panel (MVP: visual only, unwired). */
 private val QuickControls: List<Pair<String, ImageVector>> = listOf(
@@ -72,8 +76,8 @@ fun QuickControlsPanel(
         AnimatedVisibility(
             visible = visible,
             modifier = Modifier.fillMaxSize(),
-            enter = fadeIn(animationSpec = tween(PanelAnimationMillis)),
-            exit = fadeOut(animationSpec = tween(PanelAnimationMillis))
+            enter = fadeIn(animationSpec = tween(ScrimFadeMillis)),
+            exit = fadeOut(animationSpec = tween(ScrimFadeMillis))
         ) {
             Box(
                 modifier = Modifier
@@ -95,12 +99,12 @@ fun QuickControlsPanel(
                 .padding(top = topOffset),
             enter = slideInVertically(
                 initialOffsetY = { -it },
-                animationSpec = tween(PanelAnimationMillis)
-            ) + fadeIn(animationSpec = tween(PanelAnimationMillis)),
+                animationSpec = tween(PanelEnterMillis, easing = FastOutLinearInEasing)
+            ) + fadeIn(animationSpec = tween(PanelEnterMillis, easing = FastOutLinearInEasing)),
             exit = slideOutVertically(
                 targetOffsetY = { -it },
-                animationSpec = tween(PanelAnimationMillis)
-            ) + fadeOut(animationSpec = tween(PanelAnimationMillis))
+                animationSpec = tween(PanelExitMillis, easing = LinearOutSlowInEasing)
+            ) + fadeOut(animationSpec = tween(PanelExitMillis, easing = LinearOutSlowInEasing))
         ) {
             Column(
                 modifier = Modifier
