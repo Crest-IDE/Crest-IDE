@@ -84,7 +84,8 @@ fun QuickPickShell(
      * tappable instead of covering it, so the reserved height must follow the
      * `window.hideExtraKeys` setting instead of hardcoding the toolbar's height.
      */
-    extraKeysVisible: Boolean = true
+    extraKeysVisible: Boolean = true,
+    editorStatusBarVisible: Boolean = true
 ) {
     val colors = LocalCrestColors.current
     val focusRequester = remember { FocusRequester() }
@@ -288,10 +289,12 @@ fun QuickPickShell(
             }
         }
         // Leave the bottom bars touchable without dismissing: the workbench status
-        // bar (24dp) always, plus the extra keys toolbar (73dp) when it is shown.
+        // bar (24dp) and the extra keys toolbar (73dp), each reserved only when the
+        // corresponding component is actually visible.
         Spacer(
             modifier = Modifier.height(
-                WORKBENCH_STATUS_BAR_HEIGHT + if (extraKeysVisible) EXTRA_KEYS_HEIGHT else 0.dp
+                (if (editorStatusBarVisible) WORKBENCH_STATUS_BAR_HEIGHT else 0.dp) +
+                    (if (extraKeysVisible) EXTRA_KEYS_HEIGHT else 0.dp)
             )
         )
     }

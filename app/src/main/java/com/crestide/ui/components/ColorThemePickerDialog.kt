@@ -23,7 +23,9 @@ fun ColorThemePickerDialog(
     onPreviewTheme: (RegisteredTheme) -> Unit = {},
     onDismiss: () -> Unit,
     /** Whether the extra keys toolbar is on screen; keeps its strip tappable. */
-    extraKeysVisible: Boolean = true
+    extraKeysVisible: Boolean = true,
+    /** Whether the workbench status bar is on screen; keeps its strip tappable. */
+    editorStatusBarVisible: Boolean = true
 ) {
     var textFieldValue by remember { mutableStateOf(TextFieldValue("")) }
 
@@ -83,6 +85,7 @@ fun ColorThemePickerDialog(
         onDismiss = onDismiss,
         initialSelectedIndex = initialSelectedIndex,
         onPreviewItem = { item -> themeById[item.id]?.let(onPreviewTheme) },
-        extraKeysVisible = extraKeysVisible
+        extraKeysVisible = extraKeysVisible,
+        editorStatusBarVisible = editorStatusBarVisible
     )
 }

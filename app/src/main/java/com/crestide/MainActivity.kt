@@ -55,7 +55,6 @@ import com.crestide.core.commands.EditorCommandProvider
 import com.crestide.core.extensions.ExtensionSystemManager
 import com.crestide.core.permission.StoragePermissionHelper
 import com.crestide.core.platform.KeyboardHelper
-import com.crestide.core.platform.SystemUiController
 import com.crestide.core.settings.SettingsManager
 import com.crestide.editor.CrestEditorScreen
 import com.crestide.editor.EditorSurfaceLifecycle
@@ -307,21 +306,6 @@ class MainActivity : ComponentActivity() {
         initialViewModel.initAutoSave(settingsManager)
         initialViewModel.loadWorkspace(applicationContext)
 
-        // Apply the persisted status bar preference before the first frame is drawn,
-        // so a user who hides the bar never sees it flash on launch or after an
-        // Activity recreation (rotation, theme/font change, process restart). The
-        // Compose effect inside setContent keeps it in sync afterwards.
-        SystemUiController.apply(
-            activity = this,
-            hideStatusBar = settingsManager
-                .getOrDefault(SettingsManager.KEY_WINDOW_HIDE_STATUS_BAR, false),
-            // Icon contrast only; the Compose effect below re-applies it once the
-            // resolved theme (including extension themes) is known.
-            darkTheme = androidx.core.graphics.ColorUtils.calculateLuminance(
-                settingsManager.getThemeBackgroundColor()
-            ) < 0.5
-        )
-
         setContent {
             val context = LocalContext.current
             val viewModel: MainViewModel = viewModel()
@@ -357,11 +341,12 @@ class MainActivity : ComponentActivity() {
             )
 
             // Window visibility preferences (Window category). Both only *remove* chrome
-            // that Crest itself draws, so the existing geometry stays authoritative:
+            // that Crest itself draws (the Termux extra keys toolbar and Crest's own
+            // workbench status bar), so the existing geometry stays authoritative:
             // WorkspaceLayout measures the real bottom bar height and reads the real
-            // insets, and the system bars are still reported to Compose as usual.
+            // insets, and the Android system bars are untouched.
             val hideExtraKeys = settingsMap[SettingsManager.KEY_WINDOW_HIDE_EXTRA_KEYS] as? Boolean ?: false
-            val hideSystemStatusBar = settingsMap[SettingsManager.KEY_WINDOW_HIDE_STATUS_BAR] as? Boolean ?: false
+            val hideEditorStatusBar = settingsMap[SettingsManager.KEY_WINDOW_HIDE_STATUS_BAR] as? Boolean ?: false
 
             // Always paint new editor surfaces in the active theme's background.
             SideEffect {
@@ -403,19 +388,6 @@ class MainActivity : ComponentActivity() {
                 )
             }
 
-            // Apply the system status bar preference whenever it (or the theme's
-            // light/dark mode, which drives the bar icon contrast) changes. No
-            // Activity recreation: the insets controller flips visibility in place
-            // and we ask for a fresh inset pass so the top padding collapses or
-            // returns in the same frame the window settles. The initial value is
-            // also applied in onCreate before the first frame is drawn.
-            LaunchedEffect(hideSystemStatusBar, activeTheme.colors.isDark) {
-                SystemUiController.apply(
-                    activity = this@MainActivity,
-                    hideStatusBar = hideSystemStatusBar,
-                    darkTheme = activeTheme.colors.isDark
-                )
-            }
 
             CrestTheme(colors = activeTheme.colors) {
                 val colors = LocalCrestColors.current
@@ -2131,7 +2103,11 @@ class MainActivity : ComponentActivity() {
                                     }
                                 )
                                 }
-                                CrestStatusBar(
+                                // Crest's own workbench status bar (branch, Ln/Col,
+                                // status info). Hiding it removes only chrome that
+                                // Crest draws itself; WorkspaceLayout re-measures the
+                                // bottom slot so keyboard/terminal geometry follows.
+                                if (!hideEditorStatusBar) CrestStatusBar(
                                     language = activeLanguage
                                 )
                                         }
@@ -2220,7 +2196,8 @@ class MainActivity : ComponentActivity() {
                             themePreview = null
                             showThemePicker = false
                         },
-                        extraKeysVisible = !hideExtraKeys
+                        extraKeysVisible = !hideExtraKeys,
+                        editorStatusBarVisible = !hideEditorStatusBar
                     )
                 }
 
@@ -2278,9 +2255,11 @@ class MainActivity : ComponentActivity() {
                             }
                         },
                         // The picker leaves the bottom bars tappable; reserve only the
-                        // strip that is actually drawn (status bar, plus extra keys
-                        // when window.hideExtraKeys is off).
-                        extraKeysVisible = !hideExtraKeys
+                        // strips that are actually drawn (status bar unless
+                        // window.hideStatusBar, plus extra keys unless
+                        // window.hideExtraKeys).
+                        extraKeysVisible = !hideExtraKeys,
+                        editorStatusBarVisible = !hideEditorStatusBar
                     )
                 }
 

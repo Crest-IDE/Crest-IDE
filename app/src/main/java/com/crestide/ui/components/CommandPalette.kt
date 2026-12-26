@@ -27,7 +27,9 @@ fun CommandPalette(
     onNavigateLine: ((line: Int, col: Int) -> Unit)? = null,
     onOpenView: ((viewId: String) -> Unit)? = null,
     /** Whether the extra keys toolbar is on screen; keeps its strip tappable. */
-    extraKeysVisible: Boolean = true
+    extraKeysVisible: Boolean = true,
+    /** Whether the workbench status bar is on screen; keeps its strip tappable. */
+    editorStatusBarVisible: Boolean = true
 ) {
     val resolvedExcludes = remember(effectiveExcludes) {
         effectiveExcludes ?: emptyMap()
@@ -163,6 +165,7 @@ fun CommandPalette(
         entries = entries,
         emptyMessage = emptyMessage,
         onDismiss = onDismiss,
-        extraKeysVisible = extraKeysVisible
+        extraKeysVisible = extraKeysVisible,
+        editorStatusBarVisible = editorStatusBarVisible
     )
 }

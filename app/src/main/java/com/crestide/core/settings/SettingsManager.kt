@@ -179,9 +179,9 @@ class SettingsManager internal constructor(
         const val KEY_TERMINAL_DEFAULT_SHELL = "terminal.integrated.shell"
 
         /**
-         * Hides the Android *system* status bar (the platform bar at the top of the
-         * screen). Not to be confused with [com.crestide.ui.components.CrestStatusBar],
-         * the VS Code-style workbench status bar, which is never affected by this.
+         * Hides Crest's own VS Code-style workbench status bar
+         * ([com.crestide.ui.components.CrestStatusBar]: branch, Ln/Col, editor status
+         * information). The Android *system* status bar is never affected.
          *
          * Deliberately in the `window.` namespace: after the Mythic handshake
          * [replaceEditorDefinitions] replaces every non-theme `editor.*` definition
@@ -367,9 +367,9 @@ class SettingsManager internal constructor(
             ),
             SettingDefinition(
                 key = KEY_WINDOW_HIDE_STATUS_BAR,
-                title = "Window: Hide System Status Bar",
+                title = "Window: Hide Editor Status Bar",
                 category = CAT_WINDOW,
-                description = "Hides the Android system status bar (clock, battery, notifications). The workbench status bar inside the editor is not affected. Applies immediately.",
+                description = "Hides Crest's own editor status bar (branch, Ln/Col, editor status information). The Android system status bar is not affected. Applies immediately.",
                 type = SettingType.BOOLEAN,
                 defaultValue = false
             ),
