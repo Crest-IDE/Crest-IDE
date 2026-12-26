@@ -1,5 +1,7 @@
 package com.crestide.ui.components.drawer
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
@@ -7,6 +9,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -54,14 +60,35 @@ internal fun ExplorerFileRow(
     val isFolder = item.isDirectory
     val activeRowText = if (colors.isDark) colors.textActive else Color.White
 
+    // Immediate pressed feedback: a subtle translucent grey on touch-down that
+    // fades back out over ~90ms on release/cancel. Active selection keeps priority.
+    var isPressed by remember { mutableStateOf(false) }
+    val rowBackground by animateColorAsState(
+        targetValue = when {
+            isActive -> colors.selectionBg
+            isPressed -> colors.textSecondary.copy(alpha = 0.12f)
+            else -> Color.Transparent
+        },
+        animationSpec = tween(durationMillis = if (isPressed) 0 else 90),
+        label = "explorerRowBackground"
+    )
+
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .height(32.dp)
             .alpha(if (isCutPending) 0.5f else 1f)
-            .background(if (isActive) colors.selectionBg else Color.Transparent)
+            .background(rowBackground)
             .pointerInput(item.path, isExpanded, inlineOpState) {
                 detectTapGestures(
+                    onPress = {
+                        isPressed = true
+                        try {
+                            tryAwaitRelease()
+                        } finally {
+                            isPressed = false
+                        }
+                    },
                     onTap = { onTap() },
                     onLongPress = onLongPress
                 )
