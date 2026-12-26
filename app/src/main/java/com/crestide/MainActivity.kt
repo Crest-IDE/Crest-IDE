@@ -1051,14 +1051,22 @@ class MainActivity : ComponentActivity() {
                                         onToggleCommandPalette?.invoke("")
                                     }
                                 )
-                                if ((!showTerminal || !isTerminalMaximized) && panes.size == 1) {
+                                // Single-pane tab strip: hide the whole row (and the Split
+                                // View button it carries) when nothing is open. Emptiness is
+                                // judged on the *display* list (file tabs plus any terminal
+                                // tab), so an open terminal tab always keeps its strip visible.
+                                val activePaneForTabs = panes.firstOrNull { it.id == activePaneId }
+                                val displayTabs = activePaneForTabs
+                                    ?.let { TerminalTabPlan.displayTabs(it, terminalTabTitles) } ?: openTabs
+                                if ((!showTerminal || !isTerminalMaximized) && panes.size == 1 &&
+                                    displayTabs.isNotEmpty()
+                                ) {
                                     CrestTabBar(
                                         // Display lists synthesize the terminal tab (if open in
                                         // this pane) alongside the file tabs; the pane's own
                                         // tabs/activeTabId stay file-only underneath.
-                                        tabs = panes.firstOrNull { it.id == activePaneId }
-                                            ?.let { TerminalTabPlan.displayTabs(it, terminalTabTitles) } ?: openTabs,
-                                        activeTabId = panes.firstOrNull { it.id == activePaneId }
+                                        tabs = displayTabs,
+                                        activeTabId = activePaneForTabs
                                             ?.let { TerminalTabPlan.displayActiveTabId(it) } ?: activeTabId,
                                         onTabSelect = { tabId ->
                                             if (TerminalTabPlan.isTerminalTabId(tabId)) {
