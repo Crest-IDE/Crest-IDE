@@ -858,6 +858,10 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
+                // Quick Controls panel visibility, hoisted here so the panel can be
+                // rendered as a root-level overlay above the whole workspace.
+                var quickControlsExpanded by rememberSaveable { mutableStateOf(false) }
+
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -1049,6 +1053,9 @@ class MainActivity : ComponentActivity() {
                                     },
                                     onSearchClick = {
                                         onToggleCommandPalette?.invoke("")
+                                    },
+                                    onQuickControlsOpen = {
+                                        quickControlsExpanded = true
                                     }
                                 )
                                 // Single-pane tab strip: hide the whole row (and the Split
@@ -2300,6 +2307,18 @@ class MainActivity : ComponentActivity() {
                         ).show()
                     }
                 }
+
+                // Quick Controls: back dismisses the panel first. Registered after the
+                // exit handler above so it takes precedence (BackHandler is LIFO).
+                BackHandler(enabled = quickControlsExpanded) {
+                    quickControlsExpanded = false
+                }
+                // Root-level overlay: drawn above the workspace and top bar, so opening
+                // it never reflows the editor, terminal, keyboard or bottom bars.
+                QuickControlsPanel(
+                    visible = quickControlsExpanded,
+                    onDismiss = { quickControlsExpanded = false }
+                )
                 }
             }
         }

@@ -1,25 +1,15 @@
 package com.crestide.ui.components
 
-import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -45,21 +35,8 @@ internal enum class TopBarOverflowAction(val label: String) {
     Settings("Settings")
 }
 
-/** Vertical drag distance needed to open (down) or close (up) the quick controls sheet. */
+/** Vertical drag distance on the top bar that opens the quick controls panel. */
 private val QuickControlsDragThreshold = 24.dp
-
-/** Slide/fade duration for revealing and hiding the quick controls sheet. */
-private const val QuickControlsAnimationMillis = 180
-
-/** Entries shown in the quick controls sheet (MVP: visual only, unwired). */
-private val QuickControls: List<Pair<String, ImageVector>> = listOf(
-    "Terminal" to CrestIcons.Terminal,
-    "Split" to CrestIcons.Split,
-    "Save" to CrestIcons.Save,
-    "Explorer" to CrestIcons.FileTree,
-    "Search" to CrestIcons.Search,
-    "Run" to CrestIcons.PlayFilled
-)
 
 @Composable
 fun CrestTopBar(
@@ -72,14 +49,10 @@ fun CrestTopBar(
     onSearchClick: () -> Unit = {},
     onExtensionsClick: () -> Unit = {},
     onSettingsClick: () -> Unit = {},
-    onOpenTerminalInTabClick: () -> Unit = {}
+    onOpenTerminalInTabClick: () -> Unit = {},
+    onQuickControlsOpen: () -> Unit = {}
 ) {
     val colors = LocalCrestColors.current
-    var quickControlsExpanded by rememberSaveable { mutableStateOf(false) }
-
-    BackHandler(enabled = quickControlsExpanded) {
-        quickControlsExpanded = false
-    }
 
     Column(modifier = Modifier.fillMaxWidth()) {
         BoxWithConstraints(
@@ -96,7 +69,7 @@ fun CrestTopBar(
                             change.consume()
                         },
                         onDragEnd = {
-                            if (dragDistance > thresholdPx) quickControlsExpanded = true
+                            if (dragDistance > thresholdPx) onQuickControlsOpen()
                             dragDistance = 0f
                         },
                         onDragCancel = { dragDistance = 0f }
@@ -263,92 +236,6 @@ fun CrestTopBar(
                                 }
                             }
                         )
-                    }
-                }
-            }
-        }
-
-        AnimatedVisibility(
-            visible = quickControlsExpanded,
-            enter = expandVertically(animationSpec = tween(QuickControlsAnimationMillis)) +
-                fadeIn(animationSpec = tween(QuickControlsAnimationMillis)),
-            exit = shrinkVertically(animationSpec = tween(QuickControlsAnimationMillis)) +
-                fadeOut(animationSpec = tween(QuickControlsAnimationMillis))
-        ) {
-            QuickControlsSheet(onDismiss = { quickControlsExpanded = false })
-        }
-    }
-}
-
-/**
- * Slide-down quick controls panel revealed by swiping the top bar downward.
- * Swiping the panel upward (or tapping the handle / pressing back) dismisses it.
- * MVP: controls are visual placeholders and are not wired to actions yet.
- */
-@Composable
-private fun QuickControlsSheet(onDismiss: () -> Unit) {
-    val colors = LocalCrestColors.current
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(colors.surfaceHeader)
-            .pointerInput(QuickControlsDragThreshold) {
-                val thresholdPx = QuickControlsDragThreshold.toPx()
-                var dragDistance = 0f
-                detectVerticalDragGestures(
-                    onVerticalDrag = { change, dragAmount ->
-                        if (dragAmount < 0) dragDistance -= dragAmount
-                        change.consume()
-                    },
-                    onDragEnd = {
-                        if (dragDistance > thresholdPx) onDismiss()
-                        dragDistance = 0f
-                    },
-                    onDragCancel = { dragDistance = 0f }
-                )
-            }
-            .padding(start = 12.dp, end = 12.dp, bottom = 10.dp)
-    ) {
-        // Drag handle — tap to dismiss.
-        Box(
-            modifier = Modifier
-                .align(Alignment.CenterHorizontally)
-                .padding(top = 2.dp, bottom = 8.dp)
-                .size(width = 32.dp, height = 4.dp)
-                .background(colors.textMuted.copy(alpha = 0.55f), CircleShape)
-                .clickable(onClick = onDismiss)
-        )
-
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            QuickControls.chunked(3).forEach { rowControls ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    rowControls.forEach { (label, icon) ->
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(58.dp)
-                                .background(colors.background, RoundedCornerShape(6.dp)),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center
-                        ) {
-                            Icon(
-                                imageVector = icon,
-                                contentDescription = null,
-                                tint = colors.textPrimary,
-                                modifier = Modifier.size(19.dp)
-                            )
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = label,
-                                color = colors.textSecondary,
-                                fontSize = 11.sp,
-                                maxLines = 1
-                            )
-                        }
                     }
                 }
             }
