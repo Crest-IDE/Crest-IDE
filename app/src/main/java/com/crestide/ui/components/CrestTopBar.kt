@@ -20,8 +20,10 @@ import com.crestide.ui.theme.LocalCrestColors
 
 /*
  * The top bar's three-dot trigger opens the categories menu from
- * CascadingMenu/CascadingMenuData. Existing action callbacks below are kept
- * for the follow-up wiring phase; this phase is UI-only.
+ * CascadingMenu/CascadingMenuData. Menu entries dispatch only to callbacks
+ * backed by capabilities that already exist in MainActivity (top-bar actions,
+ * the command registry, or existing view state); entries without such a
+ * capability stay disabled placeholders in CascadingMenuData.
  */
 
 /** Vertical drag distance on the top bar that opens the quick controls panel. */
@@ -39,6 +41,12 @@ fun CrestTopBar(
     onExtensionsClick: () -> Unit = {},
     onSettingsClick: () -> Unit = {},
     onOpenTerminalInTabClick: () -> Unit = {},
+    onSettingsFileClick: () -> Unit = {},
+    onSelectThemeClick: () -> Unit = {},
+    onCommandPaletteClick: () -> Unit = {},
+    onCommandClick: (commandId: String) -> Unit = {},
+    onOpenSideBarView: (SideBarView) -> Unit = {},
+    onOutlinePanelClick: () -> Unit = {},
     onQuickControlsOpen: () -> Unit = {}
 ) {
     val colors = LocalCrestColors.current
@@ -183,7 +191,50 @@ fun CrestTopBar(
             Box(
                 modifier = Modifier.align(Alignment.CenterEnd)
             ) {
-                CascadingMenu { isOpen, onToggle ->
+                CascadingMenu(
+                    onAction = { action ->
+                        when (action) {
+                            CascadingMenuAction.Save -> onSaveClick()
+                            CascadingMenuAction.Undo -> onUndoClick()
+                            CascadingMenuAction.Redo -> onRedoClick()
+                            CascadingMenuAction.Settings -> onSettingsClick()
+                            CascadingMenuAction.SettingsFile -> onSettingsFileClick()
+                            CascadingMenuAction.Extensions -> onExtensionsClick()
+                            CascadingMenuAction.SelectTheme -> onSelectThemeClick()
+                            CascadingMenuAction.CloseEditor ->
+                                onCommandClick("workbench.action.closeActiveEditor")
+
+                            CascadingMenuAction.ToggleLineComment ->
+                                onCommandClick("editor.action.commentLine")
+
+                            CascadingMenuAction.FindInProject ->
+                                onOpenSideBarView(SideBarView.SEARCH)
+
+                            CascadingMenuAction.SelectAll ->
+                                onCommandClick("editor.action.selectAll")
+
+                            CascadingMenuAction.ToggleLeftDock ->
+                                onCommandClick("workbench.action.toggleSidebar")
+
+                            CascadingMenuAction.ProjectPanel ->
+                                onOpenSideBarView(SideBarView.EXPLORER)
+
+                            CascadingMenuAction.OutlinePanel -> onOutlinePanelClick()
+                            CascadingMenuAction.ToggleTerminalPanel ->
+                                onCommandClick("workbench.action.terminal.toggleTerminal")
+
+                            CascadingMenuAction.GitPanel ->
+                                onOpenSideBarView(SideBarView.SOURCE_CONTROL)
+
+                            CascadingMenuAction.CommandPalette -> onCommandPaletteClick()
+                            CascadingMenuAction.GoToFile -> onSearchClick()
+                            CascadingMenuAction.GoToLine ->
+                                onCommandClick("editor.action.gotoLine")
+
+                            CascadingMenuAction.OpenTerminalInTab -> onOpenTerminalInTabClick()
+                        }
+                    }
+                ) { isOpen, onToggle ->
                     IconButton(
                         onClick = onToggle,
                         modifier = Modifier.size(32.dp)

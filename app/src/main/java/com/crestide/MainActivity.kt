@@ -1058,6 +1058,45 @@ class MainActivity : ComponentActivity() {
                                     onOpenTerminalInTabClick = {
                                         viewModel.openTerminalInTab()
                                     },
+                                    // Cascading-menu entries backed by capabilities that
+                                    // already exist: the settings JSON file, the theme
+                                    // picker state, the ">" commands palette, registry
+                                    // commands, and drawer side-bar views.
+                                    onSettingsFileClick = {
+                                        viewModel.openFile(
+                                            settingsManager.getSettingsFile(),
+                                            PaneKeyRouting.target(activePaneId) { paneWebViews[it] } ?: webView
+                                        )
+                                    },
+                                    onSelectThemeClick = {
+                                        showThemePicker = true
+                                    },
+                                    onCommandPaletteClick = {
+                                        onToggleCommandPalette?.invoke(">")
+                                    },
+                                    onCommandClick = { commandId ->
+                                        commandRegistry.getCommands().find { it.id == commandId }
+                                            ?.let { commandRegistry.execute(it) }
+                                    },
+                                    onOpenSideBarView = { view ->
+                                        if (drawerState.isClosed) {
+                                            hideKeyboardForSidebar()
+                                            scope.launch { drawerState.open() }
+                                        }
+                                        viewModel.updateExplorerState { it.copy(activeView = view) }
+                                    },
+                                    onOutlinePanelClick = {
+                                        if (drawerState.isClosed) {
+                                            hideKeyboardForSidebar()
+                                            scope.launch { drawerState.open() }
+                                        }
+                                        viewModel.updateExplorerState {
+                                            it.copy(
+                                                activeView = SideBarView.EXPLORER,
+                                                outlineVisible = true
+                                            )
+                                        }
+                                    },
                                     onSearchClick = {
                                         onToggleCommandPalette?.invoke("")
                                     },

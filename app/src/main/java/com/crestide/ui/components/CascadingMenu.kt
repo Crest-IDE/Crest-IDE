@@ -113,12 +113,15 @@ private const val SubmenuAppearOffsetDp = 6
  * - Narrow windows: the submenu is a distinct floating card offset over a dimmed parent, and
  *   never covers the parent completely.
  *
- * UI-only: submenu entries come from [CascadingMenuData] as disabled placeholders and
- * dispatch nothing. The caller supplies only the trigger UI via [trigger].
+ * Submenu entries backed by an existing Crest capability ([CascadingMenuEntry.Item.action]
+ * non-null) dispatch via [onAction] and close the menu; all other entries render as
+ * disabled placeholders and dispatch nothing. The caller supplies the trigger UI via
+ * [trigger] and maps actions to existing callbacks via [onAction].
  */
 @Composable
 fun CascadingMenu(
     modifier: Modifier = Modifier,
+    onAction: (CascadingMenuAction) -> Unit = {},
     trigger: @Composable (isOpen: Boolean, onToggle: () -> Unit) -> Unit
 ) {
     var showMain by remember { mutableStateOf(false) }
@@ -172,6 +175,10 @@ fun CascadingMenu(
                 insets = insets,
                 onCloseAll = ::closeAll,
                 onCloseSubmenu = ::closeSubmenu,
+                onActionClick = { action ->
+                    onAction(action)
+                    closeAll()
+                },
                 onCategoryClick = { selectedCategory = it },
                 onRowPositioned = { category, bounds ->
                     if (rowBoundsByCategory[category] != bounds) {
@@ -210,6 +217,7 @@ private fun CascadingMenuOverlay(
     insets: EdgeInsetsPx,
     onCloseAll: () -> Unit,
     onCloseSubmenu: () -> Unit,
+    onActionClick: (CascadingMenuAction) -> Unit,
     onCategoryClick: (CascadingMenuCategory) -> Unit,
     onRowPositioned: (CascadingMenuCategory, Rect) -> Unit
 ) {
@@ -298,7 +306,8 @@ private fun CascadingMenuOverlay(
                             key(category) {
                                 AppearingSubmenuCard(
                                     category = category,
-                                    onBack = onCloseSubmenu
+                                    onBack = onCloseSubmenu,
+                                    onItemClick = onActionClick
                                 )
                             }
                         }
@@ -570,7 +579,8 @@ private fun MainMenuCard(
 @Composable
 private fun AppearingSubmenuCard(
     category: CascadingMenuCategory,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    onItemClick: (CascadingMenuAction) -> Unit
 ) {
     var visible by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { visible = true }
@@ -582,6 +592,7 @@ private fun AppearingSubmenuCard(
     SubmenuCard(
         category = category,
         onBack = onBack,
+        onItemClick = onItemClick,
         modifier = Modifier.graphicsLayer {
             alpha = progress
             translationY = (1f - progress) * SubmenuAppearOffsetDp.dp.toPx()
@@ -598,6 +609,7 @@ private fun AppearingSubmenuCard(
 private fun SubmenuCard(
     category: CascadingMenuCategory,
     onBack: () -> Unit,
+    onItemClick: (CascadingMenuAction) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val colors = LocalCrestColors.current
@@ -636,7 +648,7 @@ private fun SubmenuCard(
                             icon = entry.icon,
                             shortcut = entry.shortcut,
                             enabled = entry.enabled,
-                            onClick = {}
+                            onClick = { entry.action?.let(onItemClick) }
                         )
 
                         CascadingMenuEntry.Separator -> ContextMenuSeparator()
