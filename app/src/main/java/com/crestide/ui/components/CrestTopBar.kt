@@ -12,8 +12,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -102,31 +100,25 @@ fun CrestTopBar(
 
                 Spacer(modifier = Modifier.width(6.dp))
 
-                // Back navigation (Undo). Pressed feedback is manual (highlight +
-                // tint), matching the kebab trigger highlight: the default ripple
-                // on this small transparent button is effectively invisible.
+                // Back navigation (Undo). Pressed feedback is manual: the highlight
+                // hugs the icon via menuTriggerHighlight (same as the kebab trigger),
+                // since the default ripple on this small transparent button is
+                // effectively invisible. Highlighting the IconButton itself would
+                // span its whole minimum-touch-target box and look like a big tile.
                 val undoInteractionSource = remember { MutableInteractionSource() }
                 val isUndoPressed by undoInteractionSource.collectIsPressedAsState()
                 IconButton(
                     onClick = onUndoClick,
                     interactionSource = undoInteractionSource,
-                    modifier = Modifier
-                        .size(28.dp)
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(
-                            color = if (isUndoPressed) {
-                                colors.textActive.copy(alpha = 0.14f)
-                            } else {
-                                Color.Transparent
-                            },
-                            shape = RoundedCornerShape(4.dp)
-                        )
+                    modifier = Modifier.size(28.dp)
                 ) {
                     Icon(
                         imageVector = CrestIcons.ArrowLeft,
                         contentDescription = "Navigate Back",
                         tint = if (isUndoPressed) colors.textActive else colors.textPrimary,
-                        modifier = Modifier.size(17.dp)
+                        modifier = Modifier
+                            .menuTriggerHighlight(isUndoPressed)
+                            .size(17.dp)
                     )
                 }
 
@@ -138,17 +130,7 @@ fun CrestTopBar(
                 IconButton(
                     onClick = onRedoClick,
                     interactionSource = redoInteractionSource,
-                    modifier = Modifier
-                        .size(28.dp)
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(
-                            color = if (isRedoPressed) {
-                                colors.textActive.copy(alpha = 0.14f)
-                            } else {
-                                Color.Transparent
-                            },
-                            shape = RoundedCornerShape(4.dp)
-                        )
+                    modifier = Modifier.size(28.dp)
                 ) {
                     Icon(
                         imageVector = CrestIcons.ArrowRight,
@@ -158,7 +140,9 @@ fun CrestTopBar(
                         } else {
                             colors.textPrimary.copy(alpha = 0.75f)
                         },
-                        modifier = Modifier.size(17.dp)
+                        modifier = Modifier
+                            .menuTriggerHighlight(isRedoPressed)
+                            .size(17.dp)
                     )
                 }
             }
