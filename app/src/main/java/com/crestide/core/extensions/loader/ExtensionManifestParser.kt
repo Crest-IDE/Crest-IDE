@@ -32,6 +32,9 @@ object ExtensionManifestParser {
 
         val version = root.optString("version").trim()
         require(version.isNotEmpty()) { "Extension 'version' is required" }
+        require(SEMVER_REGEX.matches(version)) {
+            "Invalid extension version (expected SemVer): '$version'"
+        }
 
         val icon = root.optString("icon").trim().takeIf { it.isNotEmpty() }
         if (icon != null) validateRelativePath(icon, "icon")
@@ -173,4 +176,9 @@ object ExtensionManifestParser {
 
     private val VALID_ID_REGEX = Regex("^[a-zA-Z0-9._-]+$")
     private val WINDOWS_DRIVE_PREFIX = Regex("^[a-zA-Z]:")
+    private val SEMVER_REGEX = Regex(
+        """^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)""" +
+            """(?:-((?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?""" +
+            """(?:\+([0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*))?$"""
+    )
 }

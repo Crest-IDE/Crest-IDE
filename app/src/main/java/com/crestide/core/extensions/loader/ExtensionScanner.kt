@@ -28,7 +28,7 @@ class ExtensionScanner(
         val seenIds = hashSetOf<String>()
         val results = candidates.mapNotNull { dir ->
             val ext = scanDirectory(dir, disabledIds) ?: return@mapNotNull null
-            if (!seenIds.add(ext.id)) {
+            if (!seenIds.add(ext.id.lowercase())) {
                 AppLogger.w(TAG, "Duplicate extension id '${ext.id}' in '${dir.name}', skipping")
                 return@mapNotNull null
             }

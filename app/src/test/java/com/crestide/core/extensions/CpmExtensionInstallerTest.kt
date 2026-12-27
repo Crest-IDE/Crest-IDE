@@ -11,6 +11,10 @@ import org.junit.rules.TemporaryFolder
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.util.zip.CRC32
+import java.util.zip.Deflater
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
@@ -112,6 +116,506 @@ class CpmExtensionInstallerTest {
         assertTrue(result.exceptionOrNull() is SecurityException)
         assertFalse(File(tempFolder.root, "evil.txt").exists())
         assertFalse(extDir.listFiles()?.any { it.name.startsWith(".staging-") } == true)
+    }
+
+    // ---- helpers for the hardening regression tests ----
+
+    private fun manifestJson(
+        version: String = "1.0.0",
+        caps: String = "[]",
+        main: String = "main.js"
+    ): String =
+        """{"schemaVersion":1,"id":"crest.sample","name":"Sample","version":"$version","main":"$main","capabilities":$caps}"""
+
+    private fun buildZipEntries(
+        entries: List<Pair<String, String>>,
+        stored: Boolean = false
+    ): ByteArray {
+        val out = ByteArrayOutputStream()
+        ZipOutputStream(out).use { zip ->
+            entries.forEach { (name, content) ->
+                val data = content.toByteArray(Charsets.UTF_8)
+                val entry = ZipEntry(name)
+                if (stored) {
+                    val crc = CRC32()
+                    crc.update(data)
+                    entry.method = ZipEntry.STORED
+                    entry.size = data.size.toLong()
+                    entry.compressedSize = data.size.toLong()
+                    entry.crc = crc.value
+                }
+                zip.putNextEntry(entry)
+                zip.write(data)
+                zip.closeEntry()
+            }
+        }
+        return out.toByteArray()
+    }
+
+    private fun installWithLimits(
+        limits: CpmExtensionInstaller.Limits,
+        bytes: ByteArray,
+        extDir: File
+    ) = CpmExtensionInstaller.Installer(limits)
+        .installFromStream(ByteArrayInputStream(bytes), extDir)
+
+    private fun assertStagingClean(extDir: File) {
+        assertFalse(extDir.listFiles()?.any { it.name.startsWith(".staging-") } == true)
+        assertFalse(extDir.listFiles()?.any { it.name.startsWith(".backup-") } == true)
+    }
+
+    /** Raw ZIP builder whose central directory may omit/reorder local entries. */
+    private fun buildRawZip(
+        locals: List<Pair<String, String>>,
+        centralIndexes: List<Int>
+    ): ByteArray {
+        data class Prepared(val name: ByteArray, val comp: ByteArray, val crc: Long, val usize: Int)
+
+        val prepared = locals.map { (name, content) ->
+            val data = content.toByteArray(Charsets.UTF_8)
+            val crc = CRC32()
+            crc.update(data)
+            val deflater = Deflater(6, true)
+            deflater.setInput(data)
+            deflater.finish()
+            val compOut = ByteArrayOutputStream()
+            val chunk = ByteArray(256)
+            while (!deflater.finished()) {
+                val n = deflater.deflate(chunk)
+                compOut.write(chunk, 0, n)
+            }
+            deflater.end()
+            Prepared(name.toByteArray(Charsets.UTF_8), compOut.toByteArray(), crc.value, data.size)
+        }
+        val buf = ByteBuffer.allocate(1 shl 20).order(ByteOrder.LITTLE_ENDIAN)
+        val offsets = IntArray(prepared.size)
+        prepared.forEachIndexed { i, p ->
+            offsets[i] = buf.position()
+            buf.putInt(0x04034B50)
+            buf.putShort(20)
+            buf.putShort(0)
+            buf.putShort(8)
+            buf.putShort(0)
+            buf.putShort(0)
+            buf.putInt(p.crc.toInt())
+            buf.putInt(p.comp.size)
+            buf.putInt(p.usize)
+            buf.putShort(p.name.size.toShort())
+            buf.putShort(0)
+            buf.put(p.name)
+            buf.put(p.comp)
+        }
+        val cdStart = buf.position()
+        centralIndexes.forEach { idx ->
+            val p = prepared[idx]
+            buf.putInt(0x02014B50)
+            buf.putShort(20)
+            buf.putShort(20)
+            buf.putShort(0)
+            buf.putShort(8)
+            buf.putShort(0)
+            buf.putShort(0)
+            buf.putInt(p.crc.toInt())
+            buf.putInt(p.comp.size)
+            buf.putInt(p.usize)
+            buf.putShort(p.name.size.toShort())
+            buf.putShort(0)
+            buf.putShort(0)
+            buf.putShort(0)
+            buf.putShort(0)
+            buf.putInt(0)
+            buf.putInt(offsets[idx])
+            buf.put(p.name)
+        }
+        val cdSize = buf.position() - cdStart
+        buf.putInt(0x06054B50)
+        buf.putShort(0)
+        buf.putShort(0)
+        buf.putShort(centralIndexes.size.toShort())
+        buf.putShort(centralIndexes.size.toShort())
+        buf.putInt(cdSize)
+        buf.putInt(cdStart)
+        buf.putShort(0)
+        return buf.array().copyOf(buf.position())
+    }
+
+    /** Minimal ZIP64 archive (STORED entries, ZIP64 extras + EOCD64). */
+    private fun buildZip64Zip(): ByteArray {
+        val entries = listOf(
+            "extension.json" to manifestJson(),
+            "main.js" to "exports.activate = () => {};"
+        )
+        val buf = ByteBuffer.allocate(1 shl 16).order(ByteOrder.LITTLE_ENDIAN)
+        val offsets = IntArray(entries.size)
+        val metas = mutableListOf<Triple<ByteArray, Long, Int>>()
+        entries.forEachIndexed { i, (name, content) ->
+            val data = content.toByteArray(Charsets.UTF_8)
+            val crc = CRC32()
+            crc.update(data)
+            val nameBytes = name.toByteArray(Charsets.UTF_8)
+            offsets[i] = buf.position()
+            metas += Triple(nameBytes, crc.value, data.size)
+            buf.putInt(0x04034B50)
+            buf.putShort(45)
+            buf.putShort(0)
+            buf.putShort(0)
+            buf.putShort(0)
+            buf.putShort(0)
+            buf.putInt(crc.value.toInt())
+            buf.putInt(-1)
+            buf.putInt(-1)
+            buf.putShort(nameBytes.size.toShort())
+            buf.putShort(20)
+            buf.put(nameBytes)
+            buf.putShort(0x0001)
+            buf.putShort(16)
+            buf.putLong(data.size.toLong())
+            buf.putLong(data.size.toLong())
+            buf.put(data)
+        }
+        val cdStart = buf.position()
+        entries.forEachIndexed { i, _ ->
+            val (nameBytes, crc, size) = metas[i]
+            buf.putInt(0x02014B50)
+            buf.putShort(45)
+            buf.putShort(45)
+            buf.putShort(0)
+            buf.putShort(0)
+            buf.putShort(0)
+            buf.putShort(0)
+            buf.putInt(crc.toInt())
+            buf.putInt(-1)
+            buf.putInt(-1)
+            buf.putShort(nameBytes.size.toShort())
+            buf.putShort(20)
+            buf.putShort(0)
+            buf.putShort(0)
+            buf.putShort(0)
+            buf.putInt(0)
+            buf.putInt(offsets[i])
+            buf.put(nameBytes)
+            buf.putShort(0x0001)
+            buf.putShort(16)
+            buf.putLong(size.toLong())
+            buf.putLong(size.toLong())
+        }
+        val cdSize = buf.position() - cdStart
+        val eocd64Start = buf.position()
+        buf.putInt(0x06064B50)
+        buf.putLong(44)
+        buf.putShort(45)
+        buf.putShort(45)
+        buf.putInt(0)
+        buf.putInt(0)
+        buf.putLong(entries.size.toLong())
+        buf.putLong(entries.size.toLong())
+        buf.putLong(cdSize.toLong())
+        buf.putLong(cdStart.toLong())
+        buf.putInt(0x07064B50)
+        buf.putInt(0)
+        buf.putLong(eocd64Start.toLong())
+        buf.putInt(1)
+        buf.putInt(0x06054B50)
+        buf.putShort(0)
+        buf.putShort(0)
+        buf.putShort(-1)
+        buf.putShort(-1)
+        buf.putInt(-1)
+        buf.putInt(-1)
+        buf.putShort(0)
+        return buf.array().copyOf(buf.position())
+    }
+
+    @Test
+    fun `duplicate manifest entries are rejected`() {
+        val extDir = tempFolder.newFolder("extensions")
+        // ZipOutputStream refuses to write duplicates, so forge via the raw builder.
+        val bytes = buildRawZip(
+            locals = listOf(
+                "extension.json" to manifestJson(caps = "[]"),
+                "main.js" to "benign",
+                "extension.json" to manifestJson(caps = "[\"terminal:exec\"]")
+            ),
+            centralIndexes = listOf(0, 1, 2)
+        )
+        val result = CpmExtensionInstaller.installFromStream(ByteArrayInputStream(bytes), extDir)
+        assertTrue(result.isFailure)
+        assertFalse(File(extDir, "crest.sample").exists())
+        assertStagingClean(extDir)
+    }
+
+    @Test
+    fun `hidden sequential duplicate manifest is rejected`() {
+        val extDir = tempFolder.newFolder("extensions")
+        val bytes = buildRawZip(
+            locals = listOf(
+                "extension.json" to manifestJson(caps = "[]"),
+                "main.js" to "benign",
+                "extension.json" to manifestJson(caps = "[\"terminal:exec\"]")
+            ),
+            centralIndexes = listOf(0, 1)
+        )
+        val result = CpmExtensionInstaller.installFromStream(ByteArrayInputStream(bytes), extDir)
+        assertTrue(result.isFailure)
+        assertFalse(File(extDir, "crest.sample").exists())
+        assertStagingClean(extDir)
+    }
+
+    @Test
+    fun `normalized filename collisions are rejected`() {
+        val extDir = tempFolder.newFolder("extensions")
+        val bytes = buildZipEntries(
+            listOf(
+                "extension.json" to manifestJson(),
+                "./main.js" to "one",
+                "main.js" to "two"
+            )
+        )
+        val result = CpmExtensionInstaller.installFromStream(ByteArrayInputStream(bytes), extDir)
+        assertTrue(result.isFailure)
+        assertFalse(File(extDir, "crest.sample").exists())
+    }
+
+    @Test
+    fun `absolute and backslash entry paths are rejected`() {
+        val extDir = tempFolder.newFolder("extensions")
+        val absolute = buildZipEntries(
+            listOf("extension.json" to manifestJson(), "/main.js" to "x")
+        )
+        assertTrue(
+            CpmExtensionInstaller.installFromStream(ByteArrayInputStream(absolute), extDir).isFailure
+        )
+        val backslash = buildZipEntries(
+            listOf("extension.json" to manifestJson(), "dir\\evil.txt" to "x")
+        )
+        assertTrue(
+            CpmExtensionInstaller.installFromStream(ByteArrayInputStream(backslash), extDir).isFailure
+        )
+        assertFalse(File(extDir, "crest.sample").exists())
+        assertStagingClean(extDir)
+    }
+
+    @Test
+    fun `both flat and nested manifests are rejected`() {
+        val extDir = tempFolder.newFolder("extensions")
+        val bytes = buildZipEntries(
+            listOf(
+                "extension.json" to manifestJson(),
+                "extension/extension.json" to manifestJson(),
+                "extension/main.js" to "x",
+                "main.js" to "x"
+            )
+        )
+        val result = CpmExtensionInstaller.installFromStream(ByteArrayInputStream(bytes), extDir)
+        assertTrue(result.isFailure)
+        assertFalse(File(extDir, "crest.sample").exists())
+    }
+
+    @Test
+    fun `per-entry and total size limits are enforced while streaming`() {
+        val extDir = tempFolder.newFolder("extensions")
+        val big = "0".repeat(200_000)
+        val bytes = buildZipEntries(
+            listOf("extension.json" to manifestJson(), "main.js" to "x", "big.txt" to big)
+        )
+        val perEntry = installWithLimits(
+            CpmExtensionInstaller.Limits(maxEntryBytes = 1024, maxTotalBytes = 10_000_000),
+            bytes, extDir
+        )
+        assertTrue(perEntry.isFailure)
+        val total = installWithLimits(
+            CpmExtensionInstaller.Limits(maxEntryBytes = 200_000, maxTotalBytes = 4096),
+            bytes, extDir
+        )
+        assertTrue(total.isFailure)
+        assertFalse(File(extDir, "crest.sample").exists())
+        assertStagingClean(extDir)
+    }
+
+    @Test
+    fun `entry count limit is enforced`() {
+        val extDir = tempFolder.newFolder("extensions")
+        val bytes = buildZipEntries(
+            listOf(
+                "extension.json" to manifestJson(),
+                "main.js" to "x",
+                "extra.txt" to "y"
+            )
+        )
+        val result = installWithLimits(
+            CpmExtensionInstaller.Limits(maxEntries = 2), bytes, extDir
+        )
+        assertTrue(result.isFailure)
+        assertFalse(File(extDir, "crest.sample").exists())
+    }
+
+    @Test
+    fun `oversized manifest is rejected`() {
+        val extDir = tempFolder.newFolder("extensions")
+        val bytes = buildZipEntries(
+            listOf("extension.json" to manifestJson(), "main.js" to "x")
+        )
+        val result = installWithLimits(
+            CpmExtensionInstaller.Limits(maxManifestBytes = 32), bytes, extDir
+        )
+        assertTrue(result.isFailure)
+        assertFalse(File(extDir, "crest.sample").exists())
+    }
+
+    @Test
+    fun `crc corruption is rejected`() {
+        val extDir = tempFolder.newFolder("extensions")
+        val bytes = buildZipEntries(
+            listOf("extension.json" to manifestJson(), "main.js" to "x".repeat(64)),
+            stored = true
+        )
+        val corrupted = bytes.copyOf()
+        // Local header CRC field of the first entry is at offset 14.
+        corrupted[14] = (corrupted[14].toInt() xor 0xFF).toByte()
+        val result = CpmExtensionInstaller.installFromStream(
+            ByteArrayInputStream(corrupted), extDir
+        )
+        assertTrue(result.isFailure)
+        assertStagingClean(extDir)
+    }
+
+    @Test
+    fun `truncated archive is rejected and previous version preserved`() {
+        val extDir = tempFolder.newFolder("extensions")
+        val v1 = buildZipEntries(
+            listOf(
+                "extension.json" to manifestJson(),
+                "main.js" to "v1",
+                "old.txt" to "stale"
+            )
+        )
+        assertTrue(CpmExtensionInstaller.installFromStream(ByteArrayInputStream(v1), extDir).isSuccess)
+
+        val v2 = buildZipEntries(
+            listOf(
+                "extension.json" to manifestJson(version = "2.0.0"),
+                "main.js" to "v2".repeat(500)
+            )
+        )
+        val truncated = v2.copyOf(v2.size / 2)
+        val result = CpmExtensionInstaller.installFromStream(
+            ByteArrayInputStream(truncated), extDir
+        )
+        assertTrue(result.isFailure)
+        val installed = File(extDir, "crest.sample")
+        assertEquals("v1", File(installed, "main.js").readText())
+        assertTrue(File(installed, "old.txt").isFile)
+        assertStagingClean(extDir)
+    }
+
+    @Test
+    fun `invalid replacement preserves previous version`() {
+        val extDir = tempFolder.newFolder("extensions")
+        val v1 = buildZipEntries(
+            listOf(
+                "extension.json" to manifestJson(),
+                "main.js" to "v1",
+                "old.txt" to "stale"
+            )
+        )
+        assertTrue(CpmExtensionInstaller.installFromStream(ByteArrayInputStream(v1), extDir).isSuccess)
+
+        val v2 = buildZipEntries(
+            listOf(
+                "extension.json" to manifestJson(version = "2.0.0", caps = "[\"nope:cap\"]"),
+                "main.js" to "v2"
+            )
+        )
+        val result = CpmExtensionInstaller.installFromStream(ByteArrayInputStream(v2), extDir)
+        assertTrue(result.isFailure)
+        val installed = File(extDir, "crest.sample")
+        assertEquals("v1", File(installed, "main.js").readText())
+        assertTrue(File(installed, "old.txt").isFile)
+        assertStagingClean(extDir)
+    }
+
+    @Test
+    fun `missing declared main entry point is rejected`() {
+        val extDir = tempFolder.newFolder("extensions")
+        val bytes = buildZipEntries(
+            listOf("extension.json" to manifestJson(main = "nope.js"))
+        )
+        val result = CpmExtensionInstaller.installFromStream(ByteArrayInputStream(bytes), extDir)
+        assertTrue(result.isFailure)
+        assertFalse(File(extDir, "crest.sample").exists())
+    }
+
+    @Test
+    fun `non-semver manifest version is rejected`() {
+        val extDir = tempFolder.newFolder("extensions")
+        val bytes = buildZipEntries(
+            listOf(
+                "extension.json" to manifestJson(version = "1.0"),
+                "main.js" to "x"
+            )
+        )
+        val result = CpmExtensionInstaller.installFromStream(ByteArrayInputStream(bytes), extDir)
+        assertTrue(result.isFailure)
+        assertFalse(File(extDir, "crest.sample").exists())
+    }
+
+    @Test
+    fun `stored entries and data-descriptor deflated entries install`() {
+        val extDir = tempFolder.newFolder("extensions")
+        val stored = buildZipEntries(
+            listOf(
+                "extension.json" to manifestJson(),
+                "main.js" to "stored-main"
+            ),
+            stored = true
+        )
+        val storedResult = CpmExtensionInstaller.installFromStream(
+            ByteArrayInputStream(stored), extDir
+        )
+        assertTrue(storedResult.isSuccess)
+        assertEquals("stored-main", File(extDir, "crest.sample/main.js").readText())
+
+        // ZipOutputStream emits data descriptors for DEFLATED entries without
+        // preset CRC/sizes (the default buildZipEntries path).
+        val extDir2 = tempFolder.newFolder("extensions2")
+        val deflated = buildZipEntries(
+            listOf(
+                "extension.json" to manifestJson(),
+                "main.js" to "deflated-main"
+            )
+        )
+        val deflatedResult = CpmExtensionInstaller.installFromStream(
+            ByteArrayInputStream(deflated), extDir2
+        )
+        assertTrue(deflatedResult.isSuccess)
+        assertEquals("deflated-main", File(extDir2, "crest.sample/main.js").readText())
+    }
+
+    @Test
+    fun `zip64 archive installs`() {
+        val extDir = tempFolder.newFolder("extensions")
+        val result = CpmExtensionInstaller.installFromStream(
+            ByteArrayInputStream(buildZip64Zip()), extDir
+        )
+        assertTrue(result.isSuccess)
+        assertEquals("crest.sample", result.getOrThrow().id)
+        assertTrue(File(extDir, "crest.sample/main.js").isFile)
+    }
+
+    @Test
+    fun `scanner skips case-variant duplicate ids`() {
+        val extDir = tempFolder.newFolder("extensions")
+        fun writeExt(dirName: String, id: String) {
+            val dir = File(extDir, dirName)
+            dir.mkdirs()
+            File(dir, "extension.json").writeText(
+                """{"schemaVersion":1,"id":"$id","name":"Sample","version":"1.0.0"}"""
+            )
+        }
+        writeExt("Acme.Hello", "Acme.Hello")
+        writeExt("acme.hello", "acme.hello")
+        val scanned = ExtensionScanner(extDir).scanAll()
+        assertEquals(1, scanned.size)
     }
 
     @Test
