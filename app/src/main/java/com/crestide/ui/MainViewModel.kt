@@ -1646,7 +1646,7 @@ class MainViewModel : ViewModel() {
     }
 
     /**
-     * Synchronizes tabs, caches, and Monaco models when a file or directory is renamed.
+     * Synchronizes tabs, caches, and Mythic models when a file or directory is renamed.
      */
     private fun applyItemRenamed(oldFile: File, newFile: File, webView: WebView?) {
         val oldPath = oldFile.absolutePath
@@ -1702,7 +1702,7 @@ class MainViewModel : ViewModel() {
                 )
             }
 
-            // Update Monaco Editor Model URI & Content
+            // Update Mythic Editor Model URI & Content
             MythicBridge.renameModel(webView, oldPath, newPath, newLanguage)
             noteRenamedBuffer(webView, oldPath, newPath)
         }

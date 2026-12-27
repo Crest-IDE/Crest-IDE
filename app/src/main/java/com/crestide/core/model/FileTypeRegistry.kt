@@ -5,7 +5,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import com.crestide.icons.CrestIcons
 
 /**
- * Descriptor containing Monaco language ID and Compose UI icon styling for a file type.
+ * Descriptor containing Mythic language ID and Compose UI icon styling for a file type.
  */
 data class FileTypeDescriptor(
     val languageId: String,
@@ -14,7 +14,7 @@ data class FileTypeDescriptor(
 )
 
 /**
- * Single source of truth for file extensions, Monaco language identifiers, and UI icon styling.
+ * Single source of truth for file extensions, Mythic language identifiers, and UI icon styling.
  */
 object FileTypeRegistry {
     // Theme Colors for File Icons matching VS Code Material standards
@@ -111,7 +111,7 @@ object FileTypeRegistry {
     }
 
     /**
-     * Detects the Monaco language ID for syntax highlighting.
+     * Detects the Mythic language ID for syntax highlighting.
      */
     fun detectLanguage(filename: String): String = getDescriptor(filename).languageId
 

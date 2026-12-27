@@ -143,8 +143,8 @@ html, body {
   color: var(--text-muted);
 }
 
-/* Mobile fixes for Monaco */
-.monaco-editor {
+/* Mobile fixes for Mythic */
+.mythic-editor {
   padding-top: 4px;
 }
 
@@ -241,37 +241,37 @@ html, body {
 }
 
 /* Prevent Android IME & OS gesture conflicts */
-.monaco-editor textarea.inputarea,
-.monaco-editor .native-edit-context,
-.monaco-editor textarea.ime-text-area,
-.monaco-editor textarea {
+.mythic-editor textarea.mythic-inputarea,
+.mythic-editor .native-edit-context,
+.mythic-editor textarea.ime-text-area,
+.mythic-editor textarea {
   pointer-events: none !important;
 }
 
-.monaco-editor .cursor {
+.mythic-editor .cursor {
   display: block !important;
   visibility: visible !important;
   pointer-events: none !important;
 }
 
-.monaco-editor .overview-ruler,
-.monaco-editor .decorationsOverviewRuler {
+.mythic-editor .overview-ruler,
+.mythic-editor .decorationsOverviewRuler {
   display: none !important;
   visibility: hidden !important;
   width: 0 !important;
 }
 
 /* Scrollbar mobile touch optimization */
-.monaco-scrollable-element > .scrollbar,
-.monaco-scrollable-element > .scrollbar > .slider,
-.monaco-editor .scrollbar,
-.monaco-editor .slider {
+.mythic-scroll-container > .scrollbar,
+.mythic-scroll-container > .scrollbar > .slider,
+.mythic-editor .scrollbar,
+.mythic-editor .slider {
   touch-action: none !important;
   user-select: none !important;
   -webkit-user-select: none !important;
 }
 
-.monaco-scrollable-element > .scrollbar > .slider {
+.mythic-scroll-container > .scrollbar > .slider {
   min-width: 14px !important;
   border-radius: 7px !important;
   opacity: 0.8 !important;

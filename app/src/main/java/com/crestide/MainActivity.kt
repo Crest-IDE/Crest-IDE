@@ -88,7 +88,7 @@ import kotlinx.coroutines.launch
 import java.io.File
 import kotlin.math.roundToInt
 
-enum class ActiveFocus { NONE, MONACO, TERMINAL }
+enum class ActiveFocus { NONE, MYTHIC, TERMINAL }
 
 /**
  * Warm-up status of the idle secondary editor surface (see
@@ -837,14 +837,14 @@ class MainActivity : ComponentActivity() {
                     ) {
                         focusedTerminalInstanceId = TerminalSessionManager.PANEL_INSTANCE_ID
                         if (activeFocus == ActiveFocus.TERMINAL) {
-                            activeFocus = ActiveFocus.MONACO
+                            activeFocus = ActiveFocus.MYTHIC
                         }
                     }
                 }
 
                 // Auto-save when editor loses focus (onFocusChange mode)
                 LaunchedEffect(activeFocus) {
-                    if (activeFocus != ActiveFocus.MONACO) {
+                    if (activeFocus != ActiveFocus.MYTHIC) {
                         viewModel.autoSaveActiveDirtyTab(context, webView)
                         viewModel.onEditorFocusLost()
                     }
@@ -857,7 +857,7 @@ class MainActivity : ComponentActivity() {
                 // focused last, which is how arrow keys landed in the primary editor
                 // while the secondary one looked selected.
                 LaunchedEffect(activePaneId, activeFocus) {
-                    if (activeFocus != ActiveFocus.MONACO) return@LaunchedEffect
+                    if (activeFocus != ActiveFocus.MYTHIC) return@LaunchedEffect
                     val target = PaneKeyRouting.target(activePaneId) { paneWebViews[it] }
                         ?: return@LaunchedEffect
                     if (!target.hasFocus()) {
@@ -923,7 +923,7 @@ class MainActivity : ComponentActivity() {
                                     scope.launch {
                                         drawerState.close()
                                         if (!item.isDirectory) {
-                                            activeFocus = ActiveFocus.MONACO
+                                            activeFocus = ActiveFocus.MYTHIC
                                             viewModel.openFile(File(item.path), webView)
                                         }
                                     }
@@ -932,14 +932,14 @@ class MainActivity : ComponentActivity() {
                                     scope.launch {
                                         drawerState.close()
                                     }
-                                    activeFocus = ActiveFocus.MONACO
+                                    activeFocus = ActiveFocus.MYTHIC
                                     MythicBridge.revealLine(webView, symbol.line, symbol.column)
                                 },
                                 onMatchSelect = { path, line, col ->
                                     scope.launch {
                                         drawerState.close()
                                     }
-                                    activeFocus = ActiveFocus.MONACO
+                                    activeFocus = ActiveFocus.MYTHIC
                                     viewModel.openFile(File(path), webView)
                                     webView?.postDelayed({
                                         MythicBridge.revealLine(webView, line, col)
@@ -1132,7 +1132,7 @@ class MainActivity : ComponentActivity() {
                                                 }
                                                 activeFocus = ActiveFocus.TERMINAL
                                             } else {
-                                                activeFocus = ActiveFocus.MONACO
+                                                activeFocus = ActiveFocus.MYTHIC
                                                 // Flush the outgoing tab before switching so its live
                                                 // buffer is captured even if the user switches fast.
                                                 flushPaneContent(activePaneId) {
@@ -1150,7 +1150,7 @@ class MainActivity : ComponentActivity() {
                                                 ) {
                                                     focusedTerminalInstanceId =
                                                         TerminalSessionManager.PANEL_INSTANCE_ID
-                                                    activeFocus = ActiveFocus.MONACO
+                                                    activeFocus = ActiveFocus.MYTHIC
                                                 }
                                             } else {
                                                 viewModel.requestCloseTab(tabId, webView, activePaneId)
@@ -1186,7 +1186,7 @@ class MainActivity : ComponentActivity() {
                                         // Pane 0's editor is kept in movable content so that toggling
                                         // between single and split moves the existing WebView between
                                         // layouts instead of disposing it. Recreating it reloaded
-                                        // index.html and showed a blank/black WebView until Monaco
+                                        // index.html and showed a blank/black WebView until Mythic
                                         // finished booting (the split/unsplit "splash").
                                         val primaryPaneEditor = remember {
                                             movableContentOf<EditorPaneState, Boolean> { pane, showPlaceholder ->
@@ -1216,7 +1216,7 @@ class MainActivity : ComponentActivity() {
                                                                 webView = focused
                                                                 MythicBridge.setActiveWebView(focused)
                                                             }
-                                                            activeFocus = ActiveFocus.MONACO
+                                                            activeFocus = ActiveFocus.MYTHIC
                                                         },
                                                         onWebViewDestroyed = { destroyed ->
                                                             // Unregister exactly this instance (rotation /
@@ -1449,7 +1449,7 @@ class MainActivity : ComponentActivity() {
                                                                     webView = focused
                                                                     MythicBridge.setActiveWebView(focused)
                                                                 }
-                                                                activeFocus = ActiveFocus.MONACO
+                                                                activeFocus = ActiveFocus.MYTHIC
                                                             }
                                                         },
                                                         onWebViewDestroyed = { destroyed ->
@@ -1716,7 +1716,7 @@ class MainActivity : ComponentActivity() {
                                                                 ) {
                                                                     focusedTerminalInstanceId =
                                                                         TerminalSessionManager.PANEL_INSTANCE_ID
-                                                                    activeFocus = ActiveFocus.MONACO
+                                                                    activeFocus = ActiveFocus.MYTHIC
                                                                 }
                                                             },
                                                             initialPath = workspaceDir.absolutePath,
@@ -1798,7 +1798,7 @@ class MainActivity : ComponentActivity() {
                                                                     activeFocus = ActiveFocus.TERMINAL
                                                                 } else {
                                                                     viewModel.setActivePane(pane.id)
-                                                                    activeFocus = ActiveFocus.MONACO
+                                                                    activeFocus = ActiveFocus.MYTHIC
                                                                     flushPaneContent(pane.id) {
                                                                         viewModel.openFile(File(tabId), paneWebViews[pane.id], pane.id)
                                                                     }
@@ -1812,7 +1812,7 @@ class MainActivity : ComponentActivity() {
                                                                     ) {
                                                                         focusedTerminalInstanceId =
                                                                             TerminalSessionManager.PANEL_INSTANCE_ID
-                                                                        activeFocus = ActiveFocus.MONACO
+                                                                        activeFocus = ActiveFocus.MYTHIC
                                                                     }
                                                                 } else {
                                                                     viewModel.requestCloseTab(tabId, paneWebViews[pane.id], pane.id)
@@ -1862,7 +1862,7 @@ class MainActivity : ComponentActivity() {
                                                                             ) {
                                                                                 focusedTerminalInstanceId =
                                                                                     TerminalSessionManager.PANEL_INSTANCE_ID
-                                                                                activeFocus = ActiveFocus.MONACO
+                                                                                activeFocus = ActiveFocus.MYTHIC
                                                                             }
                                                                         },
                                                                         initialPath = workspaceDir.absolutePath,
@@ -2036,7 +2036,7 @@ class MainActivity : ComponentActivity() {
                                                 // (existing behaviour) and no tab instance is affected.
                                                 isTerminalMaximized = false
                                                 viewModel.setShowTerminal(false)
-                                                activeFocus = ActiveFocus.MONACO
+                                                activeFocus = ActiveFocus.MYTHIC
                                             },
                                             initialPath = workspaceDir.absolutePath,
                                             totalContainerHeight = totalContainerHeight,

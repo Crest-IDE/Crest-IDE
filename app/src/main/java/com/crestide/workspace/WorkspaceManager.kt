@@ -81,7 +81,7 @@ function calculateTotal(items) {
 
 const cart = [
   { name: "Crest App", price: 0 },
-  { name: "Monaco Engine", price: 0 }
+  { name: "Mythic Engine", price: 0 }
 ];
 
 console.log("Total:", calculateTotal(cart));""",
@@ -99,7 +99,7 @@ h1 {
             "notes.txt" to """Crest-IDE Workspace Notes:
 - High performance Android IDE
 - Real internal storage backed file workspace
-- Powered by Jetpack Compose & Monaco Editor
+- Powered by Jetpack Compose & Mythic Editor
 - Instant file & language switching"""
         )
 

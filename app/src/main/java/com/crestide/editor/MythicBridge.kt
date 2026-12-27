@@ -668,6 +668,3 @@ class MythicBridge(
         }
     }
 }
-
-/** Backward compatibility alias */
-typealias MonacoBridge = MythicBridge

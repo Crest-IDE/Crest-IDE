@@ -895,7 +895,7 @@ import { initExtensionHostBridge } from './extensions/ExtensionHostBridge';
     }
   };
 
-  // Mock global monaco object for compatibility with legacy queries
+  // Legacy window.monaco shim so queries/extensions written for the old engine keep working on Mythic
   window.monaco = {
     editor: {
       getEditors: function() {

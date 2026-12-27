@@ -47,7 +47,7 @@ enum class SettingScope {
  * Designed so that:
  * 1. UI can easily read/write settings.
  * 2. Future AI Agents and shell scripts can read/write the JSON file directly.
- * 3. Reactive updates via StateFlow and listeners notify Monaco & Terminal immediately.
+ * 3. Reactive updates via StateFlow and listeners notify Mythic & Terminal immediately.
  */
 class SettingsManager internal constructor(
     private val settingsFile: File
