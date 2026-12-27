@@ -3,7 +3,10 @@ package com.crestide.core.extensions.loader
 import com.crestide.core.extensions.model.ExtensionManifest
 import java.io.BufferedInputStream
 import java.io.File
+import java.io.FilterInputStream
+import java.io.IOException
 import java.io.InputStream
+import java.security.MessageDigest
 import java.util.Locale
 import java.util.UUID
 import java.util.zip.ZipInputStream
@@ -61,14 +64,18 @@ object CpmExtensionInstaller {
          */
         fun installFromStream(
             inputStream: InputStream,
-            extensionsRootDir: File
+            extensionsRootDir: File,
+            expectedSha256: String? = null,
+            expectedSizeBytes: Long? = null
         ): Result<ExtensionManifest> = synchronized(INSTALL_LOCK) {
-            installFromStreamLocked(inputStream, extensionsRootDir)
+            installFromStreamLocked(inputStream, extensionsRootDir, expectedSha256, expectedSizeBytes)
         }
 
         private fun installFromStreamLocked(
             inputStream: InputStream,
-            extensionsRootDir: File
+            extensionsRootDir: File,
+            expectedSha256: String?,
+            expectedSizeBytes: Long?
         ): Result<ExtensionManifest> = runCatching {
             if (!extensionsRootDir.exists() && !extensionsRootDir.mkdirs()) {
                 error("Failed to create extensions directory: ${extensionsRootDir.absolutePath}")
@@ -86,7 +93,27 @@ object CpmExtensionInstaller {
                 var entryCount = 0
                 var totalBytes = 0L
 
-                ZipInputStream(BufferedInputStream(inputStream)).use { zip ->
+                // Optional integrity gate (registry installs): digest/size are
+                // computed over the exact bytes this installer consumes from
+                // the source stream (no separate pre-verification TOCTOU).
+                // Local-picker installs pass nulls and skip this entirely.
+                val packageDigest = if (expectedSha256 != null || expectedSizeBytes != null) {
+                    MessageDigest.getInstance("SHA-256")
+                } else {
+                    null
+                }
+                val countingSource = if (packageDigest != null || expectedSizeBytes != null) {
+                    CountingDigestInputStream(
+                        inputStream,
+                        packageDigest,
+                        expectedSizeBytes ?: MAX_PACKAGE_BYTES
+                    )
+                } else {
+                    null
+                }
+                val bufferedSource = BufferedInputStream(countingSource ?: inputStream)
+
+                ZipInputStream(bufferedSource).use { zip ->
                     val buffer = ByteArray(16 * 1024)
                     while (true) {
                         val entry = zip.nextEntry ?: break
@@ -147,6 +174,32 @@ object CpmExtensionInstaller {
                             }
                         }
                         zip.closeEntry()
+                    }
+                    // Drain any remaining source bytes (central directory,
+                    // EOCD, trailing data) through the counting stream so the
+                    // digest/size cover the exact package bytes, not just the
+                    // entries the sequential reader happened to consume.
+                    if (countingSource != null) {
+                        val drainBuffer = ByteArray(8192)
+                        while (bufferedSource.read(drainBuffer) >= 0) {
+                            // discarded; counted + digested by countingSource
+                        }
+                    }
+                }
+
+                if (countingSource != null) {
+                    val actualSize = countingSource.count
+                    if (expectedSizeBytes != null && actualSize != expectedSizeBytes) {
+                        throw SecurityException(
+                            "Package size mismatch: expected $expectedSizeBytes bytes, got $actualSize"
+                        )
+                    }
+                    if (expectedSha256 != null) {
+                        val actualSha = packageDigest!!.digest()
+                            .joinToString("") { "%02x".format(it) }
+                        if (!actualSha.equals(expectedSha256.lowercase(Locale.ROOT))) {
+                            throw SecurityException("Package SHA-256 mismatch")
+                        }
                     }
                 }
 
@@ -442,14 +495,54 @@ object CpmExtensionInstaller {
             return RestoreOutcome(restored = restored, partialDir = partialDir)
         }
 
+        /** Counts consumed bytes and (optionally) digests them; fails fast past [maxBytes]. */
+        private class CountingDigestInputStream(
+            input: InputStream,
+            private val digest: MessageDigest?,
+            private val maxBytes: Long
+        ) : FilterInputStream(input) {
+            var count: Long = 0
+                private set
+
+            override fun read(): Int {
+                val value = super.read()
+                if (value >= 0) onBytes(1)
+                return value
+            }
+
+            override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+                val read = super.read(buffer, offset, length)
+                if (read > 0) onBytes(read, buffer, offset)
+                return read
+            }
+
+            private fun onBytes(bytes: Int, buffer: ByteArray? = null, offset: Int = 0) {
+                count += bytes
+                if (count > maxBytes) {
+                    throw IOException("Package exceeds expected size of $maxBytes bytes")
+                }
+                if (digest != null) {
+                    if (buffer != null) {
+                        digest.update(buffer, offset, bytes)
+                    } else {
+                        digest.update(bytes.toByte())
+                    }
+                }
+            }
+        }
+
         private companion object {
             val WINDOWS_DRIVE_PREFIX = Regex("^[a-zA-Z]:")
             val INSTALL_LOCK = Any()
+            const val MAX_PACKAGE_BYTES = 100L * 1024 * 1024
         }
     }
 
     fun installFromStream(
         inputStream: InputStream,
-        extensionsRootDir: File
-    ): Result<ExtensionManifest> = Installer().installFromStream(inputStream, extensionsRootDir)
+        extensionsRootDir: File,
+        expectedSha256: String? = null,
+        expectedSizeBytes: Long? = null
+    ): Result<ExtensionManifest> = Installer()
+        .installFromStream(inputStream, extensionsRootDir, expectedSha256, expectedSizeBytes)
 }

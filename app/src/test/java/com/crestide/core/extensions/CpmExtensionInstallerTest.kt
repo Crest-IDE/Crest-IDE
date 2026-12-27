@@ -14,6 +14,7 @@ import java.io.File
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.security.MessageDigest
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
@@ -932,6 +933,44 @@ class CpmExtensionInstallerTest {
         val result = CpmExtensionInstaller.installFromStream(ByteArrayInputStream(bytes), extDir)
         assertTrue(result.isFailure)
         assertFalse(File(extDir, "crest.sample").exists())
+    }
+
+    @Test
+    fun `installer verifies expected sha256 and size when provided`() {
+        val extDir = tempFolder.newFolder("extensions")
+        fun sha256Of(bytes: ByteArray): String =
+            MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+
+        val v1 = buildZipEntries(
+            listOf(
+                "extension.json" to manifestJson(),
+                "main.js" to "v1"
+            )
+        )
+        val ok = CpmExtensionInstaller.installFromStream(
+            ByteArrayInputStream(v1), extDir, sha256Of(v1), v1.size.toLong()
+        )
+        assertTrue(ok.isSuccess)
+        assertEquals("v1", File(extDir, "crest.sample/main.js").readText())
+
+        val v2 = buildZipEntries(
+            listOf(
+                "extension.json" to manifestJson(version = "2.0.0"),
+                "main.js" to "v2"
+            )
+        )
+        val wrongSha = CpmExtensionInstaller.installFromStream(
+            ByteArrayInputStream(v2), extDir, "0".repeat(64), v2.size.toLong()
+        )
+        assertTrue(wrongSha.isFailure)
+        assertEquals("v1", File(extDir, "crest.sample/main.js").readText())
+
+        val wrongSize = CpmExtensionInstaller.installFromStream(
+            ByteArrayInputStream(v2), extDir, sha256Of(v2), v2.size + 10L
+        )
+        assertTrue(wrongSize.isFailure)
+        assertEquals("v1", File(extDir, "crest.sample/main.js").readText())
+        assertStagingClean(extDir)
     }
 
     @Test

@@ -1,18 +1,29 @@
 package com.crestide.core.extensions.marketplace
 
 import com.crestide.core.extensions.model.ExtensionCapability
+import com.crestide.core.extensions.model.ExtensionManifest
 import com.crestide.core.extensions.model.RegistryCategory
 import com.crestide.core.extensions.model.RegistryExtension
 import com.crestide.core.extensions.model.RegistryVersion
+import com.crestide.core.extensions.model.SemanticVersion
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
+import java.security.MessageDigest
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 
 class ExtensionRepositoryTest {
 
@@ -186,5 +197,224 @@ class ExtensionRepositoryTest {
             ExtensionRepository.filterAndSort(all, "older", DiscoverCategory.ALL, DiscoverSort.NAME)
                 .map { it.id }
         )
+    }
+
+    // ---- install orchestration (MVP-2) ----
+
+    private fun fixtureCpm(entry: RegistryExtension): ByteArray {
+        val manifest =
+            """{"schemaVersion":1,"id":"${entry.id}","name":"${entry.name}","version":"${entry.latestVersion.version}","main":"main.js","capabilities":["commands"]}"""
+        val out = ByteArrayOutputStream()
+        ZipOutputStream(out).use { zip ->
+            zip.putNextEntry(ZipEntry("extension.json"))
+            zip.write(manifest.toByteArray(Charsets.UTF_8))
+            zip.closeEntry()
+            zip.putNextEntry(ZipEntry("main.js"))
+            zip.write("x".toByteArray(Charsets.UTF_8))
+            zip.closeEntry()
+        }
+        return out.toByteArray()
+    }
+
+    private fun sha256Of(bytes: ByteArray): String =
+        MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+
+    private fun indexFor(entry: RegistryExtension): String {
+        val v = entry.latestVersion
+        return """{"registrySchemaVersion":1,"generatedAt":"2026-01-02T00:00:00Z","extensions":[
+          {"registrySchemaVersion":1,"id":"${entry.id}","name":"${entry.name}","publisher":"${entry.publisher}",
+           "description":"${entry.description}","category":"extension","tags":[],"license":"MIT",
+           "repository":"${entry.repository}","homepage":null,
+           "latestVersion":{"version":"${v.version}","publishedAt":"${v.publishedAt}",
+             "downloadUrl":"${v.downloadUrl}","sha256":"${v.sha256}","sizeBytes":${v.sizeBytes},"manifestSchemaVersion":1,
+             "capabilities":["commands"],"minCrestVersion":"0.2.0","maxCrestVersion":null,
+             "changelogUrl":"https://example.com/changelog","yanked":false}}
+        ],"yanked":[]}"""
+    }
+
+    private class FakeDownloadManager(
+        private val dir: File,
+        val behavior: (File) -> File
+    ) : ExtensionDownloadManager(dir) {
+        override suspend fun download(
+            downloadUrl: String,
+            expectedVersion: String,
+            expectedRepository: String,
+            expectedSizeBytes: Long,
+            fileName: String,
+            onProgress: (Long, Long) -> Unit
+        ): File {
+            val file = behavior(File(dir, fileName).parentFile)
+            onProgress(expectedSizeBytes, expectedSizeBytes)
+            return file
+        }
+    }
+
+    private fun installedManifest(entry: RegistryExtension) = ExtensionManifest(
+        schemaVersion = 1,
+        id = entry.id,
+        name = entry.name,
+        version = entry.latestVersion.version,
+        publisher = entry.publisher,
+        description = entry.description,
+        capabilities = setOf(ExtensionCapability.COMMANDS)
+    )
+
+    private fun repoWith(
+        entry: RegistryExtension,
+        cpm: ByteArray,
+        downloadDir: File,
+        installPackage: suspend (File, String, Long) -> Result<ExtensionManifest>
+    ): ExtensionRepository {
+        val cacheFile = File(tempFolder.newFolder("cache-" + System.nanoTime()), "cache.json")
+        val dm = FakeDownloadManager(downloadDir) { dir ->
+            File(dir, "pkg.cpm").apply { writeBytes(cpm) }
+        }
+        return ExtensionRepository(
+            client = FakeClient { indexFor(entry) },
+            cacheFile = cacheFile,
+            downloadManager = dm,
+            installedExtensions = MutableStateFlow(emptyList()),
+            currentVersion = "0.2.3",
+            installPackage = installPackage
+        )
+    }
+
+    @Test
+    fun `install downloads verifies and invokes installer only after verification`() = runBlocking {
+        val downloadDir = tempFolder.newFolder("dl")
+        val template = entry("acme.hello", "Hello")
+        val cpm = fixtureCpm(template)
+        val finalEntry = template.copy(
+            latestVersion = template.latestVersion.copy(
+                sha256 = sha256Of(cpm),
+                sizeBytes = cpm.size.toLong()
+            )
+        )
+        val calls = AtomicInteger(0)
+        val repo = repoWith(finalEntry, cpm, downloadDir) { file, sha, size ->
+            calls.incrementAndGet()
+            assertTrue(file.isFile)
+            assertEquals(finalEntry.latestVersion.sha256, sha)
+            assertEquals(finalEntry.latestVersion.sizeBytes, size)
+            Result.success(installedManifest(finalEntry))
+        }
+        awaitState(repo) { it is MarketplaceState.Ready }
+
+        repo.install(finalEntry)
+
+        assertEquals(1, calls.get())
+        assertTrue(repo.installStates.value.isEmpty())
+        assertEquals(emptyList<String>(), downloadDir.listFiles()!!.map { it.name })
+    }
+
+    @Test
+    fun `sha mismatch prevents installation and cleans temp file`() = runBlocking {
+        val downloadDir = tempFolder.newFolder("dl")
+        val template = entry("acme.hello", "Hello")
+        val cpm = fixtureCpm(template)
+        val badEntry = template.copy(
+            latestVersion = template.latestVersion.copy(
+                sha256 = "0".repeat(64),
+                sizeBytes = cpm.size.toLong()
+            )
+        )
+        val calls = AtomicInteger(0)
+        val repo = repoWith(badEntry, cpm, downloadDir) { _, _, _ ->
+            calls.incrementAndGet()
+            Result.success(installedManifest(badEntry))
+        }
+        awaitState(repo) { it is MarketplaceState.Ready }
+
+        repo.install(badEntry)
+
+        assertEquals(0, calls.get())
+        val failed = repo.installStates.value["acme.hello"]
+        assertTrue(failed is InstallState.Failed)
+        assertTrue((failed as InstallState.Failed).message.contains("SHA-256 mismatch"))
+        assertEquals(emptyList<String>(), downloadDir.listFiles()!!.map { it.name })
+    }
+
+    @Test
+    fun `duplicate concurrent install for same id is coalesced`() {
+        val downloadDir = tempFolder.newFolder("dl")
+        val template = entry("acme.hello", "Hello")
+        val cpm = fixtureCpm(template)
+        val finalEntry = template.copy(
+            latestVersion = template.latestVersion.copy(
+                sha256 = sha256Of(cpm),
+                sizeBytes = cpm.size.toLong()
+            )
+        )
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val calls = AtomicInteger(0)
+        val repo = repoWith(finalEntry, cpm, downloadDir) { _, _, _ ->
+            calls.incrementAndGet()
+            entered.countDown()
+            release.await(10, TimeUnit.SECONDS)
+            Result.success(installedManifest(finalEntry))
+        }
+        runBlocking { awaitState(repo) { it is MarketplaceState.Ready } }
+
+        val first = Thread { runBlocking { repo.install(finalEntry) } }
+        first.start()
+        assertTrue(entered.await(10, TimeUnit.SECONDS))
+        val second = Thread { runBlocking { repo.install(finalEntry) } }
+        second.start()
+        second.join(3_000)
+        assertFalse(second.isAlive) // duplicate returned immediately via per-id guard
+        release.countDown()
+        first.join(10_000)
+        assertFalse(first.isAlive)
+        assertEquals(1, calls.get())
+        assertTrue(repo.installStates.value.isEmpty())
+    }
+
+    @Test
+    fun `availability covers compat installed update and downgrade`() {
+        val cacheFile = File(tempFolder.newFolder("cache").apply { mkdirs() }, "cache.json")
+        val repo = ExtensionRepository(
+            client = FakeClient { indexJson() },
+            cacheFile = cacheFile,
+            currentVersion = "0.2.3"
+        )
+        val base = entry("acme.hello", "Hello") // latest 1.0.0, min 0.2.0
+        assertEquals(
+            InstallAvailability.Available,
+            repo.availabilityFor(base, installedVersion = null)
+        )
+        assertEquals(
+            InstallAvailability.Installed,
+            repo.availabilityFor(base, installedVersion = "1.0.0")
+        )
+        assertEquals(
+            InstallAvailability.Update,
+            repo.availabilityFor(base, installedVersion = "0.9.0")
+        )
+        assertEquals(
+            InstallAvailability.DowngradeBlocked,
+            repo.availabilityFor(base, installedVersion = "2.0.0")
+        )
+        val tooNew = base.copy(latestVersion = base.latestVersion.copy(minCrestVersion = "9.9.9"))
+        assertTrue(repo.availabilityFor(tooNew, null) is InstallAvailability.Incompatible)
+        val capped = base.copy(latestVersion = base.latestVersion.copy(maxCrestVersion = "0.1.0"))
+        assertTrue(repo.availabilityFor(capped, null) is InstallAvailability.Incompatible)
+    }
+
+    @Test
+    fun `semantic version precedence follows the spec`() {
+        val chain = listOf(
+            "1.0.0-alpha", "1.0.0-alpha.1", "1.0.0-alpha.beta", "1.0.0-beta",
+            "1.0.0-beta.2", "1.0.0-beta.11", "1.0.0-rc.1", "1.0.0"
+        ).map { SemanticVersion.parse(it)!! }
+        for (i in 0 until chain.size - 1) {
+            assertTrue("${chain[i]} < ${chain[i + 1]}", chain[i] < chain[i + 1])
+        }
+        assertEquals(0, SemanticVersion.parse("1.0.0+build1")!!.compareTo(SemanticVersion.parse("1.0.0+build2")!!))
+        assertEquals(SemanticVersion.parse("1.2.3"), SemanticVersion.parse("v1.2.3"))
+        assertNull(SemanticVersion.parse("1.0"))
+        assertNull(SemanticVersion.parse("not-a-version"))
+        assertNull(SemanticVersion.parse(null))
     }
 }

@@ -17,6 +17,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -27,6 +28,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.crestide.core.extensions.marketplace.InstallAvailability
+import com.crestide.core.extensions.marketplace.InstallState
 import com.crestide.core.extensions.model.RegistryExtension
 import com.crestide.icons.CrestIcons
 import com.crestide.ui.components.ModalDialog
@@ -35,17 +38,21 @@ import java.net.URL
 import java.util.Locale
 
 /**
- * Browse-only details dialog for a marketplace listing, built on the shared
- * [ModalDialog]. There is deliberately **no Install button** in this phase:
- * registry installation is not implemented yet. Links are opened only for
- * credential-free HTTPS URLs.
+ * Details + capability-consent dialog for a marketplace listing, built on
+ * the shared [ModalDialog]. When [onInstall] is provided an Install/Update
+ * action is shown (disabled while an install is in flight or the entry is
+ * incompatible); otherwise the dialog is purely informational. Links are
+ * opened only for credential-free HTTPS URLs.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ExtensionDetailsDialog(
     entry: RegistryExtension,
     onDismiss: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    installState: InstallState? = null,
+    availability: InstallAvailability = InstallAvailability.Available,
+    onInstall: (() -> Unit)? = null
 ) {
     val colors = LocalCrestColors.current
     val context = LocalContext.current
@@ -152,6 +159,34 @@ fun ExtensionDetailsDialog(
             }
             version.changelogUrl?.let { url ->
                 DetailLink("Changelog", url) { openHttpsUrl(context, it) }
+            }
+
+            if (onInstall != null) {
+                if (installState is InstallState.Failed) {
+                    Text(
+                        text = installState.message,
+                        color = colors.accentRed,
+                        fontSize = 12.sp,
+                        lineHeight = 16.sp
+                    )
+                }
+                if (availability is InstallAvailability.Incompatible) {
+                    Text(
+                        text = availability.reason,
+                        color = colors.textMuted,
+                        fontSize = 12.sp
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    MarketplaceActionButton(
+                        installState = installState,
+                        availability = availability,
+                        onInstall = onInstall
+                    )
+                }
             }
 
             Box(

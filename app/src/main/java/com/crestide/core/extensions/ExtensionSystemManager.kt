@@ -23,6 +23,7 @@ import com.crestide.core.extensions.loader.CpmExtensionInstaller
 import com.crestide.core.extensions.loader.ExtensionRegistry
 import com.crestide.core.extensions.loader.ExtensionScanner
 import com.crestide.core.extensions.loader.ExtensionStateStore
+import com.crestide.core.extensions.marketplace.ExtensionDownloadManager
 import com.crestide.core.extensions.marketplace.ExtensionRegistryClient
 import com.crestide.core.extensions.marketplace.ExtensionRepository
 import com.crestide.core.extensions.model.ExtensionCapability
@@ -77,7 +78,16 @@ class ExtensionSystemManager(
      */
     val extensionRepository = ExtensionRepository(
         client = ExtensionRegistryClient(),
-        cacheFile = File(extensionsDir, ".registry-cache.json")
+        cacheFile = File(extensionsDir, ".registry-cache.json"),
+        downloadManager = ExtensionDownloadManager(
+            downloadDir = File(appContext.cacheDir, "marketplace-downloads")
+        ),
+        installedExtensions = registry.extensions,
+        installPackage = { file, sha256, sizeBytes ->
+            file.inputStream().use { stream ->
+                installCpmPackage(stream, sha256, sizeBytes)
+            }
+        }
     )
 
     val processRpcHandler = ProcessRpcHandler { command, _, _ ->
@@ -361,8 +371,14 @@ class ExtensionSystemManager(
      * Installs a `.cpm` (or `.zip`) extension package from [inputStream] into [extensionsDir],
      * then reloads the extension system on the main thread so it becomes active immediately.
      */
-    fun installCpmPackage(inputStream: InputStream): Result<ExtensionManifest> {
-        val result = CpmExtensionInstaller.installFromStream(inputStream, extensionsDir)
+    fun installCpmPackage(
+        inputStream: InputStream,
+        expectedSha256: String? = null,
+        expectedSizeBytes: Long? = null
+    ): Result<ExtensionManifest> {
+        val result = CpmExtensionInstaller.installFromStream(
+            inputStream, extensionsDir, expectedSha256, expectedSizeBytes
+        )
         result.onSuccess { manifest ->
             AppLogger.i(TAG, "Installed .cpm extension '${manifest.id}' v${manifest.version}")
             if (Looper.myLooper() == Looper.getMainLooper()) {

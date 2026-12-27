@@ -1,5 +1,6 @@
 package com.crestide.ui.components.extensions
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -8,22 +9,29 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.crestide.core.extensions.marketplace.InstallAvailability
+import com.crestide.core.extensions.marketplace.InstallState
 import com.crestide.core.extensions.model.ExtensionCapability
 import com.crestide.core.extensions.model.RegistryCategory
 import com.crestide.core.extensions.model.RegistryExtension
@@ -49,7 +57,10 @@ val DANGEROUS_CAPABILITIES = setOf(
 fun MarketplaceExtensionCard(
     entry: RegistryExtension,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    installState: InstallState? = null,
+    availability: InstallAvailability = InstallAvailability.Available,
+    onInstall: (() -> Unit)? = null
 ) {
     val colors = LocalCrestColors.current
     val shape = RoundedCornerShape(6.dp)
@@ -106,6 +117,13 @@ fun MarketplaceExtensionCard(
                     fontSize = 11.sp,
                     maxLines = 1
                 )
+                if (onInstall != null) {
+                    MarketplaceActionButton(
+                        installState = installState,
+                        availability = availability,
+                        onInstall = onInstall
+                    )
+                }
             }
 
             Text(
@@ -159,6 +177,60 @@ fun MarketplaceExtensionCard(
                 }
             }
         }
+    }
+}
+
+@Composable
+internal fun MarketplaceActionButton(
+    installState: InstallState?,
+    availability: InstallAvailability,
+    onInstall: () -> Unit
+) {
+    val colors = LocalCrestColors.current
+    val (label, enabled, destructive) = when (installState) {
+        is InstallState.Downloading -> {
+            val pct = if (installState.totalBytes > 0) {
+                (installState.downloadedBytes * 100 / installState.totalBytes).toInt()
+            } else {
+                0
+            }
+            Triple("$pct%", false, false)
+        }
+        InstallState.Verifying -> Triple("Verifying…", false, false)
+        InstallState.Installing -> Triple("Installing…", false, false)
+        is InstallState.Failed -> Triple("Retry", true, true)
+        null -> when (availability) {
+            InstallAvailability.Available -> Triple("Install", true, false)
+            InstallAvailability.Update -> Triple("Update", true, false)
+            InstallAvailability.Installed -> Triple("Installed", false, false)
+            InstallAvailability.DowngradeBlocked -> Triple("Installed", false, false)
+            is InstallAvailability.Incompatible -> Triple("Incompatible", false, false)
+        }
+    }
+    OutlinedButton(
+        onClick = onInstall,
+        enabled = enabled,
+        modifier = Modifier.height(24.dp),
+        shape = RoundedCornerShape(4.dp),
+        border = BorderStroke(
+            1.dp,
+            when {
+                destructive -> colors.accentRed
+                enabled -> colors.accentPrimary
+                else -> colors.border
+            }
+        ),
+        colors = ButtonDefaults.outlinedButtonColors(
+            containerColor = Color.Transparent,
+            contentColor = when {
+                destructive -> colors.accentRed
+                enabled -> colors.accentPrimary
+                else -> colors.textMuted
+            }
+        ),
+        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+    ) {
+        Text(text = label, fontSize = 11.sp, fontWeight = FontWeight.Medium)
     }
 }
 

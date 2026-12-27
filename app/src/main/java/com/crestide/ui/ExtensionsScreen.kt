@@ -114,6 +114,13 @@ fun ExtensionsScreen(
     val colors = LocalCrestColors.current
     val extensions by extensionSystem.registry.extensions.collectAsState()
     val marketplaceState by extensionSystem.extensionRepository.state.collectAsState()
+    val installStates by extensionSystem.extensionRepository.installStates.collectAsState()
+    val installedVersionByLowerId = remember(extensions) {
+        extensions.associateBy(
+            { it.id.lowercase(java.util.Locale.ROOT) },
+            { it.manifest.version }
+        )
+    }
     var section by rememberSaveable { mutableStateOf(ExtensionSection.INSTALLED) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var selectedFilter by rememberSaveable { mutableStateOf(ExtensionFilter.ALL) }
@@ -426,8 +433,19 @@ fun ExtensionsScreen(
                         entries = discoverEntries,
                         sourceCount = discoverSource.size,
                         listState = listState,
+                        installStates = installStates,
+                        installedVersionByLowerId = installedVersionByLowerId,
+                        availabilityFor = { entry ->
+                            extensionSystem.extensionRepository.availabilityFor(
+                                entry,
+                                installedVersionByLowerId[entry.id.lowercase(java.util.Locale.ROOT)]
+                            )
+                        },
                         onRetry = { extensionSystem.extensionRepository.refresh() },
-                        onOpenDetails = { detailEntryId = it }
+                        onOpenDetails = { detailEntryId = it },
+                        onInstall = { entry ->
+                            scope.launch { extensionSystem.extensionRepository.install(entry) }
+                        }
                     )
                 }
             }
@@ -447,7 +465,15 @@ fun ExtensionsScreen(
     detailEntry?.let { entry ->
         ExtensionDetailsDialog(
             entry = entry,
-            onDismiss = { detailEntryId = null }
+            onDismiss = { detailEntryId = null },
+            installState = installStates[entry.id],
+            availability = extensionSystem.extensionRepository.availabilityFor(
+                entry,
+                installedVersionByLowerId[entry.id.lowercase(java.util.Locale.ROOT)]
+            ),
+            onInstall = {
+                scope.launch { extensionSystem.extensionRepository.install(entry) }
+            }
         )
     }
 }
@@ -534,8 +560,12 @@ private fun DiscoverSectionBody(
     entries: List<RegistryExtension>,
     sourceCount: Int,
     listState: androidx.compose.foundation.lazy.LazyListState,
+    installStates: Map<String, com.crestide.core.extensions.marketplace.InstallState>,
+    installedVersionByLowerId: Map<String, String>,
+    availabilityFor: (RegistryExtension) -> com.crestide.core.extensions.marketplace.InstallAvailability,
     onRetry: () -> Unit,
-    onOpenDetails: (String) -> Unit
+    onOpenDetails: (String) -> Unit,
+    onInstall: (RegistryExtension) -> Unit
 ) {
     val colors = LocalCrestColors.current
     when (state) {
@@ -563,7 +593,7 @@ private fun DiscoverSectionBody(
                         modifier = Modifier.fillMaxWidth(),
                         color = colors.accentPrimary
                     )
-                    MarketplaceList(entries, sourceCount, listState, onOpenDetails)
+                    MarketplaceList(entries, sourceCount, listState, installStates, installedVersionByLowerId, availabilityFor, onOpenDetails, onInstall)
                 }
             }
         }
@@ -609,7 +639,7 @@ private fun DiscoverSectionBody(
                         }
                     }
                 }
-                MarketplaceList(entries, sourceCount, listState, onOpenDetails)
+                MarketplaceList(entries, sourceCount, listState, installStates, installedVersionByLowerId, availabilityFor, onOpenDetails, onInstall)
             }
         }
         MarketplaceState.Idle -> {
@@ -628,7 +658,11 @@ private fun MarketplaceList(
     entries: List<RegistryExtension>,
     sourceCount: Int,
     listState: androidx.compose.foundation.lazy.LazyListState,
-    onOpenDetails: (String) -> Unit
+    installStates: Map<String, com.crestide.core.extensions.marketplace.InstallState>,
+    installedVersionByLowerId: Map<String, String>,
+    availabilityFor: (RegistryExtension) -> com.crestide.core.extensions.marketplace.InstallAvailability,
+    onOpenDetails: (String) -> Unit,
+    onInstall: (RegistryExtension) -> Unit
 ) {
     val colors = LocalCrestColors.current
     if (entries.isEmpty()) {
@@ -657,7 +691,10 @@ private fun MarketplaceList(
         items(entries, key = { it.id }) { entry ->
             MarketplaceExtensionCard(
                 entry = entry,
-                onClick = { onOpenDetails(entry.id) }
+                onClick = { onOpenDetails(entry.id) },
+                installState = installStates[entry.id],
+                availability = availabilityFor(entry),
+                onInstall = { onInstall(entry) }
             )
         }
     }
