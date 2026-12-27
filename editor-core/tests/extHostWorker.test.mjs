@@ -263,3 +263,76 @@ test('ExtHostLanguageFeatures supports Hover, Definition, and DocumentFormatting
   defDisp.dispose();
   fmtDisp.dispose();
 });
+
+test('ExtHostCommands replies with callback results, args, and errors', async () => {
+  const sent = [];
+  const rpc = new RpcProtocol((raw) => sent.push(JSON.parse(raw)));
+  const commands = new ExtHostCommands(rpc);
+  rpc.set(EXT_HOST_PROXIES.Commands, commands);
+  const api = commands.createApi('ext.a', 'tok');
+
+  api.registerCommand('demo.echo', (args) => ({ echoed: args?.value ?? null }));
+  api.registerCommand('demo.boom', () => { throw new Error('kaboom'); });
+  api.registerCommand('demo.async', async (args) => args.n * 2);
+  await new Promise((r) => setTimeout(r, 10));
+
+  await commands.execute({ id: 'e1', params: { commandId: 'demo.echo', args: { value: 42 } } });
+  await commands.execute({ id: 'e2', params: { commandId: 'demo.async', args: { n: 21 } } });
+  await commands.execute({ id: 'e3', params: { commandId: 'demo.boom' } });
+  await commands.execute({ id: 'e4', params: { commandId: 'demo.missing' } });
+  await commands.execute({ id: 'e5', params: {} });
+
+  const byId = (id) => sent.find((m) => m.id === id);
+  assert.deepEqual(byId('e1').result, { echoed: 42 });
+  assert.equal(byId('e2').result, 42);
+  assert.match(byId('e3').error.message, /kaboom/);
+  assert.match(byId('e4').error.message, /No command 'demo\.missing' is registered/);
+  assert.match(byId('e5').error.message, /Missing 'commandId'/);
+  // Every execute must settle the caller's pending request (no hangs).
+  for (const id of ['e1', 'e2', 'e3', 'e4', 'e5']) {
+    assert.ok(byId(id).id === id, `request ${id} did not receive a response`);
+  }
+});
+
+test('ExtHostCommands reports register/unregister to the main thread and cleans up on dispose', async () => {
+  const sent = [];
+  const rpc = new RpcProtocol((raw) => sent.push(JSON.parse(raw)));
+  const commands = new ExtHostCommands(rpc);
+  const api = commands.createApi('ext.a', 'tok');
+  const flush = () => new Promise((r) => setTimeout(r, 10));
+
+  const disp = api.registerCommand('demo.dispose', () => {});
+  await flush();
+  assert.equal(sent[0].method, 'register');
+  assert.equal(sent[0].params.commandId, 'demo.dispose');
+  assert.equal(commands.hasCallback('demo.dispose'), true);
+
+  disp.dispose();
+  disp.dispose();
+  await flush();
+  const unregisters = sent.filter((m) => m.method === 'unregister');
+  assert.equal(unregisters.length, 1, 'dispose must be idempotent');
+  assert.equal(commands.hasCallback('demo.dispose'), false);
+});
+
+test('ExtHostCommands drops a local registration the main thread rejects', async () => {
+  const sent = [];
+  const rpc = new RpcProtocol((raw) => {
+    const msg = JSON.parse(raw);
+    sent.push(msg);
+    if (msg.method === 'register') {
+      rpc.handleRawMessage(JSON.stringify({
+        jsonrpc: '2.0',
+        id: msg.id,
+        error: { message: 'Command \'demo.taken\' is already registered by \'ext.other\'' }
+      }));
+    }
+  });
+  const commands = new ExtHostCommands(rpc);
+  const api = commands.createApi('ext.a', 'tok');
+
+  api.registerCommand('demo.taken', () => {});
+  await new Promise((r) => setTimeout(r, 20));
+
+  assert.equal(commands.hasCallback('demo.taken'), false, 'rejected command must not stay invokable');
+});

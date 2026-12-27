@@ -31,6 +31,9 @@ class ExtensionHost(
     private val pendingActivations = mutableMapOf<String, String>()
     private val pendingOutgoingRequests = java.util.concurrent.ConcurrentHashMap<String, OutgoingCallback>()
 
+    /** Default deadline for host -> extension requests so a hung callback cannot leak a pending entry. */
+    var requestTimeoutMs: Long = DEFAULT_REQUEST_TIMEOUT_MS
+
     private data class OutgoingCallback(
         val extensionId: String,
         val onSuccess: (Any?) -> Unit,
@@ -161,6 +164,7 @@ class ExtensionHost(
         proxyId: RpcProxyId,
         method: String,
         params: JSONObject = JSONObject(),
+        timeoutMs: Long = requestTimeoutMs,
         onSuccess: (Any?) -> Unit,
         onError: (String) -> Unit
     ): String? {
@@ -187,7 +191,19 @@ class ExtensionHost(
                 pendingOutgoingRequests.remove(requestId)
                 onError(err.message ?: "Failed to send RPC request")
             }
+        if (timeoutMs > 0) {
+            scheduleRequestTimeout(requestId, timeoutMs)
+        }
         return requestId
+    }
+
+    private fun scheduleRequestTimeout(requestId: String, timeoutMs: Long) {
+        rpcScope.launch {
+            kotlinx.coroutines.delay(timeoutMs)
+            val pending = pendingOutgoingRequests.remove(requestId) ?: return@launch
+            AppLogger.w(TAG, "RPC request timed out for '${pending.extensionId}' (${timeoutMs}ms)")
+            runCatching { pending.onError("RPC request timed out after ${timeoutMs}ms") }
+        }
     }
 
     /**
@@ -323,6 +339,16 @@ class ExtensionHost(
                 registry.getById(id)?.manifest?.hasScriptEntrypoint == true
             }
         }
+        // The worker may still be alive after an extension-scoped crash, so fail pending
+        // host -> extension requests explicitly instead of leaving them to time out.
+        val iterator = pendingOutgoingRequests.entries.iterator()
+        while (iterator.hasNext()) {
+            val entry = iterator.next()
+            if (entry.value.extensionId in targetIds) {
+                iterator.remove()
+                runCatching { entry.value.onError("Extension crashed: $message") }
+            }
+        }
         targetIds.forEach { id ->
             activeExtensionIds.remove(id)
             authTokens.remove(id)
@@ -435,5 +461,6 @@ class ExtensionHost(
     private companion object {
         const val TAG = "ExtHost"
         const val WORKER_TAG = "ExtWorker"
+        const val DEFAULT_REQUEST_TIMEOUT_MS = 15_000L
     }
 }
