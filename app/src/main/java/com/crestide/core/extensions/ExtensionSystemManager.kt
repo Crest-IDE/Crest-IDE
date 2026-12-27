@@ -23,6 +23,8 @@ import com.crestide.core.extensions.loader.CpmExtensionInstaller
 import com.crestide.core.extensions.loader.ExtensionRegistry
 import com.crestide.core.extensions.loader.ExtensionScanner
 import com.crestide.core.extensions.loader.ExtensionStateStore
+import com.crestide.core.extensions.marketplace.ExtensionRegistryClient
+import com.crestide.core.extensions.marketplace.ExtensionRepository
 import com.crestide.core.extensions.model.ExtensionCapability
 import com.crestide.core.extensions.model.ExtensionManifest
 import com.crestide.core.extensions.model.ExtensionState
@@ -67,6 +69,15 @@ class ExtensionSystemManager(
     val registry = ExtensionRegistry(
         scanner = ExtensionScanner(extensionsDir),
         appliers = listOf(commandApplier, ThemeContributionApplier(themeRegistry))
+    )
+
+    /**
+     * Browse-only marketplace state, fully independent of [registry]:
+     * marketplace fetch/cache failures never affect installed extensions.
+     */
+    val extensionRepository = ExtensionRepository(
+        client = ExtensionRegistryClient(),
+        cacheFile = File(extensionsDir, ".registry-cache.json")
     )
 
     val processRpcHandler = ProcessRpcHandler { command, _, _ ->

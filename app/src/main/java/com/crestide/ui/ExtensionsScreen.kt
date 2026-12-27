@@ -28,10 +28,13 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -39,6 +42,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -56,7 +60,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.crestide.core.extensions.ExtensionSystemManager
+import com.crestide.core.extensions.marketplace.DiscoverCategory
+import com.crestide.core.extensions.marketplace.DiscoverSort
+import com.crestide.core.extensions.marketplace.ExtensionRepository
+import com.crestide.core.extensions.marketplace.MarketplaceState
 import com.crestide.core.extensions.model.InstalledExtension
+import com.crestide.core.extensions.model.RegistryExtension
 import com.crestide.icons.CrestIcons
 import com.crestide.ui.components.ContextMenu
 import com.crestide.ui.components.ContextMenuItem
@@ -65,6 +74,8 @@ import com.crestide.ui.components.ContextMenuSeparator
 import com.crestide.ui.components.ModalDialog
 import com.crestide.ui.components.SearchBar
 import com.crestide.ui.components.extensions.ExtensionCard
+import com.crestide.ui.components.extensions.ExtensionDetailsDialog
+import com.crestide.ui.components.extensions.MarketplaceExtensionCard
 import com.crestide.ui.theme.LocalCrestColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -84,6 +95,11 @@ private enum class ExtensionCategory(val label: String) {
     THEMES("Themes")
 }
 
+private enum class ExtensionSection(val label: String) {
+    INSTALLED("Installed"),
+    DISCOVER("Discover")
+}
+
 /**
  * Port of Zed's `ExtensionsPage` (`crates/extensions_ui/src/extensions_ui.rs`).
  * Renders as a full center-pane screen with header, search bar + 3-way segmented filter,
@@ -97,9 +113,14 @@ fun ExtensionsScreen(
 ) {
     val colors = LocalCrestColors.current
     val extensions by extensionSystem.registry.extensions.collectAsState()
-    var searchQuery by remember { mutableStateOf("") }
-    var selectedFilter by remember { mutableStateOf(ExtensionFilter.ALL) }
-    var selectedCategory by remember { mutableStateOf(ExtensionCategory.ALL) }
+    val marketplaceState by extensionSystem.extensionRepository.state.collectAsState()
+    var section by rememberSaveable { mutableStateOf(ExtensionSection.INSTALLED) }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    var selectedFilter by rememberSaveable { mutableStateOf(ExtensionFilter.ALL) }
+    var selectedCategory by rememberSaveable { mutableStateOf(ExtensionCategory.ALL) }
+    var discoverCategory by rememberSaveable { mutableStateOf(DiscoverCategory.ALL) }
+    var discoverSort by rememberSaveable { mutableStateOf(DiscoverSort.RECENT) }
+    var detailEntryId by rememberSaveable { mutableStateOf<String?>(null) }
     var installStatusDialog by remember { mutableStateOf<Pair<String, String>?>(null) }
 
     val context = LocalContext.current
@@ -173,7 +194,20 @@ fun ExtensionsScreen(
         }
     }
 
-    BackHandler { onClose() }
+    val discoverSource: List<RegistryExtension> = when (val s = marketplaceState) {
+        is MarketplaceState.Ready -> s.index.extensions
+        is MarketplaceState.Loading -> s.cached.orEmpty()
+        else -> emptyList()
+    }
+    val discoverEntries = remember(discoverSource, searchQuery, discoverCategory, discoverSort) {
+        ExtensionRepository.filterAndSort(discoverSource, searchQuery, discoverCategory, discoverSort)
+    }
+    val detailEntry = discoverSource.firstOrNull { it.id == detailEntryId }
+
+    BackHandler(enabled = section == ExtensionSection.DISCOVER) {
+        section = ExtensionSection.INSTALLED
+    }
+    BackHandler(enabled = section == ExtensionSection.INSTALLED) { onClose() }
 
     Column(
         modifier = modifier
@@ -226,7 +260,10 @@ fun ExtensionsScreen(
                 Spacer(modifier = Modifier.weight(1f))
 
                 IconButton(
-                    onClick = { extensionSystem.reload() },
+                    onClick = {
+                        extensionSystem.reload()
+                        extensionSystem.extensionRepository.refresh()
+                    },
                     modifier = Modifier.size(32.dp)
                 ) {
                     Icon(
@@ -249,7 +286,16 @@ fun ExtensionsScreen(
 
         HorizontalDivider(thickness = 1.dp, color = colors.border)
 
-        // Unified search bar with in-bar status filter menu button
+        ExtensionSectionSelector(
+            selected = section,
+            installedCount = extensions.size,
+            discoverCount = (marketplaceState as? MarketplaceState.Ready)
+                ?.index?.extensions?.size,
+            onSelect = { section = it }
+        )
+
+        // Unified search bar with in-bar status filter menu button (Installed only;
+        // Discover uses the category/sort chip rows below instead)
         val enabledCount = remember(extensions) { extensions.count { it.isEnabled } }
         val disabledCount = extensions.size - enabledCount
 
@@ -261,24 +307,30 @@ fun ExtensionsScreen(
             SearchBar(
                 query = searchQuery,
                 onQueryChange = { searchQuery = it },
-                placeholder = "Search extensions...",
+                placeholder = if (section == ExtensionSection.INSTALLED) {
+                    "Search extensions..."
+                } else {
+                    "Search marketplace..."
+                },
                 trailingActions = {
-                    ExtensionFilterMenuButton(
-                        selected = selectedFilter,
-                        totalCount = extensions.size,
-                        enabledCount = enabledCount,
-                        disabledCount = disabledCount,
-                        onSelect = {
-                            selectedFilter = it
-                            focusManager.clearFocus()
-                            keyboardController?.hide()
-                        }
-                    )
+                    if (section == ExtensionSection.INSTALLED) {
+                        ExtensionFilterMenuButton(
+                            selected = selectedFilter,
+                            totalCount = extensions.size,
+                            enabledCount = enabledCount,
+                            disabledCount = disabledCount,
+                            onSelect = {
+                                selectedFilter = it
+                                focusManager.clearFocus()
+                                keyboardController?.hide()
+                            }
+                        )
+                    }
                 }
             )
         }
 
-            // Category Filter Chip Row
+            // Category Filter Chip Row (per-section)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -286,29 +338,33 @@ fun ExtensionsScreen(
                     .padding(horizontal = 16.dp, vertical = 10.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                ExtensionCategory.entries.forEach { category ->
-                    val isSelected = selectedCategory == category
-                    val chipShape = RoundedCornerShape(6.dp)
-                    Box(
-                        modifier = Modifier
-                            .clip(chipShape)
-                            .background(
-                                if (isSelected) colors.accentPrimary.copy(alpha = 0.18f)
-                                else Color.Transparent
-                            )
-                            .border(
-                                1.dp,
-                                if (isSelected) colors.accentPrimary else colors.border,
-                                chipShape
-                            )
-                            .clickable { selectedCategory = category }
-                            .padding(horizontal = 10.dp, vertical = 4.dp)
-                    ) {
-                        Text(
-                            text = category.label,
-                            color = if (isSelected) colors.textActive else colors.textSecondary,
-                            fontSize = 12.sp,
-                            fontWeight = if (isSelected) FontWeight.Medium else FontWeight.Normal
+                if (section == ExtensionSection.INSTALLED) {
+                    ExtensionCategory.entries.forEach { category ->
+                        ExtensionChip(
+                            label = category.label,
+                            isSelected = selectedCategory == category,
+                            onClick = { selectedCategory = category }
+                        )
+                    }
+                } else {
+                    DiscoverCategory.entries.forEach { category ->
+                        ExtensionChip(
+                            label = category.label,
+                            isSelected = discoverCategory == category,
+                            onClick = { discoverCategory = category }
+                        )
+                    }
+                    Text(
+                        text = "Sort:",
+                        color = colors.textMuted,
+                        fontSize = 12.sp,
+                        modifier = Modifier.padding(start = 8.dp, top = 5.dp)
+                    )
+                    DiscoverSort.entries.forEach { sort ->
+                        ExtensionChip(
+                            label = sort.label,
+                            isSelected = discoverSort == sort,
+                            onClick = { discoverSort = sort }
                         )
                     }
                 }
@@ -316,39 +372,54 @@ fun ExtensionsScreen(
 
             HorizontalDivider(thickness = 1.dp, color = colors.border)
 
-            // Extension Cards List
-            if (filteredExtensions.isEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(24.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = if (extensions.isEmpty()) {
-                            "No extensions installed in ${extensionSystem.extensionsDir.name}/"
-                        } else {
-                            "No extensions match your current filter."
-                        },
-                        color = colors.textSecondary,
-                        fontSize = 13.sp
-                    )
-                }
-            } else {
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    items(filteredExtensions, key = { it.id }) { ext ->
-                        ExtensionCard(
-                            extension = ext,
-                            onToggleEnabled = { target ->
-                                toggleExtensionState(extensionSystem, target)
+            // Extension Cards List (per-section; marketplace state never
+            // blocks or alters the Installed list)
+            when (section) {
+                ExtensionSection.INSTALLED -> {
+                    if (filteredExtensions.isEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(24.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = if (extensions.isEmpty()) {
+                                    "No extensions installed in ${extensionSystem.extensionsDir.name}/"
+                                } else {
+                                    "No extensions match your current filter."
+                                },
+                                color = colors.textSecondary,
+                                fontSize = 13.sp
+                            )
+                        }
+                    } else {
+                        LazyColumn(
+                            state = listState,
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            items(filteredExtensions, key = { it.id }) { ext ->
+                                ExtensionCard(
+                                    extension = ext,
+                                    onToggleEnabled = { target ->
+                                        toggleExtensionState(extensionSystem, target)
+                                    }
+                                )
                             }
-                        )
+                        }
                     }
+                }
+                ExtensionSection.DISCOVER -> {
+                    DiscoverSectionBody(
+                        state = marketplaceState,
+                        entries = discoverEntries,
+                        sourceCount = discoverSource.size,
+                        listState = listState,
+                        onRetry = { extensionSystem.extensionRepository.refresh() },
+                        onOpenDetails = { detailEntryId = it }
+                    )
                 }
             }
     }
@@ -362,6 +433,224 @@ fun ExtensionsScreen(
             onConfirm = { installStatusDialog = null },
             onDismissRequest = { installStatusDialog = null }
         )
+    }
+
+    detailEntry?.let { entry ->
+        ExtensionDetailsDialog(
+            entry = entry,
+            onDismiss = { detailEntryId = null }
+        )
+    }
+}
+
+@Composable
+private fun ExtensionSectionSelector(
+    selected: ExtensionSection,
+    installedCount: Int,
+    discoverCount: Int?,
+    onSelect: (ExtensionSection) -> Unit
+) {
+    val colors = LocalCrestColors.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        ExtensionSection.entries.forEach { section ->
+            val isSelected = selected == section
+            val label = when (section) {
+                ExtensionSection.INSTALLED -> "Installed ($installedCount)"
+                ExtensionSection.DISCOVER -> discoverCount?.let { "Discover ($it)" } ?: "Discover"
+            }
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(
+                        if (isSelected) colors.accentPrimary.copy(alpha = 0.18f)
+                        else Color.Transparent
+                    )
+                    .border(
+                        1.dp,
+                        if (isSelected) colors.accentPrimary else colors.border,
+                        RoundedCornerShape(6.dp)
+                    )
+                    .clickable { onSelect(section) }
+                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = label,
+                    color = if (isSelected) colors.textActive else colors.textSecondary,
+                    fontSize = 12.sp,
+                    fontWeight = if (isSelected) FontWeight.Medium else FontWeight.Normal
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ExtensionChip(label: String, isSelected: Boolean, onClick: () -> Unit) {
+    val colors = LocalCrestColors.current
+    val chipShape = RoundedCornerShape(6.dp)
+    Box(
+        modifier = Modifier
+            .clip(chipShape)
+            .background(
+                if (isSelected) colors.accentPrimary.copy(alpha = 0.18f)
+                else Color.Transparent
+            )
+            .border(
+                1.dp,
+                if (isSelected) colors.accentPrimary else colors.border,
+                chipShape
+            )
+            .clickable { onClick() }
+            .padding(horizontal = 10.dp, vertical = 4.dp)
+    ) {
+        Text(
+            text = label,
+            color = if (isSelected) colors.textActive else colors.textSecondary,
+            fontSize = 12.sp,
+            fontWeight = if (isSelected) FontWeight.Medium else FontWeight.Normal
+        )
+    }
+}
+
+@Composable
+private fun DiscoverSectionBody(
+    state: MarketplaceState,
+    entries: List<RegistryExtension>,
+    sourceCount: Int,
+    listState: androidx.compose.foundation.lazy.LazyListState,
+    onRetry: () -> Unit,
+    onOpenDetails: (String) -> Unit
+) {
+    val colors = LocalCrestColors.current
+    when (state) {
+        is MarketplaceState.Loading -> {
+            if (state.cached.isNullOrEmpty()) {
+                Box(
+                    modifier = Modifier.fillMaxSize().padding(24.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        CircularProgressIndicator(color = colors.accentPrimary)
+                        Text(
+                            text = "Loading marketplace…",
+                            color = colors.textSecondary,
+                            fontSize = 13.sp
+                        )
+                    }
+                }
+            } else {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    LinearProgressIndicator(
+                        modifier = Modifier.fillMaxWidth(),
+                        color = colors.accentPrimary
+                    )
+                    MarketplaceList(entries, sourceCount, listState, onOpenDetails)
+                }
+            }
+        }
+        is MarketplaceState.Failed -> {
+            Box(
+                modifier = Modifier.fillMaxSize().padding(24.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = "Couldn’t load the marketplace.\n${state.message}",
+                        color = colors.textSecondary,
+                        fontSize = 13.sp
+                    )
+                    TextButton(onClick = onRetry) {
+                        Text(text = "Retry", color = colors.accentPrimary, fontSize = 13.sp)
+                    }
+                }
+            }
+        }
+        is MarketplaceState.Ready -> {
+            Column(modifier = Modifier.fillMaxSize()) {
+                if (state.isStale) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Showing cached results" +
+                                (state.index.generatedAt?.let { " from $it" } ?: ""),
+                            color = colors.textMuted,
+                            fontSize = 12.sp,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        TextButton(onClick = onRetry) {
+                            Text(text = "Refresh", color = colors.accentPrimary, fontSize = 12.sp)
+                        }
+                    }
+                }
+                MarketplaceList(entries, sourceCount, listState, onOpenDetails)
+            }
+        }
+        MarketplaceState.Idle -> {
+            Box(
+                modifier = Modifier.fillMaxSize().padding(24.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                CircularProgressIndicator(color = colors.accentPrimary)
+            }
+        }
+    }
+}
+
+@Composable
+private fun MarketplaceList(
+    entries: List<RegistryExtension>,
+    sourceCount: Int,
+    listState: androidx.compose.foundation.lazy.LazyListState,
+    onOpenDetails: (String) -> Unit
+) {
+    val colors = LocalCrestColors.current
+    if (entries.isEmpty()) {
+        Box(
+            modifier = Modifier.fillMaxSize().padding(24.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = if (sourceCount == 0) {
+                    "No extensions are listed yet."
+                } else {
+                    "No extensions match your search and filters."
+                },
+                color = colors.textSecondary,
+                fontSize = 13.sp
+            )
+        }
+        return
+    }
+    LazyColumn(
+        state = listState,
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        items(entries, key = { it.id }) { entry ->
+            MarketplaceExtensionCard(
+                entry = entry,
+                onClick = { onOpenDetails(entry.id) }
+            )
+        }
     }
 }
 
