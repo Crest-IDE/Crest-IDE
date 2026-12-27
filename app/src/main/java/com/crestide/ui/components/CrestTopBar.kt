@@ -4,12 +4,16 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -98,15 +102,30 @@ fun CrestTopBar(
 
                 Spacer(modifier = Modifier.width(6.dp))
 
-                // Back navigation (Undo)
+                // Back navigation (Undo). Pressed feedback is manual (highlight +
+                // tint), matching the kebab trigger highlight: the default ripple
+                // on this small transparent button is effectively invisible.
+                val undoInteractionSource = remember { MutableInteractionSource() }
+                val isUndoPressed by undoInteractionSource.collectIsPressedAsState()
                 IconButton(
                     onClick = onUndoClick,
-                    modifier = Modifier.size(28.dp)
+                    interactionSource = undoInteractionSource,
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(
+                            color = if (isUndoPressed) {
+                                colors.textActive.copy(alpha = 0.14f)
+                            } else {
+                                Color.Transparent
+                            },
+                            shape = RoundedCornerShape(4.dp)
+                        )
                 ) {
                     Icon(
                         imageVector = CrestIcons.ArrowLeft,
                         contentDescription = "Navigate Back",
-                        tint = colors.textPrimary,
+                        tint = if (isUndoPressed) colors.textActive else colors.textPrimary,
                         modifier = Modifier.size(17.dp)
                     )
                 }
@@ -114,14 +133,31 @@ fun CrestTopBar(
                 Spacer(modifier = Modifier.width(2.dp))
 
                 // Forward navigation (Redo)
+                val redoInteractionSource = remember { MutableInteractionSource() }
+                val isRedoPressed by redoInteractionSource.collectIsPressedAsState()
                 IconButton(
                     onClick = onRedoClick,
-                    modifier = Modifier.size(28.dp)
+                    interactionSource = redoInteractionSource,
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(
+                            color = if (isRedoPressed) {
+                                colors.textActive.copy(alpha = 0.14f)
+                            } else {
+                                Color.Transparent
+                            },
+                            shape = RoundedCornerShape(4.dp)
+                        )
                 ) {
                     Icon(
                         imageVector = CrestIcons.ArrowRight,
                         contentDescription = "Navigate Forward",
-                        tint = colors.textPrimary.copy(alpha = 0.75f),
+                        tint = if (isRedoPressed) {
+                            colors.textActive
+                        } else {
+                            colors.textPrimary.copy(alpha = 0.75f)
+                        },
                         modifier = Modifier.size(17.dp)
                     )
                 }
