@@ -4,6 +4,7 @@ import com.crestide.core.extensions.model.ExtensionManifest
 import java.io.BufferedInputStream
 import java.io.File
 import java.io.InputStream
+import java.util.Locale
 import java.util.UUID
 import java.util.zip.ZipInputStream
 
@@ -36,10 +37,36 @@ object CpmExtensionInstaller {
         }
     }
 
-    /** Installer with injectable [Limits] (used by tests with small bounds). */
-    class Installer(private val limits: Limits = Limits()) {
+    /**
+     * Installer with injectable [Limits] and promotion operations (used by
+     * tests with small bounds / simulated promotion failures). Defaults are
+     * the real filesystem operations; the public entry point below is unchanged.
+     */
+    class Installer(
+        private val limits: Limits = Limits(),
+        private val renameFile: (File, File) -> Boolean = { src, dst -> src.renameTo(dst) },
+        private val copyTree: (File, File) -> Boolean = { src, dst ->
+            src.copyRecursively(dst, overwrite = true)
+        },
+        private val deleteTree: (File) -> Boolean = { it.deleteRecursively() }
+    ) {
 
+        /**
+         * Single-flight entry point: concurrent install requests (even via
+         * different [Installer] instances, and via the object delegate below)
+         * are fully serialized — collision check, backup, promotion,
+         * restoration and cleanup cannot interleave. The lock is reentrant
+         * (Java monitor) and held only for the duration of one install;
+         * scanning/reads elsewhere are unaffected.
+         */
         fun installFromStream(
+            inputStream: InputStream,
+            extensionsRootDir: File
+        ): Result<ExtensionManifest> = synchronized(INSTALL_LOCK) {
+            installFromStreamLocked(inputStream, extensionsRootDir)
+        }
+
+        private fun installFromStreamLocked(
             inputStream: InputStream,
             extensionsRootDir: File
         ): Result<ExtensionManifest> = runCatching {
@@ -157,6 +184,7 @@ object CpmExtensionInstaller {
                     throw SecurityException("Unsafe destination directory for extension '$extId'")
                 }
 
+                rejectCaseVariantCollision(rootCanonical, extId, destDir)
                 validateDeclaredPaths(packageRoot, manifest)
                 promote(packageRoot, destDir, rootCanonical)
 
@@ -200,6 +228,38 @@ object CpmExtensionInstaller {
             return target
         }
 
+        /**
+         * Reject installs whose ID collides case-insensitively with a DIFFERENT
+         * existing extension directory. The scanner deduplicates IDs
+         * case-insensitively (keeping the first by name), so installing a
+         * case-variant would silently create a shadowed second directory
+         * while reporting success. Exact-name matches are the normal upgrade
+         * path and are allowed. The existing installation is untouched.
+         */
+        private fun rejectCaseVariantCollision(rootCanonical: File, extId: String, destDir: File) {
+            val wanted = extId.lowercase(Locale.ROOT)
+            val destCanonical = destDir.canonicalPath
+            rootCanonical.listFiles()?.forEach { existing ->
+                if (!existing.isDirectory || existing.name.startsWith(".")) return@forEach
+                if (existing.canonicalPath == destCanonical) return@forEach
+                val existingId = existingManifestId(existing) ?: existing.name
+                if (existingId.lowercase(Locale.ROOT) == wanted) {
+                    throw SecurityException(
+                        "Extension ID '$extId' collides case-insensitively with existing " +
+                            "extension '${existing.name}'"
+                    )
+                }
+            }
+        }
+
+        private fun existingManifestId(dir: File): String? {
+            val manifestFile = File(dir, ExtensionManifest.MANIFEST_FILE_NAME)
+            if (!manifestFile.isFile) return null
+            return runCatching {
+                ExtensionManifestParser.parse(manifestFile.readText()).getOrThrow().id
+            }.getOrNull()
+        }
+
         private fun validateDeclaredPaths(packageRoot: File, manifest: ExtensionManifest) {
             manifest.main?.let { rel ->
                 val file = resolveInsidePackageRoot(packageRoot, rel, "main")
@@ -233,47 +293,158 @@ object CpmExtensionInstaller {
          */
         private fun promote(packageRoot: File, destDir: File, rootCanonical: File) {
             if (!destDir.exists()) {
-                if (!packageRoot.renameTo(destDir) &&
-                    !packageRoot.copyRecursively(destDir, overwrite = true)
-                ) {
-                    destDir.deleteRecursively()
+                var promoted = false
+                try {
+                    promoted = renameFile(packageRoot, destDir) ||
+                        copyTree(packageRoot, destDir)
+                } catch (err: Throwable) {
+                    if (!cleanupPartialDestination(destDir)) {
+                        val partialDir = isolatePartialDestination(destDir)
+                        throw IllegalStateException(
+                            "Failed to install extension into ${destDir.absolutePath} and the " +
+                                "partial destination could not be removed" +
+                                partialLocationSuffix(partialDir, destDir),
+                            err
+                        )
+                    }
+                    throw err
+                }
+                if (!promoted) {
+                    if (!cleanupPartialDestination(destDir)) {
+                        val partialDir = isolatePartialDestination(destDir)
+                        error(
+                            "Failed to install extension into ${destDir.absolutePath} and the " +
+                                "partial destination could not be removed" +
+                                partialLocationSuffix(partialDir, destDir)
+                        )
+                    }
                     error("Failed to install extension into ${destDir.absolutePath}")
                 }
                 return
             }
 
             val backupDir = File(rootCanonical, ".backup-${UUID.randomUUID()}")
-            if (!destDir.renameTo(backupDir)) {
+            if (!renameFile(destDir, backupDir)) {
                 // Old installation is left untouched.
                 error("Failed to move existing extension aside for replacement")
             }
             var promoted = false
+            var promotionError: Throwable? = null
             try {
-                promoted = packageRoot.renameTo(destDir) ||
-                    packageRoot.copyRecursively(destDir, overwrite = true)
+                promoted = renameFile(packageRoot, destDir) ||
+                    copyTree(packageRoot, destDir)
             } catch (err: Throwable) {
-                restoreBackup(backupDir, destDir)
-                throw err
+                promotionError = err
             }
             if (!promoted) {
-                restoreBackup(backupDir, destDir)
-                error("Failed to install extension into ${destDir.absolutePath} (previous version restored)")
+                val outcome = restoreBackup(backupDir, destDir)
+                if (outcome.restored) {
+                    if (promotionError != null) throw promotionError
+                    error(
+                        "Failed to install extension into ${destDir.absolutePath} " +
+                            "(previous version restored)${partialLocationSuffix(outcome.partialDir, destDir)}"
+                    )
+                } else {
+                    val message = "Failed to install extension into ${destDir.absolutePath}; " +
+                        "previous version could NOT be restored and is preserved at " +
+                        "${backupDir.absolutePath} (promotion failure: " +
+                        "${promotionError?.message ?: "promotion returned failure"})" +
+                        partialLocationSuffix(outcome.partialDir, destDir)
+                    if (promotionError != null) {
+                        throw IllegalStateException(message, promotionError)
+                    }
+                    error(message)
+                }
             }
-            backupDir.deleteRecursively()
+            if (backupDir.exists() && (!deleteTree(backupDir) || backupDir.exists())) {
+                // Promotion itself succeeded, but the fallback copy left the
+                // backup undeleted: do not report a half-clean result as
+                // success — roll back to the previous version instead.
+                val outcome = restoreBackup(backupDir, destDir)
+                if (outcome.restored) {
+                    error(
+                        "Installed replacement but failed to clean up the previous-version " +
+                            "backup; previous version restored" +
+                            partialLocationSuffix(outcome.partialDir, destDir)
+                    )
+                } else {
+                    error(
+                        "Installed replacement but failed to clean up the previous-version " +
+                            "backup, and the previous version could NOT be restored; " +
+                            "backup preserved at ${backupDir.absolutePath}" +
+                            partialLocationSuffix(outcome.partialDir, destDir)
+                    )
+                }
+            }
         }
 
-        private fun restoreBackup(backupDir: File, destDir: File) {
-            if (destDir.exists()) {
-                destDir.deleteRecursively()
+        /**
+         * Outcome of a backup restoration. [partialDir] is the hidden isolation
+         * location of an incomplete replacement when one was moved aside;
+         * [partialAtDest] is true when an incomplete destination could neither
+         * be deleted nor isolated and remains at the normal destination.
+         */
+        private data class RestoreOutcome(
+            val restored: Boolean,
+            val partialDir: File? = null,
+            val partialAtDest: Boolean = false
+        )
+
+        /** Delete a partial destination; true only if it is verifiably gone. */
+        private fun cleanupPartialDestination(destDir: File): Boolean {
+            if (!destDir.exists()) return true
+            deleteTree(destDir)
+            return !destDir.exists()
+        }
+
+        /**
+         * Move a partial destination aside to a unique hidden ".partial-*"
+         * directory (ignored by the scanner) in the same parent. Returns the
+         * isolation directory only if the rename verifiably succeeded and the
+         * destination name is now free; null otherwise (partial remains).
+         */
+        private fun isolatePartialDestination(destDir: File): File? {
+            val parent = destDir.parentFile ?: return null
+            val partialDir = File(parent, ".partial-${UUID.randomUUID()}")
+            return if (renameFile(destDir, partialDir) && !destDir.exists()) {
+                partialDir
+            } else {
+                null
             }
-            if (!backupDir.renameTo(destDir)) {
-                // Last resort: leave the backup in place (hidden ".backup-*"
-                // directory, ignored by the scanner) rather than lose it.
+        }
+
+        private fun partialLocationSuffix(partialDir: File?, destDir: File): String = when {
+            partialDir != null ->
+                "; incomplete replacement preserved at ${partialDir.absolutePath}"
+            destDir.exists() ->
+                "; incomplete replacement remains at ${destDir.absolutePath} (isolation failed)"
+            else -> ""
+        }
+
+        /**
+         * Restore the backup into [destDir]. Restored is reported ONLY when
+         * the partial destination was verifiably removed (or isolated) AND
+         * the backup rename succeeded. If partial deletion fails, the partial
+         * destination is first isolated to a hidden ".partial-*" directory so
+         * no incomplete package remains at the normal destination; the backup
+         * is left untouched until isolation succeeds. On failure the backup
+         * stays in place (hidden ".backup-*", ignored by the scanner).
+         */
+        private fun restoreBackup(backupDir: File, destDir: File): RestoreOutcome {
+            var partialDir: File? = null
+            if (destDir.exists() && !cleanupPartialDestination(destDir)) {
+                partialDir = isolatePartialDestination(destDir)
+                if (partialDir == null) {
+                    return RestoreOutcome(restored = false, partialAtDest = true)
+                }
             }
+            val restored = renameFile(backupDir, destDir)
+            return RestoreOutcome(restored = restored, partialDir = partialDir)
         }
 
         private companion object {
             val WINDOWS_DRIVE_PREFIX = Regex("^[a-zA-Z]:")
+            val INSTALL_LOCK = Any()
         }
     }
 

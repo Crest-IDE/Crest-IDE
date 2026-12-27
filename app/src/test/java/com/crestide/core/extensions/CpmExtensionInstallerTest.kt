@@ -11,8 +11,12 @@ import org.junit.rules.TemporaryFolder
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import java.util.zip.CRC32
 import java.util.zip.Deflater
 import java.util.zip.ZipEntry
@@ -123,9 +127,13 @@ class CpmExtensionInstallerTest {
     private fun manifestJson(
         version: String = "1.0.0",
         caps: String = "[]",
-        main: String = "main.js"
-    ): String =
-        """{"schemaVersion":1,"id":"crest.sample","name":"Sample","version":"$version","main":"$main","capabilities":$caps}"""
+        main: String = "main.js",
+        id: String = "crest.sample",
+        icon: String? = null
+    ): String {
+        val iconField = if (icon != null) """"icon":"$icon",""" else ""
+        return """{"schemaVersion":1,"id":"$id","name":"Sample","version":"$version",${iconField}"main":"$main","capabilities":$caps}"""
+    }
 
     private fun buildZipEntries(
         entries: List<Pair<String, String>>,
@@ -616,6 +624,314 @@ class CpmExtensionInstallerTest {
         writeExt("acme.hello", "acme.hello")
         val scanned = ExtensionScanner(extDir).scanAll()
         assertEquals(1, scanned.size)
+    }
+
+    @Test
+    fun `first install copy exception cleans partial destination`() {
+        val extDir = tempFolder.newFolder("extensions")
+        val bytes = buildZipEntries(
+            listOf("extension.json" to manifestJson(), "main.js" to "x")
+        )
+        val installer = CpmExtensionInstaller.Installer(
+            renameFile = { _, _ -> false },
+            copyTree = { _, dst ->
+                dst.mkdirs()
+                File(dst, "partial.txt").writeText("x")
+                throw IOException("simulated copy failure")
+            }
+        )
+        val result = installer.installFromStream(ByteArrayInputStream(bytes), extDir)
+        assertTrue(result.isFailure)
+        assertFalse(File(extDir, "crest.sample").exists())
+        assertStagingClean(extDir)
+    }
+
+    @Test
+    fun `successful backup restoration on promotion failure`() {
+        val extDir = tempFolder.newFolder("extensions")
+        assertTrue(
+            CpmExtensionInstaller.installFromStream(
+                ByteArrayInputStream(
+                    buildZipEntries(
+                        listOf(
+                            "extension.json" to manifestJson(),
+                            "main.js" to "v1",
+                            "old.txt" to "stale"
+                        )
+                    )
+                ),
+                extDir
+            ).isSuccess
+        )
+        val v2 = buildZipEntries(
+            listOf(
+                "extension.json" to manifestJson(version = "2.0.0"),
+                "main.js" to "v2"
+            )
+        )
+        val installer = CpmExtensionInstaller.Installer(
+            renameFile = { src, dst ->
+                // Promotion rename (staging -> dest) fails; backup move and
+                // restoration use the real rename.
+                if (src.name.startsWith(".staging-")) false else src.renameTo(dst)
+            },
+            copyTree = { _, _ -> false }
+        )
+        val result = installer.installFromStream(ByteArrayInputStream(v2), extDir)
+        assertTrue(result.isFailure)
+        assertTrue(
+            result.exceptionOrNull()?.message?.contains("previous version restored") == true
+        )
+        val installed = File(extDir, "crest.sample")
+        assertEquals("v1", File(installed, "main.js").readText())
+        assertTrue(File(installed, "old.txt").isFile)
+        assertStagingClean(extDir)
+    }
+
+    @Test
+    fun `failed partial deletion and restoration is reported distinctly`() {
+        val extDir = tempFolder.newFolder("extensions")
+        assertTrue(
+            CpmExtensionInstaller.installFromStream(
+                ByteArrayInputStream(
+                    buildZipEntries(
+                        listOf(
+                            "extension.json" to manifestJson(),
+                            "main.js" to "v1"
+                        )
+                    )
+                ),
+                extDir
+            ).isSuccess
+        )
+        val v2 = buildZipEntries(
+            listOf(
+                "extension.json" to manifestJson(version = "2.0.0"),
+                "main.js" to "v2"
+            )
+        )
+        val installer = CpmExtensionInstaller.Installer(
+            renameFile = { src, dst ->
+                // Promotion rename fails, and partial-destination isolation
+                // (rename to ".partial-*") also fails in this scenario.
+                if (src.name.startsWith(".staging-") || dst.name.startsWith(".partial-")) {
+                    false
+                } else {
+                    src.renameTo(dst)
+                }
+            },
+            copyTree = { _, dst ->
+                dst.mkdirs()
+                File(dst, "partial.txt").writeText("x")
+                false
+            },
+            deleteTree = { f ->
+                if (f.name == "crest.sample") false else f.deleteRecursively()
+            }
+        )
+        val result = installer.installFromStream(ByteArrayInputStream(v2), extDir)
+        assertTrue(result.isFailure)
+        val message = result.exceptionOrNull()?.message ?: ""
+        assertTrue(message.contains("could NOT be restored"))
+        assertTrue(message.contains("incomplete replacement remains at"))
+        // Backup is preserved (hidden) rather than lost; the un-isolatable
+        // partial destination remains where it was.
+        assertTrue(extDir.listFiles()?.any { it.name.startsWith(".backup-") } == true)
+        assertTrue(File(extDir, "crest.sample/partial.txt").isFile)
+    }
+
+    @Test
+    fun `partial destination is isolated and backup restored when deletion fails`() {
+        val extDir = tempFolder.newFolder("extensions")
+        assertTrue(
+            CpmExtensionInstaller.installFromStream(
+                ByteArrayInputStream(
+                    buildZipEntries(
+                        listOf(
+                            "extension.json" to manifestJson(),
+                            "main.js" to "v1",
+                            "old.txt" to "stale"
+                        )
+                    )
+                ),
+                extDir
+            ).isSuccess
+        )
+        val v2 = buildZipEntries(
+            listOf(
+                "extension.json" to manifestJson(version = "2.0.0"),
+                "main.js" to "v2"
+            )
+        )
+        val installer = CpmExtensionInstaller.Installer(
+            renameFile = { src, dst ->
+                // Promotion rename fails; isolation and backup renames are real.
+                if (src.name.startsWith(".staging-")) false else src.renameTo(dst)
+            },
+            copyTree = { _, dst ->
+                dst.mkdirs()
+                File(dst, "partial.txt").writeText("x")
+                false
+            },
+            deleteTree = { f ->
+                if (f.name == "crest.sample") false else f.deleteRecursively()
+            }
+        )
+        val result = installer.installFromStream(ByteArrayInputStream(v2), extDir)
+        assertTrue(result.isFailure)
+        val message = result.exceptionOrNull()?.message ?: ""
+        assertTrue(message.contains("previous version restored"))
+        assertTrue(message.contains("incomplete replacement preserved at"))
+        // Previous version is back in place; the incomplete replacement is
+        // isolated in a hidden directory the scanner ignores.
+        assertEquals("v1", File(extDir, "crest.sample/main.js").readText())
+        val partialDirs = extDir.listFiles { f -> f.name.startsWith(".partial-") }!!.toList()
+        assertEquals(1, partialDirs.size)
+        assertTrue(File(partialDirs.single(), "partial.txt").isFile)
+        assertFalse(extDir.listFiles()?.any { it.name.startsWith(".backup-") } == true)
+        val scanned = ExtensionScanner(extDir).scanAll()
+        assertEquals(1, scanned.size)
+        assertEquals("crest.sample", scanned.single().id)
+    }
+
+    @Test
+    fun `concurrent installs are serialized`() {
+        val extDir = tempFolder.newFolder("extensions")
+        val v1 = buildZipEntries(
+            listOf(
+                "extension.json" to manifestJson(),
+                "main.js" to "v1"
+            )
+        )
+        val v2 = buildZipEntries(
+            listOf(
+                "extension.json" to manifestJson(version = "2.0.0"),
+                "main.js" to "v2"
+            )
+        )
+        val enteredPromotion = CountDownLatch(1)
+        val releasePromotion = CountDownLatch(1)
+        val blockingRename: (File, File) -> Boolean = { src, dst ->
+            if (src.name.startsWith(".staging-")) {
+                enteredPromotion.countDown()
+                releasePromotion.await(15, TimeUnit.SECONDS)
+            }
+            src.renameTo(dst)
+        }
+        val installer1 = CpmExtensionInstaller.Installer(renameFile = blockingRename)
+        val installer2 = CpmExtensionInstaller.Installer()
+        val result1 = AtomicReference<Result<*>>()
+        val result2 = AtomicReference<Result<*>>()
+        val t1 = Thread { result1.set(installer1.installFromStream(ByteArrayInputStream(v1), extDir)) }
+        val t2 = Thread { result2.set(installer2.installFromStream(ByteArrayInputStream(v2), extDir)) }
+
+        t1.start()
+        assertTrue(enteredPromotion.await(10, TimeUnit.SECONDS))
+        t2.start()
+        Thread.sleep(300)
+        // Second install is queued on the single-flight lock: first install
+        // has not promoted yet, so the destination must still be absent.
+        assertTrue(t2.isAlive)
+        assertFalse(File(extDir, "crest.sample").exists())
+
+        releasePromotion.countDown()
+        t1.join(15_000)
+        t2.join(15_000)
+        assertFalse(t1.isAlive)
+        assertFalse(t2.isAlive)
+        assertTrue(result1.get().isSuccess)
+        assertTrue(result2.get().isSuccess)
+        // Serialized exact-name upgrade: v2 wins, single scanned extension.
+        assertEquals("v2", File(extDir, "crest.sample/main.js").readText())
+        assertEquals(1, ExtensionScanner(extDir).scanAll().size)
+        assertStagingClean(extDir)
+    }
+
+    @Test
+    fun `backup cleanup failure rolls back to previous version`() {
+        val extDir = tempFolder.newFolder("extensions")
+        assertTrue(
+            CpmExtensionInstaller.installFromStream(
+                ByteArrayInputStream(
+                    buildZipEntries(
+                        listOf(
+                            "extension.json" to manifestJson(),
+                            "main.js" to "v1"
+                        )
+                    )
+                ),
+                extDir
+            ).isSuccess
+        )
+        val v2 = buildZipEntries(
+            listOf(
+                "extension.json" to manifestJson(version = "2.0.0"),
+                "main.js" to "v2"
+            )
+        )
+        val installer = CpmExtensionInstaller.Installer(
+            deleteTree = { f ->
+                if (f.name.startsWith(".backup-")) false else f.deleteRecursively()
+            }
+        )
+        val result = installer.installFromStream(ByteArrayInputStream(v2), extDir)
+        assertTrue(result.isFailure)
+        val message = result.exceptionOrNull()?.message ?: ""
+        assertTrue(message.contains("clean up") && message.contains("previous version restored"))
+        assertEquals("v1", File(extDir, "crest.sample/main.js").readText())
+        assertStagingClean(extDir)
+    }
+
+    @Test
+    fun `case-variant id collision is rejected and preserves existing`() {
+        val extDir = tempFolder.newFolder("extensions")
+        val v1 = buildZipEntries(
+            listOf(
+                "extension.json" to manifestJson(id = "Crest.Sample"),
+                "main.js" to "v1"
+            )
+        )
+        assertTrue(CpmExtensionInstaller.installFromStream(ByteArrayInputStream(v1), extDir).isSuccess)
+
+        val v2 = buildZipEntries(
+            listOf(
+                "extension.json" to manifestJson(id = "crest.sample", version = "2.0.0"),
+                "main.js" to "v2"
+            )
+        )
+        val result = CpmExtensionInstaller.installFromStream(ByteArrayInputStream(v2), extDir)
+        assertTrue(result.isFailure)
+        assertTrue(result.exceptionOrNull() is SecurityException)
+        assertEquals("v1", File(extDir, "Crest.Sample/main.js").readText())
+        assertFalse(File(extDir, "crest.sample").exists())
+        assertStagingClean(extDir)
+    }
+
+    @Test
+    fun `missing declared icon is rejected`() {
+        val extDir = tempFolder.newFolder("extensions")
+        val bytes = buildZipEntries(
+            listOf(
+                "extension.json" to manifestJson(icon = "icon.png"),
+                "main.js" to "x"
+            )
+        )
+        val result = CpmExtensionInstaller.installFromStream(ByteArrayInputStream(bytes), extDir)
+        assertTrue(result.isFailure)
+        assertFalse(File(extDir, "crest.sample").exists())
+    }
+
+    @Test
+    fun `escaping contribution path is rejected`() {
+        val extDir = tempFolder.newFolder("extensions")
+        val manifest =
+            """{"schemaVersion":1,"id":"crest.sample","name":"Sample","version":"1.0.0","main":"main.js","capabilities":[],"contributes":{"themes":[{"id":"t","label":"T","path":"../evil.json"}]}}"""
+        val bytes = buildZipEntries(
+            listOf("extension.json" to manifest, "main.js" to "x")
+        )
+        val result = CpmExtensionInstaller.installFromStream(ByteArrayInputStream(bytes), extDir)
+        assertTrue(result.isFailure)
+        assertFalse(File(extDir, "crest.sample").exists())
     }
 
     @Test

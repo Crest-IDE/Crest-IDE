@@ -5,6 +5,7 @@ import com.crestide.core.extensions.model.ExtensionState
 import com.crestide.core.extensions.model.InstalledExtension
 import com.crestide.core.logger.AppLogger
 import java.io.File
+import java.util.Locale
 
 /**
  * Scans extension directories on disk and parses each extension's manifest
@@ -28,7 +29,7 @@ class ExtensionScanner(
         val seenIds = hashSetOf<String>()
         val results = candidates.mapNotNull { dir ->
             val ext = scanDirectory(dir, disabledIds) ?: return@mapNotNull null
-            if (!seenIds.add(ext.id.lowercase())) {
+            if (!seenIds.add(ext.id.lowercase(Locale.ROOT))) {
                 AppLogger.w(TAG, "Duplicate extension id '${ext.id}' in '${dir.name}', skipping")
                 return@mapNotNull null
             }
