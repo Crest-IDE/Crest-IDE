@@ -204,6 +204,15 @@ fun ExtensionsScreen(
     }
     val detailEntry = discoverSource.firstOrNull { it.id == detailEntryId }
 
+    // Entering Discover revalidates the index (coalesced single-flight in the
+    // repository), so listings published after app start appear without a
+    // manual refresh or app restart.
+    LaunchedEffect(section) {
+        if (section == ExtensionSection.DISCOVER) {
+            extensionSystem.extensionRepository.refresh()
+        }
+    }
+
     BackHandler(enabled = section == ExtensionSection.DISCOVER) {
         section = ExtensionSection.INSTALLED
     }
