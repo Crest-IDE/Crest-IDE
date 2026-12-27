@@ -104,6 +104,11 @@ class MainViewModel : ViewModel() {
 
     private var workspaceStateStore: WorkspaceStateStore? = null
     private var workspaceStateInitialized = false
+
+    // One-shot guard for loadWorkspace's cold-start auto-open: loadWorkspace is
+    // re-issued on activity recreation (e.g. rotation), and must not resurrect a
+    // file after the user has closed every tab.
+    private var autoOpenConsumed = false
     private var persistPanesDebounceJob: Job? = null
     private var persistScrollJob: Job? = null
     private var treeScrollRestorePending = false
@@ -413,6 +418,10 @@ class MainViewModel : ViewModel() {
     fun loadWorkspace(context: Context, webView: WebView? = null) {
         storeAppContext(context)
         startFileWatcher(context)
+        // Capture the cold-start auto-open decision synchronously, before the IO
+        // launch, and consume it immediately: repeat passes on recreation skip it.
+        val shouldAutoOpen = _openTabs.value.isEmpty() && !autoOpenConsumed
+        autoOpenConsumed = true
         viewModelScope.launch(Dispatchers.IO) {
             val workspaceDir = WorkspaceManager.getWorkspaceDir(context)
             val settingsManager = settingsManagerRef
@@ -435,8 +444,10 @@ class MainViewModel : ViewModel() {
             val rootItems = WorkspaceManager.listRootFiles(workspaceDir, filesExclude, showHiddenFiles)
             _fileTreeItems.value = rootItems
 
-            // 2. Open first valid code file immediately (skips large files and binaries)
-            if (_openTabs.value.isEmpty()) {
+            // 2. Open first valid code file immediately (skips large files and binaries).
+            //    Cold start only (see shouldAutoOpen): later passes have no tabs open
+            //    only because the user closed them, and must stay empty.
+            if (shouldAutoOpen) {
                 val firstFile = rootItems.firstOrNull { item ->
                     !item.isDirectory && WorkspaceManager.isCandidateAutoOpenFile(File(item.path))
                 }
