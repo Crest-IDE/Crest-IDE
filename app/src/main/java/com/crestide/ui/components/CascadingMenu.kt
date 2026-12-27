@@ -72,14 +72,17 @@ private val MenuGap = 10.dp
 /** Horizontal reveal of the parent surface under an overlapping mobile submenu. */
 private val MobileParentPeek = 10.dp
 
-/** Minimum height of the parent surface that stays visible above an overlapping submenu. */
-private val MobileMinParentVisible = 44.dp
-
-/** Below the parent, the submenu may sit as its own stacked card only if it gets at least this height. */
+/** Below the selected row, the submenu opens there only if it gets at least this height. */
 private val MobileStackedMinSubmenuHeight = 180.dp
 
 /** When the screen is tight, an overlapping submenu still keeps at least this much usable height. */
 private val MobileMinSubmenuHeight = 128.dp
+
+/**
+ * Minimum readable width for placing the submenu to the left of the main menu on narrow
+ * windows, where the wider desktop side-by-side layout (216dp) does not fit.
+ */
+private val MobileSideMinSubmenuWidth = 144.dp
 
 private val MainMenuWidth = 232.dp
 private val SubmenuPreferredWidth = 280.dp
@@ -235,7 +238,7 @@ private fun CascadingMenuOverlay(
             val minSideBySideWidthPx = with(density) { SideBySideMinSubmenuWidth.roundToPx() }
             val stackedMinSubmenuHeightPx = with(density) { MobileStackedMinSubmenuHeight.roundToPx() }
             val minSubmenuHeightPx = with(density) { MobileMinSubmenuHeight.roundToPx() }
-            val minParentVisiblePx = with(density) { MobileMinParentVisible.roundToPx() }
+            val minSideSubmenuWidthPx = with(density) { MobileSideMinSubmenuWidth.roundToPx() }
             val mainPaddingPx = with(density) { MainMenuVerticalPadding.roundToPx() }
             val rowHeightPx = with(density) { MainMenuRowHeight.roundToPx() }
 
@@ -369,40 +372,76 @@ private fun CascadingMenuOverlay(
                                 submenuTop = y
                             }
                         } else {
-                            // Mobile / small screen: separate floating card offset over the
-                            // parent. Stack below when there is room, otherwise overlap while
-                            // keeping the parent's selected row and a right-hand strip visible.
-                            // The side reveal shrinks on very narrow windows so the submenu
-                            // still gets usable width while a sliver of the parent stays visible.
+                            // Mobile / small screen: the submenu is anchored to the selected
+                            // category row, never to the bottom edge of the main menu.
+                            //   1. Directly below the selected row (10dp gap) when that space
+                            //      gives the submenu a usable height.
+                            //   2. Otherwise to the left of the main menu, top-aligned with
+                            //      the selected row, if a readable width fits there.
+                            //   3. Otherwise below the selected row, clamped so the submenu
+                            //      keeps a minimum height; the parent top stays visible above
+                            //      it and a right-hand strip of the parent peeks out beside it.
+                            // Widths and heights are constrained to the content area and the
+                            // submenu list scrolls internally when its height is capped. The
+                            // side reveal shrinks on very narrow windows so the submenu still
+                            // gets usable width while a sliver of the parent stays visible.
                             val effectivePeek = minOf(peekPx, content.width / 4)
-                            val submenuWidth = minOf(
+                            val overlapWidth = minOf(
                                 submenuPreferredWidthPx,
                                 (content.width - effectivePeek).coerceAtLeast(0)
                             )
-                            val belowTop = mainRect.bottom + gapPx
-                            val belowSpace = content.bottom - belowTop
-                            val fitsBelow = belowSpace >= stackedMinSubmenuHeightPx
-                            val minTop = minOf(
-                                mainRect.top + minParentVisiblePx,
-                                maxOf(content.top, content.bottom - 1)
+                            val belowRowTop = rowBottom + gapPx
+                            val spaceBelowRow = (content.bottom - belowRowTop).coerceAtLeast(0)
+                            val leftSpace = (mainRect.left - gapPx - content.left).coerceAtLeast(0)
+                            // Latest top that still leaves the minimum usable submenu height.
+                            val minHeightTop = maxOf(
+                                content.top,
+                                content.bottom - minSubmenuHeightPx
                             )
-                            val maxTop = maxOf(minTop, content.bottom - minSubmenuHeightPx)
-                            val top = if (fitsBelow) {
-                                belowTop
-                            } else {
-                                (rowBottom + gapPx).coerceIn(minTop, maxTop)
+
+                            var submenuWidth = 0
+                            var submenuMaxHeight = 0
+                            var desiredLeft = 0
+                            var desiredTop = content.top
+                            when {
+                                spaceBelowRow >= stackedMinSubmenuHeightPx -> {
+                                    submenuWidth = overlapWidth
+                                    submenuMaxHeight = spaceBelowRow
+                                    desiredLeft = mainRect.right - effectivePeek - submenuWidth
+                                    desiredTop = belowRowTop
+                                }
+
+                                leftSpace >= minSideSubmenuWidthPx -> {
+                                    submenuWidth = minOf(submenuPreferredWidthPx, leftSpace)
+                                    submenuMaxHeight = (content.bottom - rowTop).coerceAtLeast(0)
+                                    desiredLeft = mainRect.left - gapPx - submenuWidth
+                                    desiredTop = rowTop
+                                }
+
+                                else -> {
+                                    submenuWidth = overlapWidth
+                                    desiredTop = belowRowTop.coerceIn(content.top, minHeightTop)
+                                    submenuMaxHeight = (content.bottom - desiredTop).coerceAtLeast(0)
+                                    desiredLeft = mainRect.right - effectivePeek - submenuWidth
+                                }
                             }
-                            val maxHeight = (content.bottom - top).coerceAtLeast(0)
-                            if (submenuWidth > 0 && maxHeight > 0) {
+
+                            if (submenuWidth > 0 && submenuMaxHeight > 0) {
                                 val placeable = submenuMeasurable.measure(
                                     Constraints(
                                         minWidth = submenuWidth,
                                         maxWidth = submenuWidth,
                                         minHeight = 0,
-                                        maxHeight = maxHeight
+                                        maxHeight = submenuMaxHeight
                                     )
                                 )
-                                val x = (mainRect.right - effectivePeek - placeable.width).coerceIn(
+                                // Aligned with the selected row, shifted up only as far as
+                                // needed to fit the measured height; clamped to the content.
+                                val top = desiredTop.coerceIn(
+                                    content.top,
+                                    maxOf(content.top, content.bottom - placeable.height)
+                                )
+                                val x = desiredLeft.coerceIn(
                                     content.left,
                                     maxOf(content.left, content.right - placeable.width)
                                 )
