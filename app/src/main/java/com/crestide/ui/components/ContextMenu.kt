@@ -72,17 +72,15 @@ fun ContextMenu(
     modifier: Modifier = Modifier,
     offset: DpOffset = DpOffset(0.dp, 0.dp),
     fixedWidth: Dp? = null,
-    positionProviderOverride: PopupPositionProvider? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
     if (!expanded) return
 
     val colors = LocalCrestColors.current
     val density = LocalDensity.current
-    val defaultPositionProvider = remember(offset, density) {
+    val positionProvider = remember(offset, density) {
         ContextMenuPositionProvider(offset = offset, density = density)
     }
-    val positionProvider = positionProviderOverride ?: defaultPositionProvider
     val menuShape = RoundedCornerShape(6.dp)
     val widthModifier = if (fixedWidth != null) {
         Modifier.width(fixedWidth)
@@ -220,6 +218,7 @@ fun ContextMenuItem(
     val iconColor = when {
         !enabled -> disabledFg
         isDestructive -> colors.accentRed
+        isHighlighted -> colors.textActive
         isPressed -> colors.textActive
         else -> colors.textSecondary
     }
@@ -286,7 +285,11 @@ fun ContextMenuItem(
             Icon(
                 imageVector = trailingIcon,
                 contentDescription = null,
-                tint = if (enabled) colors.textSecondary else disabledFg,
+                tint = when {
+                    !enabled -> disabledFg
+                    isHighlighted -> colors.textActive
+                    else -> colors.textSecondary
+                },
                 modifier = Modifier.size(16.dp)
             )
         }
