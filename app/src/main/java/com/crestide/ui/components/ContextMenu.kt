@@ -72,15 +72,17 @@ fun ContextMenu(
     modifier: Modifier = Modifier,
     offset: DpOffset = DpOffset(0.dp, 0.dp),
     fixedWidth: Dp? = null,
+    positionProviderOverride: PopupPositionProvider? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
     if (!expanded) return
 
     val colors = LocalCrestColors.current
     val density = LocalDensity.current
-    val positionProvider = remember(offset, density) {
+    val defaultPositionProvider = remember(offset, density) {
         ContextMenuPositionProvider(offset = offset, density = density)
     }
+    val positionProvider = positionProviderOverride ?: defaultPositionProvider
     val menuShape = RoundedCornerShape(6.dp)
     val widthModifier = if (fixedWidth != null) {
         Modifier.width(fixedWidth)
@@ -191,7 +193,9 @@ fun ContextMenuItem(
     isDestructive: Boolean = false,
     isChecked: Boolean? = null,
     enabled: Boolean = true,
-    showCheckOnRight: Boolean = false
+    showCheckOnRight: Boolean = false,
+    trailingIcon: ImageVector? = null,
+    isHighlighted: Boolean = false
 ) {
     val colors = LocalCrestColors.current
     val interactionSource = remember { MutableInteractionSource() }
@@ -200,13 +204,16 @@ fun ContextMenuItem(
     val itemShape = RoundedCornerShape(4.dp)
     val disabledFg = colors.textSecondary.copy(alpha = 0.5f)
     val rowBg = when {
-        !enabled || !isPressed -> Color.Transparent
+        !enabled -> Color.Transparent
+        isHighlighted -> colors.textActive.copy(alpha = 0.14f)
+        !isPressed -> Color.Transparent
         isDestructive -> colors.accentRed.copy(alpha = 0.14f)
         else -> colors.textActive.copy(alpha = 0.08f)
     }
     val textColor = when {
         !enabled -> disabledFg
         isDestructive -> colors.accentRed
+        isHighlighted -> colors.textActive
         isPressed -> colors.textActive
         else -> colors.textPrimary
     }
@@ -272,6 +279,16 @@ fun ContextMenuItem(
         if (isChecked != null && showCheckOnRight) {
             Spacer(modifier = Modifier.width(14.dp))
             ContextMenuCheckIndicator(isChecked)
+        }
+
+        if (trailingIcon != null) {
+            Spacer(modifier = Modifier.width(14.dp))
+            Icon(
+                imageVector = trailingIcon,
+                contentDescription = null,
+                tint = if (enabled) colors.textSecondary else disabledFg,
+                modifier = Modifier.size(16.dp)
+            )
         }
     }
 }

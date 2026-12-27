@@ -18,22 +18,11 @@ import androidx.compose.ui.unit.sp
 import com.crestide.icons.CrestIcons
 import com.crestide.ui.theme.LocalCrestColors
 
-/**
- * Actions in the top bar's three-dot overflow menu, in display order.
- *
- * This is the ONLY overflow menu that offers "Open Terminal in Tab" (it
- * creates a new independent terminal tab/session in the active editor
- * pane); the split terminal's own header deliberately has no ellipsis
- * button. The menu composable renders every entry below, and its `when`
- * dispatch is exhaustive — a new entry cannot be added without being
- * rendered and wired here.
+/*
+ * The top bar's three-dot trigger opens the categories menu from
+ * CascadingMenu/CascadingMenuData. Existing action callbacks below are kept
+ * for the follow-up wiring phase; this phase is UI-only.
  */
-internal enum class TopBarOverflowAction(val label: String) {
-    Save("Save"),
-    Extensions("Extensions"),
-    OpenTerminalInTab("Open Terminal in Tab"),
-    Settings("Settings")
-}
 
 /** Vertical drag distance on the top bar that opens the quick controls panel. */
 private val QuickControlsDragThreshold = 24.dp
@@ -194,47 +183,18 @@ fun CrestTopBar(
             Box(
                 modifier = Modifier.align(Alignment.CenterEnd)
             ) {
-                var showMenu by remember { mutableStateOf(false) }
-
-                IconButton(
-                    onClick = { showMenu = true },
-                    modifier = Modifier.size(32.dp)
-                ) {
-                    Icon(
-                        imageVector = CrestIcons.KebabVertical,
-                        contentDescription = "More Actions",
-                        tint = if (showMenu) colors.textActive else colors.textPrimary,
-                        modifier = Modifier
-                            .menuTriggerHighlight(showMenu)
-                            .size(18.dp)
-                    )
-                }
-
-                ContextMenu(
-                    expanded = showMenu,
-                    onDismissRequest = { showMenu = false }
-                ) {
-                    TopBarOverflowAction.entries.forEach { action ->
-                        if (action == TopBarOverflowAction.Settings) {
-                            ContextMenuSeparator()
-                        }
-                        ContextMenuItem(
-                            text = action.label,
-                            icon = when (action) {
-                                TopBarOverflowAction.Save -> CrestIcons.Save
-                                TopBarOverflowAction.Extensions -> CrestIcons.Blocks
-                                TopBarOverflowAction.OpenTerminalInTab -> CrestIcons.Terminal
-                                TopBarOverflowAction.Settings -> CrestIcons.SettingsGear
-                            },
-                            onClick = {
-                                showMenu = false
-                                when (action) {
-                                    TopBarOverflowAction.Save -> onSaveClick()
-                                    TopBarOverflowAction.Extensions -> onExtensionsClick()
-                                    TopBarOverflowAction.OpenTerminalInTab -> onOpenTerminalInTabClick()
-                                    TopBarOverflowAction.Settings -> onSettingsClick()
-                                }
-                            }
+                CascadingMenu { isOpen, onToggle ->
+                    IconButton(
+                        onClick = onToggle,
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Icon(
+                            imageVector = CrestIcons.KebabVertical,
+                            contentDescription = "More Actions",
+                            tint = if (isOpen) colors.textActive else colors.textPrimary,
+                            modifier = Modifier
+                                .menuTriggerHighlight(isOpen)
+                                .size(18.dp)
                         )
                     }
                 }
