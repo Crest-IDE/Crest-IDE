@@ -1,5 +1,39 @@
 # Changelog
 
+## [0.2.4](https://github.com/Crest-IDE/Crest-IDE/compare/Crest-IDE-v0.2.3...Crest-IDE-v0.2.4) (2026-12-28)
+
+
+### Features
+
+* **extensions:** add browse-only marketplace Discover section ([a6aab13](https://github.com/Crest-IDE/Crest-IDE/commit/a6aab13517614e35fab324422600c85d0fa1933a))
+* **extensions:** add marketplace download and verified installation (MVP-2) ([328d69a](https://github.com/Crest-IDE/Crest-IDE/commit/328d69aeb25e88adaf1620fdbbd31089d612b07e))
+* **extensions:** add uninstall flow for installed extensions ([ea868c0](https://github.com/Crest-IDE/Crest-IDE/commit/ea868c04985358d9d716e837def2e28149e9874c))
+* **extensions:** polish extension card icons and text layout ([b792851](https://github.com/Crest-IDE/Crest-IDE/commit/b792851ed58ce2b8fc33b4928159d90c633bc2ec))
+* **extensions:** replace details dialog with responsive details workspace ([301b26e](https://github.com/Crest-IDE/Crest-IDE/commit/301b26ebda20694790c47fbf01c03182f0d9479d))
+* **extensions:** unify installed and available extensions in one list ([9552b1a](https://github.com/Crest-IDE/Crest-IDE/commit/9552b1a0f41a40dcf41b93ae353bb6f053f01348))
+* **menu:** compact three-dot cascading menu to 34dp rows ([c14bed0](https://github.com/Crest-IDE/Crest-IDE/commit/c14bed04f434315cf4eb76080450d66e9044a90d))
+* **menu:** wire menu entries to existing Crest capabilities ([295b5e1](https://github.com/Crest-IDE/Crest-IDE/commit/295b5e1bd718c5773ee121d6735a34d1c9b4e120))
+* **terminal:** drive persistent notification from running sessions ([6e9f599](https://github.com/Crest-IDE/Crest-IDE/commit/6e9f599cb5abc6702a2e6f81929b4aef95b0aae6))
+* **topbar:** add Zed-style cascading menu ([129ba5a](https://github.com/Crest-IDE/Crest-IDE/commit/129ba5a94a3cad281b0216f451740d998aa553ed))
+
+
+### Bug Fixes
+
+* **editor:** stop rotation resurrecting a file when no tabs are open ([6371f62](https://github.com/Crest-IDE/Crest-IDE/commit/6371f620946d743c0a1126cf4bc0a80ad1cfd49f))
+* **extensions:** bound and de-risk .cpm ZIP installation ([7bd5c17](https://github.com/Crest-IDE/Crest-IDE/commit/7bd5c17b851f1f353be5d461f7472a8834068b37))
+* **extensions:** isolate partial installs on rollback failure and serialize installs ([9294167](https://github.com/Crest-IDE/Crest-IDE/commit/929416792e67a4abdf2f0a5a7bba1fd14dcb155d))
+* **extensions:** refresh marketplace index when entering Discover ([4fcc040](https://github.com/Crest-IDE/Crest-IDE/commit/4fcc040834aca6221254002abd6ef7f09fbd3655))
+* **extensions:** resolve CI compile errors in details workspace ([627932d](https://github.com/Crest-IDE/Crest-IDE/commit/627932dda2efe073eed7ccab0820f179bee63cae))
+* **menu:** align mobile submenu with main menu top ([5f3dddb](https://github.com/Crest-IDE/Crest-IDE/commit/5f3dddbd263bc88d087a99227d6e655ab104a8c3))
+* **menu:** anchor mobile submenu to the selected category row ([d6df762](https://github.com/Crest-IDE/Crest-IDE/commit/d6df762021b2beb6ea61c587dbf514d9f411be63))
+* **menu:** rework cascading menu into a single focus-safe overlay ([c8be2d4](https://github.com/Crest-IDE/Crest-IDE/commit/c8be2d4598e003cf2335687489d65c9afeba6598))
+* **terminal:** exit app on single notification Exit tap ([88e2d97](https://github.com/Crest-IDE/Crest-IDE/commit/88e2d97522e1f1d45a0442b22c37a636d829c6fa))
+* **terminal:** re-post service notification after permission grant ([562482e](https://github.com/Crest-IDE/Crest-IDE/commit/562482e0ef0357c9fe491543367465f4154b4cf4))
+* **terminal:** replace Ubuntu logo icon with prompt glyph ([d3b6e27](https://github.com/Crest-IDE/Crest-IDE/commit/d3b6e2712cb5d7421f55ecae4b54ce0f06525c65))
+* **toolbar:** disable editor undo/redo while terminal tab is active ([1e8d69c](https://github.com/Crest-IDE/Crest-IDE/commit/1e8d69c197a00bdf63fab06b0773c13836ca5e38))
+* **topbar:** add pressed feedback to undo/redo buttons ([6c6b4e2](https://github.com/Crest-IDE/Crest-IDE/commit/6c6b4e2232404b7c93f9ed85c40f633ec7d31690))
+* **topbar:** tighten undo/redo pressed highlight around the icon ([ae9b8f4](https://github.com/Crest-IDE/Crest-IDE/commit/ae9b8f4146bad1711f70535ff52c342dc405669a))
+
 ## [0.2.3](https://github.com/Crest-IDE/Crest-IDE/compare/Crest-IDE-v0.2.2...Crest-IDE-v0.2.3) (2026-12-26)
 
 
