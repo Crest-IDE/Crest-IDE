@@ -90,9 +90,9 @@ private val SubmenuPreferredWidth = 280.dp
 /** A submenu this wide still fits beside the parent, so the desktop side-by-side layout is used. */
 private val SideBySideMinSubmenuWidth = 216.dp
 
-/** Main-menu metrics, mirrored from [ContextMenuItem], used until measured row bounds arrive. */
-private val MainMenuVerticalPadding = 6.dp
-private val MainMenuRowHeight = 38.dp
+/** Main-menu metrics, mirrored from the compact [ContextMenuItem] rows, used until measured row bounds arrive. */
+private val MainMenuVerticalPadding = 4.dp
+private val MainMenuRowHeight = 34.dp
 
 private const val DimFadeMillis = 100
 private const val SubmenuAppearMillis = 90
@@ -553,6 +553,11 @@ private fun MainMenuCard(
                     icon = category.icon,
                     trailingIcon = CrestIcons.ChevronRight,
                     isHighlighted = isSelected,
+                    rowHeight = MainMenuRowHeight,
+                    horizontalPadding = 8.dp,
+                    iconSpacing = 8.dp,
+                    trailingSpacing = 8.dp,
+                    lineHeight = 17.sp,
                     onClick = { onCategoryClick(category) },
                     modifier = Modifier
                         .graphicsLayer { alpha = rowAlpha }
@@ -632,14 +637,15 @@ private fun SubmenuCard(
         Column(modifier = Modifier.fillMaxWidth()) {
             SubmenuHeader(title = category.label, onBack = onBack)
             ContextMenuSeparator(
-                modifier = Modifier.padding(horizontal = 5.dp)
+                modifier = Modifier.padding(horizontal = 5.dp),
+                verticalPadding = 2.dp
             )
             Column(
                 modifier = Modifier
                     .weight(1f, fill = false)
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
-                    .padding(bottom = 6.dp)
+                    .padding(bottom = 4.dp)
             ) {
                 CascadingMenuData.entriesFor(category).forEach { entry ->
                     when (entry) {
@@ -648,10 +654,17 @@ private fun SubmenuCard(
                             icon = entry.icon,
                             shortcut = entry.shortcut,
                             enabled = entry.enabled,
+                            rowHeight = MainMenuRowHeight,
+                            horizontalPadding = 8.dp,
+                            iconSpacing = 8.dp,
+                            trailingSpacing = 8.dp,
+                            lineHeight = 17.sp,
                             onClick = { entry.action?.let(onItemClick) }
                         )
 
-                        CascadingMenuEntry.Separator -> ContextMenuSeparator()
+                        CascadingMenuEntry.Separator -> ContextMenuSeparator(
+                            verticalPadding = 2.dp
+                        )
                     }
                 }
             }
@@ -671,8 +684,8 @@ private fun SubmenuHeader(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 5.dp, end = 5.dp, top = 5.dp)
-            .height(36.dp)
+            .padding(start = 5.dp, end = 5.dp, top = 4.dp)
+            .height(32.dp)
             .clip(shape)
             .background(
                 color = if (isPressed) colors.textActive.copy(alpha = 0.08f) else Color.Transparent,

@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
@@ -193,7 +194,12 @@ fun ContextMenuItem(
     enabled: Boolean = true,
     showCheckOnRight: Boolean = false,
     trailingIcon: ImageVector? = null,
-    isHighlighted: Boolean = false
+    isHighlighted: Boolean = false,
+    rowHeight: Dp = 38.dp,
+    horizontalPadding: Dp = 10.dp,
+    iconSpacing: Dp = 10.dp,
+    trailingSpacing: Dp = 14.dp,
+    lineHeight: TextUnit = TextUnit.Unspecified
 ) {
     val colors = LocalCrestColors.current
     val interactionSource = remember { MutableInteractionSource() }
@@ -227,7 +233,7 @@ fun ContextMenuItem(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 5.dp)
-            .height(38.dp)
+            .heightIn(min = rowHeight)
             .clip(itemShape)
             .background(rowBg, itemShape)
             .clickable(
@@ -236,12 +242,12 @@ fun ContextMenuItem(
                 indication = null,
                 onClick = onClick
             )
-            .padding(horizontal = 10.dp),
+            .padding(horizontal = horizontalPadding),
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (isChecked != null && !showCheckOnRight) {
             ContextMenuCheckIndicator(isChecked)
-            Spacer(modifier = Modifier.width(10.dp))
+            Spacer(modifier = Modifier.width(iconSpacing))
         }
 
         if (icon != null) {
@@ -251,13 +257,14 @@ fun ContextMenuItem(
                 tint = iconColor,
                 modifier = Modifier.size(16.dp)
             )
-            Spacer(modifier = Modifier.width(10.dp))
+            Spacer(modifier = Modifier.width(iconSpacing))
         }
 
         Text(
             text = text,
             color = textColor,
             fontSize = 13.5.sp,
+            lineHeight = lineHeight,
             fontWeight = FontWeight.Normal,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -265,7 +272,7 @@ fun ContextMenuItem(
         )
 
         if (shortcut != null) {
-            Spacer(modifier = Modifier.width(14.dp))
+            Spacer(modifier = Modifier.width(trailingSpacing))
             Text(
                 text = shortcut,
                 color = if (enabled) colors.textSecondary.copy(alpha = 0.75f) else disabledFg,
@@ -276,12 +283,12 @@ fun ContextMenuItem(
         }
 
         if (isChecked != null && showCheckOnRight) {
-            Spacer(modifier = Modifier.width(14.dp))
+            Spacer(modifier = Modifier.width(trailingSpacing))
             ContextMenuCheckIndicator(isChecked)
         }
 
         if (trailingIcon != null) {
-            Spacer(modifier = Modifier.width(14.dp))
+            Spacer(modifier = Modifier.width(trailingSpacing))
             Icon(
                 imageVector = trailingIcon,
                 contentDescription = null,
@@ -301,13 +308,14 @@ fun ContextMenuItem(
  */
 @Composable
 fun ContextMenuSeparator(
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    verticalPadding: Dp = 4.dp
 ) {
     val colors = LocalCrestColors.current
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .padding(vertical = 4.dp)
+            .padding(vertical = verticalPadding)
             .height(1.dp)
             .background(colors.border.copy(alpha = 0.75f))
     )
