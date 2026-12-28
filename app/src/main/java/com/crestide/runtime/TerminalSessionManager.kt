@@ -70,6 +70,10 @@ object TerminalSessionManager {
          */
         @Volatile
         var fontSizePx: Int = 36
+
+        /** Workspace directory this instance's session was created in (retained for reporting). */
+        @Volatile
+        var workspacePath: String? = null
     }
 
     private val entries = ConcurrentHashMap<String, Entry>()
@@ -85,21 +89,56 @@ object TerminalSessionManager {
     private val _sessionTitles = MutableStateFlow<Map<String, String>>(emptyMap())
     val sessionTitles: StateFlow<Map<String, String>> = _sessionTitles.asStateFlow()
 
+    /** One running terminal session, as reported to the persistent notification. */
+    data class RunningSessionInfo(
+        val instanceId: String,
+        val title: String?,
+        val workspacePath: String?
+    )
+
+    /** Aggregate of every running session plus whether any creation is still in flight. */
+    data class RunningSessionsSnapshot(
+        val sessions: List<RunningSessionInfo> = emptyList(),
+        val hasPending: Boolean = false
+    )
+
+    private val _runningSessions = MutableStateFlow(RunningSessionsSnapshot())
+    val runningSessions: StateFlow<RunningSessionsSnapshot> = _runningSessions.asStateFlow()
+
+    /**
+     * Set by `TerminalService` so any session lifecycle change (ready, finished,
+     * terminated, title change) can refresh the persistent notification.
+     * Invoked from arbitrary threads; implementations must be thread-safe.
+     */
+    var onRunningSessionsChanged: ((RunningSessionsSnapshot) -> Unit)? = null
+
+    /** Recomputes [runningSessions] from the live entries and notifies the listener. */
+    internal fun refreshRunningSessions() {
+        val sessions = entries.values.mapNotNull { entry ->
+            val session = entry.session?.takeIf { it.isRunning } ?: return@mapNotNull null
+            RunningSessionInfo(entry.id, _sessionTitles.value[entry.id], entry.workspacePath)
+        }.sortedBy { it.instanceId }
+        val hasPending = entries.values.any { it.initializing || it.deferredContext != null }
+        val snapshot = RunningSessionsSnapshot(sessions, hasPending)
+        _runningSessions.value = snapshot
+        onRunningSessionsChanged?.invoke(snapshot)
+    }
+
     /** Stores [title] for [instanceId]; a null/blank title clears the entry (fallback applies). */
     internal fun recordSessionTitle(instanceId: String, title: String?) {
         if (title.isNullOrBlank()) {
             clearSessionTitle(instanceId)
-        } else {
-            _sessionTitles.update { current ->
-                if (current[instanceId] == title) current else current + (instanceId to title)
-            }
+        } else if (_sessionTitles.value[instanceId] != title) {
+            _sessionTitles.update { current -> current + (instanceId to title) }
+            refreshRunningSessions()
         }
     }
 
     /** Drops any stored title for [instanceId]. Idempotent. */
     internal fun clearSessionTitle(instanceId: String) {
-        _sessionTitles.update { current ->
-            if (instanceId in current) current - instanceId else current
+        if (instanceId in _sessionTitles.value) {
+            _sessionTitles.update { current -> current - instanceId }
+            refreshRunningSessions()
         }
     }
 
@@ -192,6 +231,7 @@ object TerminalSessionManager {
         entry.pending.add(onSessionReady)
         creationGate.defer(entry.id)
         onStatusUpdate("Starting Terminal...")
+        refreshRunningSessions()
     }
 
     /**
@@ -207,9 +247,11 @@ object TerminalSessionManager {
     ) {
         entry.cancelled = false
         entry.initializing = true
+        entry.workspacePath = entry.deferredPath ?: initialPath
         entry.deferredContext = null
         entry.deferredPath = null
         entry.deferredStatus = null
+        refreshRunningSessions()
 
         val rootfsManager = RootfsManager(context)
         lateinit var client: NativeTerminalClient
@@ -222,6 +264,7 @@ object TerminalSessionManager {
                 // of this instance starts from the fallback label.
                 clearSessionTitle(entry.id)
             }
+            refreshRunningSessions()
             onStatusUpdate("Void Linux Process Terminated")
         }).apply {
             onModifiersChanged = this@TerminalSessionManager.onModifiersChanged
@@ -251,12 +294,14 @@ object TerminalSessionManager {
             try {
                 val bootstrapSession = rootfsManager.createBootstrapTerminalSession(client, initialPath)
                 entry.session = bootstrapSession
+                refreshRunningSessions()
                 if (entry.cancelled) {
                     entry.initializing = false
                     entry.session = null
                     entry.client = null
                     entry.pending.clear()
                     bootstrapSession.finishIfRunning()
+                    refreshRunningSessions()
                     pumpNext(entry.id)
                     return
                 }
@@ -279,6 +324,7 @@ object TerminalSessionManager {
                         }
 
                         entry.initializing = false
+                        refreshRunningSessions()
                         if (entry.cancelled) {
                             entry.session = null
                             entry.client = null
@@ -298,6 +344,7 @@ object TerminalSessionManager {
                         pumpNext(entry.id)
                     } catch (e: Exception) {
                         entry.initializing = false
+                        refreshRunningSessions()
                         entry.pending.clear()
                         Log.e(TAG, "Error during rootfs setup", e)
                         onStatusUpdate("Error: ${e.localizedMessage}")
@@ -324,10 +371,12 @@ object TerminalSessionManager {
             entry.client = null
             entry.pending.clear()
             session.finishIfRunning()
+            refreshRunningSessions()
             pumpNext(entry.id)
             return
         }
         entry.session = session
+        refreshRunningSessions()
         onStatusUpdate("Void Linux Active")
         onSessionReady(session)
         // Flush same-instance hosts that appeared while creation was in flight.
@@ -342,6 +391,7 @@ object TerminalSessionManager {
         e: Exception
     ) {
         entry.initializing = false
+        refreshRunningSessions()
         entry.pending.clear()
         Log.e(TAG, logMessage, e)
         onStatusUpdate("Error: ${e.localizedMessage}")
@@ -392,6 +442,7 @@ object TerminalSessionManager {
         entry.session?.finishIfRunning()
         entry.session = null
         entry.client = null
+        refreshRunningSessions()
         if (entry.initializing) {
             // A creation for this instance is already in flight: queue the
             // restart caller so its view attaches to that new session.
@@ -418,8 +469,14 @@ object TerminalSessionManager {
         entry.session = null
         entry.client = null
         session?.finishIfRunning()
+        refreshRunningSessions()
         // If this instance holds the creation gate, its creation thread
         // observes `cancelled`, finishes nothing, and pumps the next one.
+    }
+
+    /** Terminates every live session instance. Used by the notification Exit action. */
+    fun terminateAllSessions() {
+        entries.keys.toList().forEach { terminateSession(it) }
     }
 }
 

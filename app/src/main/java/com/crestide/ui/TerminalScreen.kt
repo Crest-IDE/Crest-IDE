@@ -1,14 +1,20 @@
 package com.crestide.ui
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import android.view.ViewGroup
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import com.crestide.core.platform.KeyboardHelper
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -70,6 +76,9 @@ enum class TerminalPresentation { PANEL, TAB }
  */
 fun TerminalPresentation.showsInternalHeader(): Boolean =
     this == TerminalPresentation.PANEL
+
+/** Process-lifetime guard so panel + tab terminals never prompt for notifications twice. */
+private var hasRequestedNotificationPermission = false
 
 /**
  * Exact VS Code Integrated Terminal Panel (Bottom Docked Overlay).
@@ -169,7 +178,25 @@ fun TerminalScreen(
         }
     }
 
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (!granted) {
+            // Denied: the terminal service still runs; its notification is simply
+            // hidden from the shade (still visible via system task manager).
+            Log.d("TerminalScreen", "POST_NOTIFICATIONS denied; service notification will be hidden")
+        }
+    }
+
     LaunchedEffect(Unit) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            !hasRequestedNotificationPermission &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            hasRequestedNotificationPermission = true
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
         try {
             val serviceIntent = Intent(context, TerminalService::class.java)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
