@@ -67,14 +67,7 @@ fun MarketplaceExtensionCard(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.Top
     ) {
-        ExtensionIconBox {
-            Text(
-                text = entry.name.trim().firstOrNull()?.uppercase() ?: "?",
-                color = colors.accentPrimary,
-                fontSize = 28.sp,
-                fontWeight = FontWeight.SemiBold
-            )
-        }
+        ExtensionInitialIcon(name = entry.name)
 
         Column(
             modifier = Modifier.weight(1f),

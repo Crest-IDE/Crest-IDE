@@ -62,6 +62,7 @@ import com.crestide.core.extensions.ExtensionSystemManager
 import com.crestide.core.extensions.marketplace.DiscoverCategory
 import com.crestide.core.extensions.marketplace.DiscoverSort
 import com.crestide.core.extensions.marketplace.ExtensionRepository
+import com.crestide.core.extensions.marketplace.InstallAvailability
 import com.crestide.core.extensions.marketplace.MarketplaceState
 import com.crestide.core.extensions.model.InstalledExtension
 import com.crestide.core.extensions.model.RegistryExtension
@@ -73,8 +74,9 @@ import com.crestide.ui.components.ContextMenuSeparator
 import com.crestide.ui.components.ModalDialog
 import com.crestide.ui.components.SearchBar
 import com.crestide.ui.components.extensions.ExtensionCard
-import com.crestide.ui.components.extensions.ExtensionDetailsDialog
+import com.crestide.ui.components.extensions.ExtensionDetailsWorkspace
 import com.crestide.ui.components.extensions.MarketplaceExtensionCard
+import com.crestide.ui.components.extensions.buildExtensionDetailsModel
 import com.crestide.ui.theme.LocalCrestColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -116,7 +118,7 @@ fun ExtensionsScreen(
     val installStates by extensionSystem.extensionRepository.installStates.collectAsState()
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var unifiedFilter by rememberSaveable { mutableStateOf(UnifiedExtensionFilter.ALL) }
-    var detailEntryId by rememberSaveable { mutableStateOf<String?>(null) }
+    var detailExtensionId by rememberSaveable { mutableStateOf<String?>(null) }
     var installStatusDialog by remember { mutableStateOf<Pair<String, String>?>(null) }
 
     val context = LocalContext.current
@@ -189,8 +191,6 @@ fun ExtensionsScreen(
             discoverSource, searchQuery, DiscoverCategory.ALL, DiscoverSort.RECENT
         )
     }
-    val detailEntry = discoverSource.firstOrNull { it.id == detailEntryId }
-
     val installedByLowerId = remember(extensions) {
         extensions.associateBy { it.id.lowercase(java.util.Locale.ROOT) }
     }
@@ -199,6 +199,18 @@ fun ExtensionsScreen(
     }
     val discoverByLowerId = remember(discoverSource) {
         discoverSource.associateBy { it.id.lowercase(java.util.Locale.ROOT) }
+    }
+    // Details destination subject: installed and/or marketplace side resolved
+    // from the selected id (either may be absent — installed-only extensions
+    // have no marketplace listing and vice versa).
+    val detailInstalled = detailExtensionId?.let {
+        installedByLowerId[it.lowercase(java.util.Locale.ROOT)]
+    }
+    val detailMarketplaceEntry = detailExtensionId?.let { selectedId ->
+        discoverSource.firstOrNull { it.id.equals(selectedId, ignoreCase = true) }
+    }
+    val detailModel = remember(detailInstalled, detailMarketplaceEntry) {
+        buildExtensionDetailsModel(detailInstalled, detailMarketplaceEntry)
     }
     // Mixed ordering: marketplace relevance first (installed entries keep their
     // marketplace position — never pinned on top), then installed-only matches
@@ -239,7 +251,9 @@ fun ExtensionsScreen(
         extensionSystem.extensionRepository.refresh()
     }
 
-    BackHandler { onClose() }
+    // When the details workspace is open it registers its own BackHandler
+    // (back to the list); this one only handles the list state.
+    BackHandler(enabled = detailExtensionId == null) { onClose() }
 
     Column(
         modifier = modifier
@@ -255,6 +269,28 @@ fun ExtensionsScreen(
                 })
             }
     ) {
+        // Details workspace replaces the list inside this same Column, so
+        // search/filter/scroll state above the branch survives the round trip.
+        if (detailExtensionId != null) {
+            ExtensionDetailsWorkspace(
+                model = detailModel,
+                installState = detailMarketplaceEntry?.id?.let { installStates[it] },
+                availability = detailMarketplaceEntry?.let { entry ->
+                    extensionSystem.extensionRepository.availabilityFor(
+                        entry,
+                        installedVersionByLowerId[entry.id.lowercase(java.util.Locale.ROOT)]
+                    )
+                } ?: InstallAvailability.Installed,
+                onBack = { detailExtensionId = null },
+                onInstall = detailMarketplaceEntry?.let { entry ->
+                    { scope.launch { extensionSystem.extensionRepository.install(entry) } }
+                },
+                onToggleEnabled = detailInstalled?.let { extension ->
+                    { toggleExtensionState(extensionSystem, extension) }
+                },
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
         // Top Header (matches SettingsScreen top bar with statusBarsPadding)
         Box(
             modifier = Modifier
@@ -364,12 +400,13 @@ fun ExtensionsScreen(
                     )
                 },
                 onRetry = { extensionSystem.extensionRepository.refresh() },
-                onOpenDetails = { detailEntryId = it },
+                onOpenDetails = { detailExtensionId = it },
                 onInstall = { entry ->
                     scope.launch { extensionSystem.extensionRepository.install(entry) }
                 },
                 onToggleEnabled = { target -> toggleExtensionState(extensionSystem, target) }
             )
+        }
     }
 
     installStatusDialog?.let { (title, message) ->
@@ -383,20 +420,6 @@ fun ExtensionsScreen(
         )
     }
 
-    detailEntry?.let { entry ->
-        ExtensionDetailsDialog(
-            entry = entry,
-            onDismiss = { detailEntryId = null },
-            installState = installStates[entry.id],
-            availability = extensionSystem.extensionRepository.availabilityFor(
-                entry,
-                installedVersionByLowerId[entry.id.lowercase(java.util.Locale.ROOT)]
-            ),
-            onInstall = {
-                scope.launch { extensionSystem.extensionRepository.install(entry) }
-            }
-        )
-    }
 }
 
 @Composable
@@ -546,7 +569,7 @@ private fun UnifiedExtensionsList(
                     ExtensionCard(
                         extension = installed,
                         onToggleEnabled = onToggleEnabled,
-                        onClick = entry?.let { found -> { onOpenDetails(found.id) } },
+                        onClick = { onOpenDetails(installed.id) },
                         onUpdate = if (entry != null &&
                             availability == com.crestide.core.extensions.marketplace.InstallAvailability.Update
                         ) {

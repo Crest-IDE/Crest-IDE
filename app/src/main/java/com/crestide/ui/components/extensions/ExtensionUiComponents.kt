@@ -97,6 +97,24 @@ internal fun ExtensionIconBox(
     )
 }
 
+/** Initial-letter avatar for listings without artwork (registry v1 has no remote icons). */
+@Composable
+internal fun ExtensionInitialIcon(
+    name: String,
+    size: Dp = ExtensionIconSize,
+    fontSize: androidx.compose.ui.unit.TextUnit = 28.sp
+) {
+    val colors = LocalCrestColors.current
+    ExtensionIconBox(size = size) {
+        Text(
+            text = name.trim().firstOrNull()?.uppercase() ?: "?",
+            color = colors.accentPrimary,
+            fontSize = fontSize,
+            fontWeight = FontWeight.SemiBold
+        )
+    }
+}
+
 internal enum class ExtensionActionTone { PRIMARY, NEUTRAL, DESTRUCTIVE }
 
 /** Compact 24dp outlined action button shared by all extension card actions. */

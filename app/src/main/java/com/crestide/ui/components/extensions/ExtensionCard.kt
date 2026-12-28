@@ -240,10 +240,11 @@ private fun CompactManifestError(
 }
 
 @Composable
-private fun ExtensionIcon(
+internal fun ExtensionIcon(
     rootDir: File,
     iconPath: String?,
-    contentDescription: String
+    contentDescription: String,
+    size: androidx.compose.ui.unit.Dp = ExtensionIconSize
 ) {
     val colors = LocalCrestColors.current
     val iconBitmap: ImageBitmap? = remember(rootDir, iconPath) {
@@ -259,14 +260,14 @@ private fun ExtensionIcon(
     }
 
     val iconShape = RoundedCornerShape(6.dp)
-    ExtensionIconBox {
+    ExtensionIconBox(size = size) {
         if (iconBitmap != null) {
             Image(
                 bitmap = iconBitmap,
                 contentDescription = contentDescription,
                 contentScale = ContentScale.Fit,
                 modifier = Modifier
-                    .size(ExtensionIconSize)
+                    .size(size)
                     .clip(iconShape)
             )
         } else {
