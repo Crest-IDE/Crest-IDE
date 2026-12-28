@@ -23,6 +23,7 @@ import com.crestide.core.extensions.loader.CpmExtensionInstaller
 import com.crestide.core.extensions.loader.ExtensionRegistry
 import com.crestide.core.extensions.loader.ExtensionScanner
 import com.crestide.core.extensions.loader.ExtensionStateStore
+import com.crestide.core.extensions.loader.ExtensionUninstallGuard
 import com.crestide.core.extensions.marketplace.ExtensionDownloadManager
 import com.crestide.core.extensions.marketplace.ExtensionRegistryClient
 import com.crestide.core.extensions.marketplace.ExtensionRepository
@@ -381,15 +382,60 @@ class ExtensionSystemManager(
         )
         result.onSuccess { manifest ->
             AppLogger.i(TAG, "Installed .cpm extension '${manifest.id}' v${manifest.version}")
-            if (Looper.myLooper() == Looper.getMainLooper()) {
-                reload()
-            } else {
-                mainHandler.post { reload() }
-            }
+            reloadOnMainThread()
         }.onFailure { err ->
             AppLogger.e(TAG, "Failed to install .cpm extension: ${err.message}")
         }
         return result
+    }
+
+    /**
+     * Uninstalls an installed extension: deactivates it, moves its folder to a
+     * hidden trash directory (the scanner ignores `.*`, so it leaves the
+     * registry immediately and atomically), forgets its disabled state,
+     * reloads, then deletes the trash. Deactivation failure never blocks
+     * removal, so broken (ERROR) extensions uninstall the same way. Caller
+     * should invoke off the main thread (file IO); the reload is posted to
+     * the main thread like [installCpmPackage].
+     */
+    fun uninstallExtension(extensionId: String): Result<Unit> {
+        val installed = registry.extensions.value
+            .firstOrNull { it.id.equals(extensionId, ignoreCase = true) }
+            ?: return Result.failure(IllegalArgumentException("Extension not found: $extensionId"))
+        AppLogger.i(TAG, "Uninstalling extension '${installed.id}' from ${installed.rootDir.absolutePath}")
+        runCatching { host.deactivate(installed.id) }
+            .onFailure { err ->
+                AppLogger.w(
+                    TAG,
+                    "Deactivation failed for '${installed.id}' during uninstall (continuing): ${err.message}"
+                )
+            }
+        val target = ExtensionUninstallGuard.targetDir(extensionsDir, installed.id, installed.rootDir)
+            ?: return Result.failure(
+                IllegalStateException("Refusing to uninstall unsafe path for '${installed.id}'")
+            )
+        val trashDir = File(extensionsDir, ".trash-${UUID.randomUUID()}")
+        if (!target.renameTo(trashDir)) {
+            AppLogger.e(TAG, "Failed to move extension '${installed.id}' aside for uninstall")
+            return Result.failure(IllegalStateException("Could not remove extension folder for '${installed.id}'"))
+        }
+        stateStore.setDisabled(installed.id, disabled = false)
+        reloadOnMainThread()
+        // Best-effort: the folder is already invisible to the scanner, so a
+        // failed or partial delete only leaks hidden disk space, never state.
+        if (!trashDir.deleteRecursively()) {
+            AppLogger.w(TAG, "Uninstall trash left behind at ${trashDir.absolutePath}")
+        }
+        AppLogger.i(TAG, "Uninstalled extension '${installed.id}'")
+        return Result.success(Unit)
+    }
+
+    private fun reloadOnMainThread() {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            reload()
+        } else {
+            mainHandler.post { reload() }
+        }
     }
 
     /**

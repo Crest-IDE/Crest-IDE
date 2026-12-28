@@ -62,6 +62,7 @@ import com.crestide.icons.CrestIcons
 import com.crestide.ui.components.ContextMenu
 import com.crestide.ui.components.ContextMenuItem
 import com.crestide.ui.components.ContextMenuSeparator
+import com.crestide.ui.components.ModalDialog
 import com.crestide.ui.components.menuTriggerHighlight
 import com.crestide.ui.theme.LocalCrestColors
 import java.io.ByteArrayOutputStream
@@ -222,6 +223,7 @@ internal fun ExtensionDetailsWorkspace(
     onBack: () -> Unit,
     onInstall: (() -> Unit)?,
     onToggleEnabled: (() -> Unit)?,
+    onUninstall: (suspend () -> Result<Unit>)? = null,
     modifier: Modifier = Modifier
 ) {
     val colors = LocalCrestColors.current
@@ -268,6 +270,9 @@ internal fun ExtensionDetailsWorkspace(
     val scope = rememberCoroutineScope()
     var metadataPanelOpen by rememberSaveable(model.id) { mutableStateOf(true) }
     var detailsExpanded by rememberSaveable(model.id) { mutableStateOf(true) }
+    var showUninstallConfirm by remember(model.id) { mutableStateOf(false) }
+    var uninstalling by remember(model.id) { mutableStateOf(false) }
+    var uninstallError by remember(model.id) { mutableStateOf<String?>(null) }
 
     BoxWithConstraints(modifier = modifier.fillMaxSize().background(colors.background)) {
         val expanded = maxWidth >= EXPANDED_MIN_WIDTH
@@ -282,7 +287,12 @@ internal fun ExtensionDetailsWorkspace(
                 onToggleMetadataPanel = { metadataPanelOpen = !metadataPanelOpen },
                 onBack = onBack,
                 onInstall = onInstall,
-                onToggleEnabled = onToggleEnabled
+                onToggleEnabled = onToggleEnabled,
+                onUninstallRequest = if (model.isInstalled && onUninstall != null) {
+                    { showUninstallConfirm = true }
+                } else {
+                    null
+                }
             )
             HorizontalDivider(color = colors.border)
 
@@ -298,6 +308,28 @@ internal fun ExtensionDetailsWorkspace(
                 Text(
                     text = availability.reason,
                     color = colors.textMuted,
+                    fontSize = 12.sp,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                )
+            }
+            if (uninstalling) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    CircularProgressIndicator(
+                        color = colors.accentPrimary,
+                        modifier = Modifier.size(14.dp),
+                        strokeWidth = 2.dp
+                    )
+                    Text(text = "Uninstalling…", color = colors.textSecondary, fontSize = 12.sp)
+                }
+            }
+            uninstallError?.let { error ->
+                Text(
+                    text = error,
+                    color = colors.accentRed,
                     fontSize = 12.sp,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
                 )
@@ -364,6 +396,35 @@ internal fun ExtensionDetailsWorkspace(
                 }
             }
         }
+
+        if (showUninstallConfirm) {
+            ModalDialog(
+                title = "Uninstall ${model.name}?",
+                message = "This removes ${model.name} and its files from Crest. " +
+                    "You can reinstall it later from the registry.",
+                confirmButtonText = "Uninstall",
+                dismissButtonText = "Cancel",
+                isDestructive = true,
+                onConfirm = {
+                    showUninstallConfirm = false
+                    if (onUninstall != null) {
+                        scope.launch {
+                            uninstalling = true
+                            uninstallError = null
+                            val result = onUninstall()
+                            uninstalling = false
+                            result.fold(
+                                onSuccess = { onBack() },
+                                onFailure = { err ->
+                                    uninstallError = err.message ?: "Uninstall failed."
+                                }
+                            )
+                        }
+                    }
+                },
+                onDismissRequest = { showUninstallConfirm = false }
+            )
+        }
     }
 }
 
@@ -411,7 +472,8 @@ private fun WorkspaceExtensionHeader(
     onToggleMetadataPanel: () -> Unit,
     onBack: () -> Unit,
     onInstall: (() -> Unit)?,
-    onToggleEnabled: (() -> Unit)?
+    onToggleEnabled: (() -> Unit)?,
+    onUninstallRequest: (() -> Unit)?
 ) {
     val colors = LocalCrestColors.current
     Column(
@@ -522,7 +584,7 @@ private fun WorkspaceExtensionHeader(
                 }
             }
 
-            HeaderMoreMenu(model, onToggleEnabled)
+            HeaderMoreMenu(model, onToggleEnabled, onUninstallRequest)
         }
 
         if (!expanded) {
@@ -587,7 +649,8 @@ private fun PrimaryExtensionActions(
 @Composable
 private fun HeaderMoreMenu(
     model: ExtensionDetailsUiModel,
-    onToggleEnabled: (() -> Unit)?
+    onToggleEnabled: (() -> Unit)?,
+    onUninstallRequest: (() -> Unit)?
 ) {
     val colors = LocalCrestColors.current
     val context = LocalContext.current
@@ -647,6 +710,20 @@ private fun HeaderMoreMenu(
                     onClick = {
                         expanded = false
                         openHttpsUrl(context, url)
+                    }
+                )
+            }
+            if (onUninstallRequest != null) {
+                val linkShown = listOfNotNull(model.repository, model.homepage, model.changelogUrl)
+                    .any { isSafeHttpsUrl(it) }
+                if (linkShown) ContextMenuSeparator()
+                ContextMenuItem(
+                    text = "Uninstall",
+                    icon = CrestIcons.Trash,
+                    isDestructive = true,
+                    onClick = {
+                        expanded = false
+                        onUninstallRequest()
                     }
                 )
             }

@@ -288,6 +288,9 @@ fun ExtensionsScreen(
                 onToggleEnabled = detailInstalled?.let { extension ->
                     { toggleExtensionState(extensionSystem, extension) }
                 },
+                onUninstall = detailInstalled?.let { extension ->
+                    { withContext(Dispatchers.IO) { extensionSystem.uninstallExtension(extension.id) } }
+                },
                 modifier = Modifier.fillMaxSize()
             )
         } else {
