@@ -56,7 +56,10 @@ import java.io.File
 fun ExtensionCard(
     extension: InstalledExtension,
     onToggleEnabled: (InstalledExtension) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null,
+    onUpdate: (() -> Unit)? = null,
+    showInstalledBadge: Boolean = true
 ) {
     val colors = LocalCrestColors.current
     val manifest = extension.manifest
@@ -77,6 +80,7 @@ fun ExtensionCard(
             .clip(shape)
             .background(colors.surface.copy(alpha = 0.65f))
             .border(1.dp, if (hasError) colors.accentRed.copy(alpha = 0.45f) else colors.border, shape)
+            .then(if (onClick != null) Modifier.clickable { onClick() } else Modifier)
             .padding(horizontal = 10.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.Top
@@ -117,9 +121,31 @@ fun ExtensionCard(
                         fontSize = 11.sp,
                         maxLines = 1
                     )
+                    if (showInstalledBadge) {
+                        CategoryBadge(label = "Installed")
+                    }
                 }
 
                 if (!hasError) {
+                    if (onUpdate != null) {
+                        OutlinedButton(
+                            onClick = onUpdate,
+                            modifier = Modifier.height(24.dp),
+                            shape = RoundedCornerShape(4.dp),
+                            border = BorderStroke(1.dp, colors.accentPrimary),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = Color.Transparent,
+                                contentColor = colors.accentPrimary
+                            ),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                        ) {
+                            Text(
+                                text = "Update",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                    }
                     val toggleLabel = if (extension.isEnabled) "Disable" else "Enable"
                     OutlinedButton(
                         onClick = { onToggleEnabled(extension) },

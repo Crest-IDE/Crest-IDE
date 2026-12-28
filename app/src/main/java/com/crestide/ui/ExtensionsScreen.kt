@@ -7,7 +7,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -82,28 +81,28 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
 
-private enum class ExtensionFilter(val label: String) {
+private enum class UnifiedExtensionFilter(val label: String) {
     ALL("All"),
-    ENABLED("Enabled"),
-    DISABLED("Disabled")
-}
-
-private enum class ExtensionCategory(val label: String) {
-    ALL("All"),
-    COMMANDS("Commands"),
-    LANGUAGES("Languages"),
-    THEMES("Themes")
-}
-
-private enum class ExtensionSection(val label: String) {
     INSTALLED("Installed"),
-    DISCOVER("Discover")
+    AVAILABLE("Available")
 }
 
 /**
+ * One row of the unified list: an installed extension (with its marketplace
+ * entry when one exists) or a marketplace-only entry. Installed items are
+ * never pinned — they appear at their marketplace relevance position.
+ */
+private data class UnifiedExtensionItem(
+    val key: String,
+    val installed: InstalledExtension?,
+    val entry: RegistryExtension?
+)
+
+/**
  * Port of Zed's `ExtensionsPage` (`crates/extensions_ui/src/extensions_ui.rs`).
- * Renders as a full center-pane screen with header, search bar + 3-way segmented filter,
- * scrollable category chips, and Zed-style extension cards.
+ * Renders as a full center-pane screen with header, one search bar (with an
+ * All/Installed/Available filter menu), and one mixed list of installed and
+ * available extensions in marketplace relevance order.
  */
 @Composable
 fun ExtensionsScreen(
@@ -121,12 +120,8 @@ fun ExtensionsScreen(
             { it.manifest.version }
         )
     }
-    var section by rememberSaveable { mutableStateOf(ExtensionSection.INSTALLED) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
-    var selectedFilter by rememberSaveable { mutableStateOf(ExtensionFilter.ALL) }
-    var selectedCategory by rememberSaveable { mutableStateOf(ExtensionCategory.ALL) }
-    var discoverCategory by rememberSaveable { mutableStateOf(DiscoverCategory.ALL) }
-    var discoverSort by rememberSaveable { mutableStateOf(DiscoverSort.RECENT) }
+    var unifiedFilter by rememberSaveable { mutableStateOf(UnifiedExtensionFilter.ALL) }
     var detailEntryId by rememberSaveable { mutableStateOf<String?>(null) }
     var installStatusDialog by remember { mutableStateOf<Pair<String, String>?>(null) }
 
@@ -178,26 +173,14 @@ fun ExtensionsScreen(
         }
     }
 
-    val filteredExtensions = remember(extensions, searchQuery, selectedFilter, selectedCategory) {
+    val filteredInstalled = remember(extensions, searchQuery) {
         val q = searchQuery.trim().lowercase()
         extensions.filter { ext ->
-            val matchesFilter = when (selectedFilter) {
-                ExtensionFilter.ALL -> true
-                ExtensionFilter.ENABLED -> ext.isEnabled
-                ExtensionFilter.DISABLED -> !ext.isEnabled
-            }
-            val matchesCategory = when (selectedCategory) {
-                ExtensionCategory.ALL -> true
-                ExtensionCategory.COMMANDS -> ext.manifest.contributes.commands.isNotEmpty()
-                ExtensionCategory.LANGUAGES -> ext.manifest.contributes.languages.isNotEmpty()
-                ExtensionCategory.THEMES -> ext.manifest.contributes.themes.isNotEmpty()
-            }
-            val matchesQuery = q.isEmpty() ||
+            q.isEmpty() ||
                 ext.manifest.name.lowercase().contains(q) ||
                 ext.id.lowercase().contains(q) ||
                 ext.manifest.description.lowercase().contains(q) ||
                 ext.manifest.publisher.lowercase().contains(q)
-            matchesFilter && matchesCategory && matchesQuery
         }
     }
 
@@ -206,24 +189,60 @@ fun ExtensionsScreen(
         is MarketplaceState.Loading -> s.cached.orEmpty()
         else -> emptyList()
     }
-    val discoverEntries = remember(discoverSource, searchQuery, discoverCategory, discoverSort) {
-        ExtensionRepository.filterAndSort(discoverSource, searchQuery, discoverCategory, discoverSort)
+    // Existing registry ordering (recently-updated relevance) + same search matching.
+    val filteredMarketplace = remember(discoverSource, searchQuery) {
+        ExtensionRepository.filterAndSort(
+            discoverSource, searchQuery, DiscoverCategory.ALL, DiscoverSort.RECENT
+        )
     }
     val detailEntry = discoverSource.firstOrNull { it.id == detailEntryId }
 
-    // Entering Discover revalidates the index (coalesced single-flight in the
-    // repository), so listings published after app start appear without a
-    // manual refresh or app restart.
-    LaunchedEffect(section) {
-        if (section == ExtensionSection.DISCOVER) {
-            extensionSystem.extensionRepository.refresh()
+    val installedByLowerId = remember(extensions) {
+        extensions.associateBy { it.id.lowercase(java.util.Locale.ROOT) }
+    }
+    val discoverByLowerId = remember(discoverSource) {
+        discoverSource.associateBy { it.id.lowercase(java.util.Locale.ROOT) }
+    }
+    // Mixed ordering: marketplace relevance first (installed entries keep their
+    // marketplace position — never pinned on top), then installed-only matches
+    // in registry order. Deduped by lowercase id: every match appears once.
+    val unifiedItems = remember(filteredInstalled, filteredMarketplace, installedByLowerId, discoverByLowerId) {
+        val fromMarketplace = filteredMarketplace.map { entry ->
+            UnifiedExtensionItem(
+                key = entry.id,
+                installed = installedByLowerId[entry.id.lowercase(java.util.Locale.ROOT)],
+                entry = entry
+            )
+        }
+        val marketplaceKeys = fromMarketplace.map { it.key.lowercase(java.util.Locale.ROOT) }.toSet()
+        val installedOnly = filteredInstalled
+            .filter { it.id.lowercase(java.util.Locale.ROOT) !in marketplaceKeys }
+            .map { ext ->
+                UnifiedExtensionItem(
+                    key = ext.id,
+                    installed = ext,
+                    entry = discoverByLowerId[ext.id.lowercase(java.util.Locale.ROOT)]
+                )
+            }
+        fromMarketplace + installedOnly
+    }
+    val visibleItems = remember(unifiedItems, unifiedFilter) {
+        when (unifiedFilter) {
+            UnifiedExtensionFilter.ALL -> unifiedItems
+            UnifiedExtensionFilter.INSTALLED -> unifiedItems.filter { it.installed != null }
+            UnifiedExtensionFilter.AVAILABLE -> unifiedItems.filter { it.installed == null }
         }
     }
+    val installedVisibleCount = remember(unifiedItems) { unifiedItems.count { it.installed != null } }
 
-    BackHandler(enabled = section == ExtensionSection.DISCOVER) {
-        section = ExtensionSection.INSTALLED
+    // Entering the screen revalidates the index (coalesced single-flight in the
+    // repository), so listings published after app start appear without a
+    // manual refresh or app restart.
+    LaunchedEffect(Unit) {
+        extensionSystem.extensionRepository.refresh()
     }
-    BackHandler(enabled = section == ExtensionSection.INSTALLED) { onClose() }
+
+    BackHandler { onClose() }
 
     Column(
         modifier = modifier
@@ -302,153 +321,58 @@ fun ExtensionsScreen(
 
         HorizontalDivider(thickness = 1.dp, color = colors.border)
 
-        ExtensionSectionSelector(
-            selected = section,
-            installedCount = extensions.size,
-            discoverCount = (marketplaceState as? MarketplaceState.Ready)
-                ?.index?.extensions?.size,
-            onSelect = { section = it }
-        )
-
-        // Unified search bar with in-bar status filter menu button (Installed only;
-        // Discover uses the category/sort chip rows below instead)
-        val enabledCount = remember(extensions) { extensions.count { it.isEnabled } }
-        val disabledCount = extensions.size - enabledCount
-
+        // One search field for installed + available, with a three-line filter
+        // menu (All / Installed / Available) beside it. Changing the filter
+        // never touches the query.
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = 12.dp, start = 16.dp, end = 16.dp)
+                .padding(top = 12.dp, bottom = 10.dp, start = 16.dp, end = 16.dp)
         ) {
             SearchBar(
                 query = searchQuery,
                 onQueryChange = { searchQuery = it },
-                placeholder = if (section == ExtensionSection.INSTALLED) {
-                    "Search extensions..."
-                } else {
-                    "Search marketplace..."
-                },
+                placeholder = "Search extensions...",
                 trailingActions = {
-                    if (section == ExtensionSection.INSTALLED) {
-                        ExtensionFilterMenuButton(
-                            selected = selectedFilter,
-                            totalCount = extensions.size,
-                            enabledCount = enabledCount,
-                            disabledCount = disabledCount,
-                            onSelect = {
-                                selectedFilter = it
-                                focusManager.clearFocus()
-                                keyboardController?.hide()
-                            }
-                        )
-                    }
+                    UnifiedExtensionFilterMenuButton(
+                        selected = unifiedFilter,
+                        allCount = unifiedItems.size,
+                        installedCount = installedVisibleCount,
+                        availableCount = unifiedItems.size - installedVisibleCount,
+                        onSelect = {
+                            unifiedFilter = it
+                            focusManager.clearFocus()
+                            keyboardController?.hide()
+                        }
+                    )
                 }
             )
         }
 
-            // Category Filter Chip Row (per-section)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                if (section == ExtensionSection.INSTALLED) {
-                    ExtensionCategory.entries.forEach { category ->
-                        ExtensionChip(
-                            label = category.label,
-                            isSelected = selectedCategory == category,
-                            onClick = { selectedCategory = category }
-                        )
-                    }
-                } else {
-                    DiscoverCategory.entries.forEach { category ->
-                        ExtensionChip(
-                            label = category.label,
-                            isSelected = discoverCategory == category,
-                            onClick = { discoverCategory = category }
-                        )
-                    }
-                    Text(
-                        text = "Sort:",
-                        color = colors.textMuted,
-                        fontSize = 12.sp,
-                        modifier = Modifier.padding(start = 8.dp, top = 5.dp)
-                    )
-                    DiscoverSort.entries.forEach { sort ->
-                        ExtensionChip(
-                            label = sort.label,
-                            isSelected = discoverSort == sort,
-                            onClick = { discoverSort = sort }
-                        )
-                    }
-                }
-            }
-
             HorizontalDivider(thickness = 1.dp, color = colors.border)
 
-            // Extension Cards List (per-section; marketplace state never
-            // blocks or alters the Installed list)
-            when (section) {
-                ExtensionSection.INSTALLED -> {
-                    if (filteredExtensions.isEmpty()) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(24.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = if (extensions.isEmpty()) {
-                                    "No extensions installed in ${extensionSystem.extensionsDir.name}/"
-                                } else {
-                                    "No extensions match your current filter."
-                                },
-                                color = colors.textSecondary,
-                                fontSize = 13.sp
-                            )
-                        }
-                    } else {
-                        LazyColumn(
-                            state = listState,
-                            modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            items(filteredExtensions, key = { it.id }) { ext ->
-                                ExtensionCard(
-                                    extension = ext,
-                                    onToggleEnabled = { target ->
-                                        toggleExtensionState(extensionSystem, target)
-                                    }
-                                )
-                            }
-                        }
-                    }
-                }
-                ExtensionSection.DISCOVER -> {
-                    DiscoverSectionBody(
-                        state = marketplaceState,
-                        entries = discoverEntries,
-                        sourceCount = discoverSource.size,
-                        listState = listState,
-                        installStates = installStates,
-                        installedVersionByLowerId = installedVersionByLowerId,
-                        availabilityFor = { entry ->
-                            extensionSystem.extensionRepository.availabilityFor(
-                                entry,
-                                installedVersionByLowerId[entry.id.lowercase(java.util.Locale.ROOT)]
-                            )
-                        },
-                        onRetry = { extensionSystem.extensionRepository.refresh() },
-                        onOpenDetails = { detailEntryId = it },
-                        onInstall = { entry ->
-                            scope.launch { extensionSystem.extensionRepository.install(entry) }
-                        }
+            // Unified list (marketplace state never blocks installed extensions)
+            UnifiedExtensionsList(
+                state = marketplaceState,
+                visibleItems = visibleItems,
+                installedCount = extensions.size,
+                discoverSourceCount = discoverSource.size,
+                emptyInstalledMessage = "No extensions installed in ${extensionSystem.extensionsDir.name}/",
+                listState = listState,
+                installStates = installStates,
+                availabilityFor = { entry ->
+                    extensionSystem.extensionRepository.availabilityFor(
+                        entry,
+                        installedVersionByLowerId[entry.id.lowercase(java.util.Locale.ROOT)]
                     )
-                }
-            }
+                },
+                onRetry = { extensionSystem.extensionRepository.refresh() },
+                onOpenDetails = { detailEntryId = it },
+                onInstall = { entry ->
+                    scope.launch { extensionSystem.extensionRepository.install(entry) }
+                },
+                onToggleEnabled = { target -> toggleExtensionState(extensionSystem, target) }
+            )
     }
 
     installStatusDialog?.let { (title, message) ->
@@ -479,100 +403,29 @@ fun ExtensionsScreen(
 }
 
 @Composable
-private fun ExtensionSectionSelector(
-    selected: ExtensionSection,
-    installedCount: Int,
-    discoverCount: Int?,
-    onSelect: (ExtensionSection) -> Unit
-) {
-    val colors = LocalCrestColors.current
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        ExtensionSection.entries.forEach { section ->
-            val isSelected = selected == section
-            val label = when (section) {
-                ExtensionSection.INSTALLED -> "Installed ($installedCount)"
-                ExtensionSection.DISCOVER -> discoverCount?.let { "Discover ($it)" } ?: "Discover"
-            }
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(
-                        if (isSelected) colors.accentPrimary.copy(alpha = 0.18f)
-                        else Color.Transparent
-                    )
-                    .border(
-                        1.dp,
-                        if (isSelected) colors.accentPrimary else colors.border,
-                        RoundedCornerShape(6.dp)
-                    )
-                    .clickable { onSelect(section) }
-                    .padding(horizontal = 10.dp, vertical = 7.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = label,
-                    color = if (isSelected) colors.textActive else colors.textSecondary,
-                    fontSize = 12.sp,
-                    fontWeight = if (isSelected) FontWeight.Medium else FontWeight.Normal
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun ExtensionChip(label: String, isSelected: Boolean, onClick: () -> Unit) {
-    val colors = LocalCrestColors.current
-    val chipShape = RoundedCornerShape(6.dp)
-    Box(
-        modifier = Modifier
-            .clip(chipShape)
-            .background(
-                if (isSelected) colors.accentPrimary.copy(alpha = 0.18f)
-                else Color.Transparent
-            )
-            .border(
-                1.dp,
-                if (isSelected) colors.accentPrimary else colors.border,
-                chipShape
-            )
-            .clickable { onClick() }
-            .padding(horizontal = 10.dp, vertical = 4.dp)
-    ) {
-        Text(
-            text = label,
-            color = if (isSelected) colors.textActive else colors.textSecondary,
-            fontSize = 12.sp,
-            fontWeight = if (isSelected) FontWeight.Medium else FontWeight.Normal
-        )
-    }
-}
-
-@Composable
-private fun DiscoverSectionBody(
+private fun UnifiedExtensionsList(
     state: MarketplaceState,
-    entries: List<RegistryExtension>,
-    sourceCount: Int,
+    visibleItems: List<UnifiedExtensionItem>,
+    installedCount: Int,
+    discoverSourceCount: Int,
+    emptyInstalledMessage: String,
     listState: androidx.compose.foundation.lazy.LazyListState,
     installStates: Map<String, com.crestide.core.extensions.marketplace.InstallState>,
-    installedVersionByLowerId: Map<String, String>,
     availabilityFor: (RegistryExtension) -> com.crestide.core.extensions.marketplace.InstallAvailability,
     onRetry: () -> Unit,
     onOpenDetails: (String) -> Unit,
-    onInstall: (RegistryExtension) -> Unit
+    onInstall: (RegistryExtension) -> Unit,
+    onToggleEnabled: (InstalledExtension) -> Unit
 ) {
     val colors = LocalCrestColors.current
-    when (state) {
-        is MarketplaceState.Loading -> {
-            if (state.cached.isNullOrEmpty()) {
+    val failed = state as? MarketplaceState.Failed
+    val loadingNoCache = state is MarketplaceState.Loading && state.cached.isNullOrEmpty()
+
+    if (visibleItems.isEmpty()) {
+        when {
+            loadingNoCache -> {
                 Box(
-                    modifier = Modifier.fillMaxSize().padding(24.dp),
+                    Modifier.fillMaxSize().padding(24.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Column(
@@ -587,115 +440,142 @@ private fun DiscoverSectionBody(
                         )
                     }
                 }
-            } else {
-                Column(modifier = Modifier.fillMaxSize()) {
-                    LinearProgressIndicator(
-                        modifier = Modifier.fillMaxWidth(),
-                        color = colors.accentPrimary
-                    )
-                    MarketplaceList(entries, sourceCount, listState, installStates, installedVersionByLowerId, availabilityFor, onOpenDetails, onInstall)
-                }
             }
-        }
-        is MarketplaceState.Failed -> {
-            Box(
-                modifier = Modifier.fillMaxSize().padding(24.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+            failed != null -> {
+                Box(
+                    Modifier.fillMaxSize().padding(24.dp),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Text(
-                        text = "Couldn’t load the marketplace.\n${state.message}",
-                        color = colors.textSecondary,
-                        fontSize = 13.sp
-                    )
-                    TextButton(onClick = onRetry) {
-                        Text(text = "Retry", color = colors.accentPrimary, fontSize = 13.sp)
-                    }
-                }
-            }
-        }
-        is MarketplaceState.Ready -> {
-            Column(modifier = Modifier.fillMaxSize()) {
-                if (state.isStale) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 6.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Text(
-                            text = "Showing cached results" +
-                                (state.index.generatedAt?.let { " from $it" } ?: ""),
-                            color = colors.textMuted,
-                            fontSize = 12.sp,
-                            modifier = Modifier.weight(1f, fill = false)
+                            text = "Couldn’t load the marketplace.\n${failed.message}",
+                            color = colors.textSecondary,
+                            fontSize = 13.sp
                         )
                         TextButton(onClick = onRetry) {
-                            Text(text = "Refresh", color = colors.accentPrimary, fontSize = 12.sp)
+                            Text(text = "Retry", color = colors.accentPrimary, fontSize = 13.sp)
                         }
                     }
                 }
-                MarketplaceList(entries, sourceCount, listState, installStates, installedVersionByLowerId, availabilityFor, onOpenDetails, onInstall)
             }
-        }
-        MarketplaceState.Idle -> {
-            Box(
-                modifier = Modifier.fillMaxSize().padding(24.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                CircularProgressIndicator(color = colors.accentPrimary)
+            state is MarketplaceState.Idle -> {
+                Box(
+                    Modifier.fillMaxSize().padding(24.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    CircularProgressIndicator(color = colors.accentPrimary)
+                }
             }
-        }
-    }
-}
-
-@Composable
-private fun MarketplaceList(
-    entries: List<RegistryExtension>,
-    sourceCount: Int,
-    listState: androidx.compose.foundation.lazy.LazyListState,
-    installStates: Map<String, com.crestide.core.extensions.marketplace.InstallState>,
-    installedVersionByLowerId: Map<String, String>,
-    availabilityFor: (RegistryExtension) -> com.crestide.core.extensions.marketplace.InstallAvailability,
-    onOpenDetails: (String) -> Unit,
-    onInstall: (RegistryExtension) -> Unit
-) {
-    val colors = LocalCrestColors.current
-    if (entries.isEmpty()) {
-        Box(
-            modifier = Modifier.fillMaxSize().padding(24.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                text = if (sourceCount == 0) {
-                    "No extensions are listed yet."
-                } else {
-                    "No extensions match your search and filters."
-                },
-                color = colors.textSecondary,
-                fontSize = 13.sp
-            )
+            installedCount == 0 && discoverSourceCount == 0 -> {
+                Box(
+                    Modifier.fillMaxSize().padding(24.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = emptyInstalledMessage,
+                        color = colors.textSecondary,
+                        fontSize = 13.sp
+                    )
+                }
+            }
+            else -> {
+                Box(
+                    Modifier.fillMaxSize().padding(24.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "No extensions match your search and filters.",
+                        color = colors.textSecondary,
+                        fontSize = 13.sp
+                    )
+                }
+            }
         }
         return
     }
-    LazyColumn(
-        state = listState,
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        items(entries, key = { it.id }) { entry ->
-            MarketplaceExtensionCard(
-                entry = entry,
-                onClick = { onOpenDetails(entry.id) },
-                installState = installStates[entry.id],
-                availability = availabilityFor(entry),
-                onInstall = { onInstall(entry) }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        if (state is MarketplaceState.Loading) {
+            LinearProgressIndicator(
+                modifier = Modifier.fillMaxWidth(),
+                color = colors.accentPrimary
             )
+        }
+        if (failed != null) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Couldn’t load the marketplace.\n${failed.message}",
+                    color = colors.textSecondary,
+                    fontSize = 12.sp,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                TextButton(onClick = onRetry) {
+                    Text(text = "Retry", color = colors.accentPrimary, fontSize = 12.sp)
+                }
+            }
+        }
+        if (state is MarketplaceState.Ready && state.isStale) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Showing cached results" +
+                        (state.index.generatedAt?.let { " from $it" } ?: ""),
+                    color = colors.textMuted,
+                    fontSize = 12.sp,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                TextButton(onClick = onRetry) {
+                    Text(text = "Refresh", color = colors.accentPrimary, fontSize = 12.sp)
+                }
+            }
+        }
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            items(visibleItems, key = { it.key }) { item ->
+                val installed = item.installed
+                val entry = item.entry
+                if (installed != null) {
+                    val availability = entry?.let { availabilityFor(it) }
+                    ExtensionCard(
+                        extension = installed,
+                        onToggleEnabled = onToggleEnabled,
+                        onClick = entry?.let { found -> { onOpenDetails(found.id) } },
+                        onUpdate = if (entry != null &&
+                            availability == com.crestide.core.extensions.marketplace.InstallAvailability.Update
+                        ) {
+                            { onInstall(entry) }
+                        } else {
+                            null
+                        }
+                    )
+                } else if (entry != null) {
+                    MarketplaceExtensionCard(
+                        entry = entry,
+                        onClick = { onOpenDetails(entry.id) },
+                        installState = installStates[entry.id],
+                        availability = availabilityFor(entry),
+                        onInstall = { onInstall(entry) }
+                    )
+                }
+            }
         }
     }
 }
@@ -769,16 +649,16 @@ private fun toggleExtensionState(
 }
 
 @Composable
-private fun ExtensionFilterMenuButton(
-    selected: ExtensionFilter,
-    totalCount: Int,
-    enabledCount: Int,
-    disabledCount: Int,
-    onSelect: (ExtensionFilter) -> Unit
+private fun UnifiedExtensionFilterMenuButton(
+    selected: UnifiedExtensionFilter,
+    allCount: Int,
+    installedCount: Int,
+    availableCount: Int,
+    onSelect: (UnifiedExtensionFilter) -> Unit
 ) {
     val colors = LocalCrestColors.current
     var expanded by remember { mutableStateOf(false) }
-    val isFilterActive = selected != ExtensionFilter.ALL
+    val isFilterActive = selected != UnifiedExtensionFilter.ALL
 
     Box {
         IconButton(
@@ -790,7 +670,7 @@ private fun ExtensionFilterMenuButton(
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    imageVector = CrestIcons.Filter,
+                    imageVector = CrestIcons.Menu,
                     contentDescription = "Filter Extensions (${selected.label})",
                     tint = when {
                         isFilterActive -> colors.focusBorder
@@ -815,11 +695,11 @@ private fun ExtensionFilterMenuButton(
             expanded = expanded,
             onDismissRequest = { expanded = false }
         ) {
-            ExtensionFilter.entries.forEach { filter ->
+            UnifiedExtensionFilter.entries.forEach { filter ->
                 val count = when (filter) {
-                    ExtensionFilter.ALL -> totalCount
-                    ExtensionFilter.ENABLED -> enabledCount
-                    ExtensionFilter.DISABLED -> disabledCount
+                    UnifiedExtensionFilter.ALL -> allCount
+                    UnifiedExtensionFilter.INSTALLED -> installedCount
+                    UnifiedExtensionFilter.AVAILABLE -> availableCount
                 }
                 ContextMenuItem(
                     text = "${filter.label} ($count)",
