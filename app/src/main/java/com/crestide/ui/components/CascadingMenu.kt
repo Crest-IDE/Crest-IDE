@@ -72,7 +72,7 @@ private val MenuGap = 10.dp
 /** Horizontal reveal of the parent surface under an overlapping mobile submenu. */
 private val MobileParentPeek = 10.dp
 
-/** Below the selected row, the submenu opens there only if it gets at least this height. */
+/** From the main menu's top, the mobile submenu opens there only if it gets at least this height. */
 private val MobileStackedMinSubmenuHeight = 180.dp
 
 /** When the screen is tight, an overlapping submenu still keeps at least this much usable height. */
@@ -381,10 +381,10 @@ private fun CascadingMenuOverlay(
                                 submenuTop = y
                             }
                         } else {
-                            // Mobile / small screen: the submenu is anchored to the selected
-                            // category row, never to the bottom edge of the main menu.
-                            //   1. Directly below the selected row (10dp gap) when that space
-                            //      gives the submenu a usable height.
+                            // Mobile / small screen: the submenu is anchored to the top of
+                            // the main menu, with the selected row only as a fallback below.
+                            //   1. Aligned with the top of the main menu when the space below
+                            //      that top gives the submenu a usable height.
                             //   2. Otherwise to the left of the main menu, top-aligned with
                             //      the selected row, if a readable width fits there.
                             //   3. Otherwise below the selected row, clamped so the submenu
@@ -400,7 +400,6 @@ private fun CascadingMenuOverlay(
                                 (content.width - effectivePeek).coerceAtLeast(0)
                             )
                             val belowRowTop = rowBottom + gapPx
-                            val spaceBelowRow = (content.bottom - belowRowTop).coerceAtLeast(0)
                             val leftSpace = (mainRect.left - gapPx - content.left).coerceAtLeast(0)
                             // Latest top that still leaves the minimum usable submenu height.
                             val minHeightTop = maxOf(
@@ -413,11 +412,11 @@ private fun CascadingMenuOverlay(
                             var desiredLeft = 0
                             var desiredTop = content.top
                             when {
-                                spaceBelowRow >= stackedMinSubmenuHeightPx -> {
+                                (content.bottom - mainRect.top) >= stackedMinSubmenuHeightPx -> {
                                     submenuWidth = overlapWidth
-                                    submenuMaxHeight = spaceBelowRow
+                                    submenuMaxHeight = (content.bottom - mainRect.top).coerceAtLeast(0)
                                     desiredLeft = mainRect.right - effectivePeek - submenuWidth
-                                    desiredTop = belowRowTop
+                                    desiredTop = mainRect.top
                                 }
 
                                 leftSpace >= minSideSubmenuWidthPx -> {
@@ -444,8 +443,8 @@ private fun CascadingMenuOverlay(
                                         maxHeight = submenuMaxHeight
                                     )
                                 )
-                                // Aligned with the selected row, shifted up only as far as
-                                // needed to fit the measured height; clamped to the content.
+                                // Shifted up only as far as needed to fit the measured
+                                // height; clamped to the content.
                                 val top = desiredTop.coerceIn(
                                     content.top,
                                     maxOf(content.top, content.bottom - placeable.height)
