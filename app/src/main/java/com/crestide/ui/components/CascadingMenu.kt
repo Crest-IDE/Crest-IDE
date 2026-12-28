@@ -91,8 +91,8 @@ private val SubmenuPreferredWidth = 280.dp
 private val SideBySideMinSubmenuWidth = 216.dp
 
 /** Main-menu metrics, mirrored from the compact [ContextMenuItem] rows, used until measured row bounds arrive. */
-private val MainMenuVerticalPadding = 4.dp
-private val MainMenuRowHeight = 34.dp
+private val MainMenuVerticalPadding = 5.dp
+private val MainMenuRowHeight = 35.dp
 
 private const val DimFadeMillis = 100
 private const val SubmenuAppearMillis = 90
@@ -638,14 +638,14 @@ private fun SubmenuCard(
             SubmenuHeader(title = category.label, onBack = onBack)
             ContextMenuSeparator(
                 modifier = Modifier.padding(horizontal = 5.dp),
-                verticalPadding = 2.dp
+                verticalPadding = 3.dp
             )
             Column(
                 modifier = Modifier
                     .weight(1f, fill = false)
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
-                    .padding(bottom = 4.dp)
+                    .padding(bottom = 5.dp)
             ) {
                 CascadingMenuData.entriesFor(category).forEach { entry ->
                     when (entry) {
@@ -663,7 +663,7 @@ private fun SubmenuCard(
                         )
 
                         CascadingMenuEntry.Separator -> ContextMenuSeparator(
-                            verticalPadding = 2.dp
+                            verticalPadding = 3.dp
                         )
                     }
                 }
@@ -685,7 +685,7 @@ private fun SubmenuHeader(
         modifier = Modifier
             .fillMaxWidth()
             .padding(start = 5.dp, end = 5.dp, top = 4.dp)
-            .height(32.dp)
+            .height(34.dp)
             .clip(shape)
             .background(
                 color = if (isPressed) colors.textActive.copy(alpha = 0.08f) else Color.Transparent,
