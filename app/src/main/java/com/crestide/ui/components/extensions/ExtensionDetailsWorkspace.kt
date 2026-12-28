@@ -215,7 +215,7 @@ private val EXPANDED_MIN_WIDTH = 600.dp
  * filter, scroll) survives the round trip.
  */
 @Composable
-fun ExtensionDetailsWorkspace(
+internal fun ExtensionDetailsWorkspace(
     model: ExtensionDetailsUiModel?,
     installState: InstallState?,
     availability: InstallAvailability,

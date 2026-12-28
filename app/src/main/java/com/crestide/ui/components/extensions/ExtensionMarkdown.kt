@@ -9,9 +9,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -29,6 +27,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -344,18 +345,19 @@ internal fun MarkdownDocument(
                     }
                 }
 
-                is MarkdownBlock.Blockquote -> Row(
+                is MarkdownBlock.Blockquote -> Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(colors.surface.copy(alpha = 0.6f), RoundedCornerShape(4.dp))
-                        .intrinsicSize(IntrinsicSize.Max)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(colors.surface.copy(alpha = 0.6f))
+                        .drawBehind {
+                            drawRect(
+                                color = colors.accentPrimary,
+                                topLeft = Offset.Zero,
+                                size = Size(3.dp.toPx(), size.height)
+                            )
+                        }
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .width(3.dp)
-                            .fillMaxHeight()
-                            .background(colors.accentPrimary)
-                    )
                     MarkdownText(
                         text = block.text,
                         fontSize = 13.sp,
@@ -363,9 +365,12 @@ internal fun MarkdownDocument(
                         fontStyle = FontStyle.Italic,
                         color = colors.textSecondary,
                         onOpenUrl = { openHttpsUrl(context, it) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                        modifier = Modifier.padding(
+                            start = 13.dp,
+                            end = 10.dp,
+                            top = 6.dp,
+                            bottom = 6.dp
+                        )
                     )
                 }
 
