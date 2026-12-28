@@ -17,7 +17,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -101,7 +100,7 @@ fun ExtensionDetailsDialog(
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    entry.tags.forEach { tag -> MarketplaceBadge(label = "#$tag") }
+                    entry.tags.forEach { tag -> ExtensionBadge(label = "#$tag") }
                 }
             }
 

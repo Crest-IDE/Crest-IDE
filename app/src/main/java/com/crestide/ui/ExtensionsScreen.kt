@@ -114,12 +114,6 @@ fun ExtensionsScreen(
     val extensions by extensionSystem.registry.extensions.collectAsState()
     val marketplaceState by extensionSystem.extensionRepository.state.collectAsState()
     val installStates by extensionSystem.extensionRepository.installStates.collectAsState()
-    val installedVersionByLowerId = remember(extensions) {
-        extensions.associateBy(
-            { it.id.lowercase(java.util.Locale.ROOT) },
-            { it.manifest.version }
-        )
-    }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var unifiedFilter by rememberSaveable { mutableStateOf(UnifiedExtensionFilter.ALL) }
     var detailEntryId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -199,6 +193,9 @@ fun ExtensionsScreen(
 
     val installedByLowerId = remember(extensions) {
         extensions.associateBy { it.id.lowercase(java.util.Locale.ROOT) }
+    }
+    val installedVersionByLowerId = remember(installedByLowerId) {
+        installedByLowerId.mapValues { it.value.manifest.version }
     }
     val discoverByLowerId = remember(discoverSource) {
         discoverSource.associateBy { it.id.lowercase(java.util.Locale.ROOT) }
@@ -423,7 +420,7 @@ private fun UnifiedExtensionsList(
 
     if (visibleItems.isEmpty()) {
         when {
-            loadingNoCache -> {
+            loadingNoCache || state is MarketplaceState.Idle -> {
                 Box(
                     Modifier.fillMaxSize().padding(24.dp),
                     contentAlignment = Alignment.Center
@@ -459,14 +456,6 @@ private fun UnifiedExtensionsList(
                             Text(text = "Retry", color = colors.accentPrimary, fontSize = 13.sp)
                         }
                     }
-                }
-            }
-            state is MarketplaceState.Idle -> {
-                Box(
-                    Modifier.fillMaxSize().padding(24.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    CircularProgressIndicator(color = colors.accentPrimary)
                 }
             }
             installedCount == 0 && discoverSourceCount == 0 -> {

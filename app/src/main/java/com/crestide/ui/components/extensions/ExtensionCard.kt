@@ -2,27 +2,21 @@ package com.crestide.ui.components.extensions
 
 import android.graphics.BitmapFactory
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -32,7 +26,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -48,7 +41,7 @@ import java.io.File
 
 /**
  * Dense, mobile-first extension card with desktop-editor visual hierarchy:
- * 42dp icon column, non-truncated title + compact action button, concise description
+ * shared-size icon column, non-truncated title + compact action button, concise description
  * or expandable manifest error, and low-emphasis metadata + subtle category badges.
  */
 @OptIn(ExperimentalLayoutApi::class)
@@ -122,51 +115,26 @@ fun ExtensionCard(
                         maxLines = 1
                     )
                     if (showInstalledBadge) {
-                        CategoryBadge(label = "Installed")
+                        ExtensionBadge(label = "Installed")
                     }
                 }
 
                 if (!hasError) {
                     if (onUpdate != null) {
-                        OutlinedButton(
-                            onClick = onUpdate,
-                            modifier = Modifier.height(24.dp),
-                            shape = RoundedCornerShape(4.dp),
-                            border = BorderStroke(1.dp, colors.accentPrimary),
-                            colors = ButtonDefaults.outlinedButtonColors(
-                                containerColor = Color.Transparent,
-                                contentColor = colors.accentPrimary
-                            ),
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
-                        ) {
-                            Text(
-                                text = "Update",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Medium
-                            )
-                        }
-                    }
-                    val toggleLabel = if (extension.isEnabled) "Disable" else "Enable"
-                    OutlinedButton(
-                        onClick = { onToggleEnabled(extension) },
-                        modifier = Modifier.height(24.dp),
-                        shape = RoundedCornerShape(4.dp),
-                        border = BorderStroke(
-                            1.dp,
-                            if (extension.isEnabled) colors.border else colors.accentPrimary
-                        ),
-                        colors = ButtonDefaults.outlinedButtonColors(
-                            containerColor = Color.Transparent,
-                            contentColor = if (extension.isEnabled) colors.textPrimary else colors.accentPrimary
-                        ),
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
-                    ) {
-                        Text(
-                            text = toggleLabel,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Medium
+                        ExtensionActionButton(
+                            label = "Update",
+                            onClick = onUpdate
                         )
                     }
+                    ExtensionActionButton(
+                        label = if (extension.isEnabled) "Disable" else "Enable",
+                        onClick = { onToggleEnabled(extension) },
+                        tone = if (extension.isEnabled) {
+                            ExtensionActionTone.NEUTRAL
+                        } else {
+                            ExtensionActionTone.PRIMARY
+                        }
+                    )
                 }
             }
 
@@ -178,14 +146,7 @@ fun ExtensionCard(
                     onToggleExpand = { errorExpanded = !errorExpanded }
                 )
             } else {
-                Text(
-                    text = manifest.description.ifBlank { "No description provided." },
-                    color = colors.textPrimary.copy(alpha = 0.85f),
-                    fontSize = 12.sp,
-                    lineHeight = 16.sp,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
+                ExtensionDescription(description = manifest.description)
             }
 
             // Footer: Low-emphasis publisher/ID metadata + subtle category badges
@@ -194,32 +155,11 @@ fun ExtensionCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    modifier = Modifier.weight(1f),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    Text(
-                        text = manifest.publisher.ifBlank { "Local" },
-                        color = colors.textSecondary,
-                        fontSize = 11.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = "•",
-                        color = colors.textMuted,
-                        fontSize = 10.sp
-                    )
-                    Text(
-                        text = extension.id,
-                        color = colors.textMuted,
-                        fontSize = 10.5.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false)
-                    )
-                }
+                ExtensionPublisherRow(
+                    publisher = manifest.publisher.ifBlank { "Local" },
+                    id = extension.id,
+                    modifier = Modifier.weight(1f)
+                )
 
                 if (categories.isNotEmpty()) {
                     Spacer(modifier = Modifier.size(6.dp))
@@ -228,7 +168,7 @@ fun ExtensionCard(
                         verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         categories.forEach { category ->
-                            CategoryBadge(label = category)
+                            ExtensionBadge(label = category)
                         }
                     }
                 }
@@ -319,21 +259,14 @@ private fun ExtensionIcon(
     }
 
     val iconShape = RoundedCornerShape(6.dp)
-    Box(
-        modifier = Modifier
-            .size(42.dp)
-            .clip(iconShape)
-            .background(colors.inputBg)
-            .border(1.dp, colors.border.copy(alpha = 0.7f), iconShape),
-        contentAlignment = Alignment.Center
-    ) {
+    ExtensionIconBox {
         if (iconBitmap != null) {
             Image(
                 bitmap = iconBitmap,
                 contentDescription = contentDescription,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
-                    .size(42.dp)
+                    .size(ExtensionIconSize)
                     .clip(iconShape)
             )
         } else {
@@ -341,27 +274,10 @@ private fun ExtensionIcon(
                 imageVector = CrestIcons.Blocks,
                 contentDescription = contentDescription,
                 tint = colors.textSecondary,
-                modifier = Modifier.size(20.dp)
+                modifier = Modifier.size(ExtensionIconSize * 0.5f)
             )
         }
     }
 }
 
-@Composable
-private fun CategoryBadge(label: String) {
-    val colors = LocalCrestColors.current
-    Box(
-        modifier = Modifier
-            .clip(RoundedCornerShape(3.dp))
-            .background(colors.inputBg.copy(alpha = 0.75f))
-            .border(1.dp, colors.border.copy(alpha = 0.6f), RoundedCornerShape(3.dp))
-            .padding(horizontal = 5.dp, vertical = 1.dp)
-    ) {
-        Text(
-            text = label,
-            color = colors.textSecondary,
-            fontSize = 9.5.sp,
-            fontWeight = FontWeight.Medium
-        )
-    }
-}
+
