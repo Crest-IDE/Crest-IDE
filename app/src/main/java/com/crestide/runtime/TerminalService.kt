@@ -12,7 +12,6 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
-import android.os.SystemClock
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import com.crestide.MainActivity
@@ -28,9 +27,6 @@ class TerminalService : Service() {
 
         /** Grace period before an idle service stops itself, so a session still being created is not cut off. */
         private const val IDLE_STOP_DELAY_MS = 1500L
-
-        /** Second Exit tap must land within this window to confirm termination. */
-        private const val EXIT_CONFIRM_WINDOW_MS = 5000L
     }
 
     private var wakeLock: PowerManager.WakeLock? = null
@@ -38,15 +34,11 @@ class TerminalService : Service() {
     private val binder = LocalBinder()
     private val mainHandler = Handler(Looper.getMainLooper())
 
-    private var pendingExitConfirmation = false
-    private var pendingExitAtMs = 0L
-
     /** Re-checks idleness after the grace delay (a session may have started meanwhile). */
     private val stopIfIdleRunnable = Runnable {
         synchronized(this) {
             val snapshot = TerminalSessionManager.runningSessions.value
             if (snapshot.sessions.isEmpty() && !snapshot.hasPending && !isWakeLockAcquired) {
-                pendingExitConfirmation = false
                 stopForeground(true)
                 stopSelf()
             }
@@ -73,20 +65,12 @@ class TerminalService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_EXIT -> {
-                // Two-tap confirmation guards against accidental termination.
-                // Dismissing the notification (shade swipe) never reaches here
-                // and never terminates a session.
-                val now = SystemClock.elapsedRealtime()
-                if (!pendingExitConfirmation || now - pendingExitAtMs > EXIT_CONFIRM_WINDOW_MS) {
-                    pendingExitConfirmation = true
-                    pendingExitAtMs = now
-                    notifyCurrent()
-                    return START_STICKY
-                }
-                pendingExitConfirmation = false
+                // Single tap: terminate all terminal sessions and kill the app process.
+                // Dismissing the notification (shade swipe) never reaches here.
                 TerminalSessionManager.terminateAllSessions()
                 stopForeground(true)
                 stopSelf()
+                android.os.Process.killProcess(android.os.Process.myPid())
                 return START_NOT_STICKY
             }
             ACTION_WAKELOCK_TOGGLE -> {
@@ -176,7 +160,6 @@ class TerminalService : Service() {
      */
     @Synchronized
     private fun applySnapshot(snapshot: TerminalSessionManager.RunningSessionsSnapshot) {
-        pendingExitConfirmation = false
         mainHandler.removeCallbacks(stopIfIdleRunnable)
         val idle = snapshot.sessions.isEmpty() && !snapshot.hasPending && !isWakeLockAcquired
         if (idle) {
@@ -214,7 +197,6 @@ class TerminalService : Service() {
         )
 
         val wakelockActionText = if (isWakeLockAcquired) "Release wakelock" else "Acquire wakelock"
-        val exitActionText = if (pendingExitConfirmation) "Tap again to exit" else "Exit"
 
         val sessions = snapshot.sessions
         val first = sessions.firstOrNull()
@@ -251,7 +233,7 @@ class TerminalService : Service() {
             .setContentIntent(pendingIntent)
             .setOngoing(true)
             .setShowWhen(false)
-            .addAction(0, exitActionText, exitPendingIntent)
+            .addAction(0, "Exit", exitPendingIntent)
             .addAction(0, wakelockActionText, wakelockPendingIntent)
             .build()
     }
