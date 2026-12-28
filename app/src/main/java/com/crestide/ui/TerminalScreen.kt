@@ -178,10 +178,28 @@ fun TerminalScreen(
         }
     }
 
+    fun startTerminalService() {
+        try {
+            val serviceIntent = Intent(context, TerminalService::class.java)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                ContextCompat.startForegroundService(context, serviceIntent)
+            } else {
+                context.startService(serviceIntent)
+            }
+        } catch (_: Exception) {
+            // Protect against background service start exception on UI launch
+        }
+    }
+
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
-        if (!granted) {
+        if (granted) {
+            // The service (and its first notification post) may have started while
+            // this dialog was up, when posting was still suppressed. Re-starting
+            // it re-posts the notification now that permission is granted.
+            startTerminalService()
+        } else {
             // Denied: the terminal service still runs; its notification is simply
             // hidden from the shade (still visible via system task manager).
             Log.d("TerminalScreen", "POST_NOTIFICATIONS denied; service notification will be hidden")
@@ -197,16 +215,7 @@ fun TerminalScreen(
             hasRequestedNotificationPermission = true
             notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
-        try {
-            val serviceIntent = Intent(context, TerminalService::class.java)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                androidx.core.content.ContextCompat.startForegroundService(context, serviceIntent)
-            } else {
-                context.startService(serviceIntent)
-            }
-        } catch (_: Exception) {
-            // Protect against background service start exception on UI launch
-        }
+        startTerminalService()
     }
 
     Column(
