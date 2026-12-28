@@ -1007,15 +1007,23 @@ class MainActivity : ComponentActivity() {
                                 .background(colors.surfaceHeader)
                                 .statusBarsPadding()
                         ) {
+                                // Focused pane's displayed surface, from the same pane state the
+                                // title below already reads: a terminal tab showing in the
+                                // focused pane makes editor Undo/Redo inapplicable (the editor
+                                // surface stays composed underneath, so pane routing alone
+                                // would still undo the hidden editor). Recomputed on every
+                                // recomposition, so Editor <-> Terminal switches apply at once.
+                                val isActiveTerminalTab = panes.firstOrNull { it.id == activePaneId }
+                                    ?.let { TerminalTabPlan.isTabShowing(it) } == true
                                 CrestTopBar(
                                     projectName = "workspace / " + (
-                                        if (panes.firstOrNull { it.id == activePaneId }
-                                                ?.let { TerminalTabPlan.isTabShowing(it) } == true) {
+                                        if (isActiveTerminalTab) {
                                             TerminalTabPlan.TERMINAL_TAB_TITLE
                                         } else {
                                             openTabs.find { it.id == activeTabId }?.title ?: ""
                                         }
                                     ),
+                                    undoRedoEnabled = !isActiveTerminalTab,
                                     onMenuClick = {
                                         scope.launch {
                                             if (drawerState.isClosed) {
@@ -1037,14 +1045,21 @@ class MainActivity : ComponentActivity() {
                                         )
                                     },
                                     onUndoClick = {
-                                        MythicBridge.undo(
-                                            PaneKeyRouting.target(activePaneId) { paneWebViews[it] } ?: webView
-                                        )
+                                        // Terminal tab active in the focused pane: editor
+                                        // Undo must never dispatch (terminals have no
+                                        // Undo/Redo; the buttons are disabled too).
+                                        if (!isActiveTerminalTab) {
+                                            MythicBridge.undo(
+                                                PaneKeyRouting.target(activePaneId) { paneWebViews[it] } ?: webView
+                                            )
+                                        }
                                     },
                                     onRedoClick = {
-                                        MythicBridge.redo(
-                                            PaneKeyRouting.target(activePaneId) { paneWebViews[it] } ?: webView
-                                        )
+                                        if (!isActiveTerminalTab) {
+                                            MythicBridge.redo(
+                                                PaneKeyRouting.target(activePaneId) { paneWebViews[it] } ?: webView
+                                            )
+                                        }
                                     },
                                     onExtensionsClick = {
                                         viewModel.setShowExtensions(true)

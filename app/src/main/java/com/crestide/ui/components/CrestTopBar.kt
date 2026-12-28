@@ -39,6 +39,10 @@ fun CrestTopBar(
     onRunClick: () -> Unit = {},
     onUndoClick: () -> Unit = {},
     onRedoClick: () -> Unit = {},
+    // False while a terminal tab is the focused pane's active surface:
+    // editor Undo/Redo do not apply to a terminal, so both buttons (and
+    // their cascading-menu entries below) stay disabled and dispatch nothing.
+    undoRedoEnabled: Boolean = true,
     onSearchClick: () -> Unit = {},
     onExtensionsClick: () -> Unit = {},
     onSettingsClick: () -> Unit = {},
@@ -109,13 +113,20 @@ fun CrestTopBar(
                 val isUndoPressed by undoInteractionSource.collectIsPressedAsState()
                 IconButton(
                     onClick = onUndoClick,
+                    enabled = undoRedoEnabled,
                     interactionSource = undoInteractionSource,
                     modifier = Modifier.size(28.dp)
                 ) {
                     Icon(
                         imageVector = CrestIcons.ArrowLeft,
                         contentDescription = "Navigate Back",
-                        tint = if (isUndoPressed) colors.textActive else colors.textPrimary,
+                        tint = if (!undoRedoEnabled) {
+                            colors.textMuted
+                        } else if (isUndoPressed) {
+                            colors.textActive
+                        } else {
+                            colors.textPrimary
+                        },
                         modifier = Modifier
                             .menuTriggerHighlight(isUndoPressed)
                             .size(17.dp)
@@ -129,13 +140,16 @@ fun CrestTopBar(
                 val isRedoPressed by redoInteractionSource.collectIsPressedAsState()
                 IconButton(
                     onClick = onRedoClick,
+                    enabled = undoRedoEnabled,
                     interactionSource = redoInteractionSource,
                     modifier = Modifier.size(28.dp)
                 ) {
                     Icon(
                         imageVector = CrestIcons.ArrowRight,
                         contentDescription = "Navigate Forward",
-                        tint = if (isRedoPressed) {
+                        tint = if (!undoRedoEnabled) {
+                            colors.textMuted
+                        } else if (isRedoPressed) {
                             colors.textActive
                         } else {
                             colors.textPrimary.copy(alpha = 0.75f)
@@ -215,8 +229,8 @@ fun CrestTopBar(
                     onAction = { action ->
                         when (action) {
                             CascadingMenuAction.Save -> onSaveClick()
-                            CascadingMenuAction.Undo -> onUndoClick()
-                            CascadingMenuAction.Redo -> onRedoClick()
+                            CascadingMenuAction.Undo -> if (undoRedoEnabled) onUndoClick()
+                            CascadingMenuAction.Redo -> if (undoRedoEnabled) onRedoClick()
                             CascadingMenuAction.Settings -> onSettingsClick()
                             CascadingMenuAction.SettingsFile -> onSettingsFileClick()
                             CascadingMenuAction.Extensions -> onExtensionsClick()
