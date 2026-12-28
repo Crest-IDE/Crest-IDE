@@ -5,8 +5,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -39,12 +37,12 @@ val DANGEROUS_CAPABILITIES = setOf(
 /**
  * Compact mobile marketplace card, styled after [ExtensionCard]: initials
  * avatar (registry v1 has no remote icons), name + version, description,
- * publisher • id footer, category badge, and capability badges with dangerous
- * capabilities highlighted. Tapping opens the details dialog. Install/Update
+ * and publisher • id footer with category badge. Requested capabilities
+ * (including dangerous ones) are shown in the details dialog rather than
+ * the list card. Tapping opens the details dialog. Install/Update
  * actions are shown via [MarketplaceActionButton] when an install callback
  * is provided.
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun MarketplaceExtensionCard(
     entry: RegistryExtension,
@@ -66,14 +64,14 @@ fun MarketplaceExtensionCard(
             .border(1.dp, colors.border, shape)
             .clickable { onClick() }
             .padding(horizontal = 10.dp, vertical = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.Top
     ) {
         ExtensionIconBox {
             Text(
                 text = entry.name.trim().firstOrNull()?.uppercase() ?: "?",
                 color = colors.accentPrimary,
-                fontSize = 22.sp,
+                fontSize = 28.sp,
                 fontWeight = FontWeight.SemiBold
             )
         }
@@ -92,7 +90,7 @@ fun MarketplaceExtensionCard(
                     color = colors.textActive,
                     fontSize = 13.5.sp,
                     fontWeight = FontWeight.SemiBold,
-                    maxLines = 2,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false)
                 )
@@ -111,7 +109,7 @@ fun MarketplaceExtensionCard(
                 }
             }
 
-            ExtensionDescription(description = entry.description)
+            ExtensionDescription(description = entry.description, maxLines = 2)
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -125,17 +123,6 @@ fun MarketplaceExtensionCard(
                 )
                 Spacer(modifier = Modifier.size(6.dp))
                 ExtensionBadge(label = entry.category.label)
-            }
-
-            if (version.capabilities.isNotEmpty()) {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    version.capabilities.forEach { cap ->
-                        CapabilityBadge(capability = cap)
-                    }
-                }
             }
         }
     }
@@ -176,13 +163,5 @@ internal fun MarketplaceActionButton(
             enabled -> ExtensionActionTone.PRIMARY
             else -> ExtensionActionTone.NEUTRAL
         }
-    )
-}
-
-@Composable
-internal fun CapabilityBadge(capability: ExtensionCapability) {
-    ExtensionBadge(
-        label = capability.id,
-        dangerous = capability in DANGEROUS_CAPABILITIES
     )
 }

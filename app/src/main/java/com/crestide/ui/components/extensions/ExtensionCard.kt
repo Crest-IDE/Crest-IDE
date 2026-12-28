@@ -75,7 +75,7 @@ fun ExtensionCard(
             .border(1.dp, if (hasError) colors.accentRed.copy(alpha = 0.45f) else colors.border, shape)
             .then(if (onClick != null) Modifier.clickable { onClick() } else Modifier)
             .padding(horizontal = 10.dp, vertical = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.Top
     ) {
         ExtensionIcon(
@@ -104,7 +104,7 @@ fun ExtensionCard(
                         color = colors.textActive,
                         fontSize = 13.5.sp,
                         fontWeight = FontWeight.SemiBold,
-                        maxLines = 2,
+                        maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false)
                     )
@@ -146,7 +146,7 @@ fun ExtensionCard(
                     onToggleExpand = { errorExpanded = !errorExpanded }
                 )
             } else {
-                ExtensionDescription(description = manifest.description)
+                ExtensionDescription(description = manifest.description, maxLines = 1)
             }
 
             // Footer: Low-emphasis publisher/ID metadata + subtle category badges
@@ -264,7 +264,7 @@ private fun ExtensionIcon(
             Image(
                 bitmap = iconBitmap,
                 contentDescription = contentDescription,
-                contentScale = ContentScale.Crop,
+                contentScale = ContentScale.Fit,
                 modifier = Modifier
                     .size(ExtensionIconSize)
                     .clip(iconShape)
@@ -274,7 +274,7 @@ private fun ExtensionIcon(
                 imageVector = CrestIcons.Blocks,
                 contentDescription = contentDescription,
                 tint = colors.textSecondary,
-                modifier = Modifier.size(ExtensionIconSize * 0.5f)
+                modifier = Modifier.size(34.dp)
             )
         }
     }

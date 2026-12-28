@@ -140,11 +140,16 @@ internal fun ExtensionActionButton(
     }
 }
 
-/** Two-line extension description shared by installed and marketplace cards. */
+/**
+ * Extension description shared by installed and marketplace cards.
+ * Installed cards pass [maxLines] = 1 for density; marketplace cards keep the
+ * default of 2 lines for readability.
+ */
 @Composable
 internal fun ExtensionDescription(
     description: String,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    maxLines: Int = 2
 ) {
     val colors = LocalCrestColors.current
     Text(
@@ -152,7 +157,7 @@ internal fun ExtensionDescription(
         color = colors.textPrimary.copy(alpha = 0.85f),
         fontSize = 12.sp,
         lineHeight = 16.sp,
-        maxLines = 2,
+        maxLines = maxLines,
         overflow = TextOverflow.Ellipsis,
         modifier = modifier
     )
